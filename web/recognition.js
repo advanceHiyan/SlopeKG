@@ -33,7 +33,7 @@
   function renderFiles() {
     const query = byId('recognitionFileSearch').value.toLowerCase();
     const visible = files.filter(f => f.path.toLowerCase().includes(query));
-    filesBox.innerHTML = visible.length ? visible.map(f => `<label class="recognition-file"><input type="checkbox" value="${esc(f.path)}" ${selected.has(f.path) ? 'checked' : ''} /><span>${esc(f.path)}</span><small>${(f.size_bytes / 1024 ** 2).toFixed(1)} MB</small></label>`).join('') : '<p class="detail-empty">没有匹配的PDF；可先上传资料。</p>';
+    filesBox.innerHTML = visible.length ? visible.map(f => `<label class="recognition-file"><input type="checkbox" value="${esc(f.source_ref||f.path)}" ${selected.has(f.source_ref||f.path) ? 'checked' : ''} /><span>${esc(f.path)}</span><small>${(f.size_bytes / 1024 ** 2).toFixed(1)} MB</small></label>`).join('') : '<p class="detail-empty">没有匹配的PDF；可先上传资料。</p>';
     updateActions();
   }
 
@@ -51,7 +51,7 @@
       const previous = model.value;
       profiles = catalog.profiles || [];
       files = inventory.documents || [];
-      const paths = new Set(files.map(f => f.path));
+      const paths = new Set(files.map(f => f.source_ref||f.path));
       for (const path of selected) if (!paths.has(path)) selected.delete(path);
       model.innerHTML = profiles.map(p => `<option value="${esc(p.id)}">${esc(p.name)} · ${esc(p.model)}</option>`).join('');
       if (profiles.some(p => p.id === previous)) model.value = previous;
@@ -100,7 +100,7 @@
       byId('recognitionMetrics').innerHTML = [['facts','候选'],['verified_model','自动通过'],['pending','待定'],['rejected','拒绝']].map(([key,label]) => `<div class="metric-card"><strong>${esc(summary[key] ?? 0)}</strong><span>${label}</span></div>`).join('');
       byId('recognitionRows').innerHTML = payload.rows?.length ? payload.rows.map(row => {
         const physicalPage = Number(row.page);
-        const href = row.source_path && Number.isInteger(physicalPage) && physicalPage > 0 ? `/data/rawPDF/${row.source_path.split('/').map(encodeURIComponent).join('/')}#page=${physicalPage}` : null;
+        const href = row.source_path && Number.isInteger(physicalPage) && physicalPage > 0 ? `/${row.source_path.startsWith('data/')?'':'data/rawPDF/'}${row.source_path.split('/').map(encodeURIComponent).join('/')}#page=${physicalPage}` : null;
         const source = href ? `<a href="${esc(href)}" target="_blank" rel="noopener">${esc(row.file_name)} · 第${physicalPage}页</a>` : `${esc(row.file_name)} · 第${esc(row.page)}页`;
         const unit = `${row.unit || ''}${row.unit_basis ? '/' + row.unit_basis : ''}`;
         return `<tr><td>${source}</td><td><strong>${esc(row.object)}</strong><small class="table-subtext">${esc(row.scope)} · ${esc(row.role)}</small></td><td>${esc(row.field)}<br><strong>${esc(row.value)} ${esc(unit)}</strong><small class="table-subtext">${esc([row.qualifier,row.condition,row.time].filter(Boolean).join('；'))}</small></td><td><span class="badge ${row.status === 'rejected' ? 'missing' : 'pending'}">${esc(statuses[row.status] || row.status)}</span><details><summary>原文与检查依据</summary><p>${esc(row.quote)}</p><p>${esc((row.support_quotes || []).join('；'))}</p><small>${esc([row.reason,...(row.quality_issues || [])].filter(Boolean).join('；'))}</small></details></td></tr>`;

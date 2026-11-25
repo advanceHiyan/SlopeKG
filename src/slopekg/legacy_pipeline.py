@@ -1,5 +1,6 @@
 """基读 Basic implementation (legacy compatibility module); no external model calls."""
 from __future__ import annotations
+from .source_catalog import basic_files
 
 from datetime import datetime
 from pathlib import Path
@@ -151,7 +152,7 @@ class LegacyPipeline:
         parsed = {name: read_jsonl(self.paths.parsed_dir / f"{name}.jsonl") for name in names}
         if not parsed["documents"] or not parsed["pages"]:
             raise FileNotFoundError("Parsed sidecars are missing; run without --reuse-parsed first")
-        files = {file.name: file for file in discover_pdf_files(self.paths.raw_dir)}
+        files = {file.name: file for file in basic_files(self.paths.raw_dir)}
         records = {row.get("file_name"): row for row in parsed["documents"]}
         if set(files) != set(records) or any(
             not source_file_matches_record(file, records.get(name)) for name, file in files.items()
@@ -165,7 +166,7 @@ class LegacyPipeline:
         progress_callback: Callable[[int, int, str, int], None] | None = None,
     ) -> dict[str, list[dict[str, Any]]]:
         parser = PdfParser(self.paths.root)
-        pdf_files = discover_pdf_files(self.paths.raw_dir)
+        pdf_files = basic_files(self.paths.raw_dir)
         if not pdf_files:
             raise FileNotFoundError(f"No PDF files found in {self.paths.raw_dir}")
         sidecar_names = ["documents", "pages", "text_blocks", "tables", "ocr_tasks"]

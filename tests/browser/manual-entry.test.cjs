@@ -50,7 +50,7 @@ async function workbench(t, name='risk', options={}) {
   });
   await page.goto(`http://slopekg.test/web/${name}.html`);
   if(name==='risk') await page.locator('.legacy-screening > summary').click();
-  await page.locator(name==='risk'?'.manual-edit-toggle':'#toggleRuleForm').waitFor();
+  await page.locator(name==='risk'?'.manual-edit-toggle':'#archive > summary').waitFor();
   return {page,state,requests};
 }
 
@@ -104,50 +104,25 @@ test('slope success refreshes results without a page reload or losing search',as
   assert.equal(await page.locator('#riskSearch').inputValue(),'G111');assert.equal(navigation,0);
 });
 
-test('rule entry handles exists, prevents removing the final condition and collapses after save',async t=>{
+test('archived manual rules remain readable without edit or delete actions',async t=>{
   const {page,requests}=await workbench(t,'rules');
-  await page.locator('#toggleRuleForm').click();
-  assert.equal(await page.locator('.remove-condition').isDisabled(),true);
-  await page.locator('[name=title]').fill('现场核对');
-  await page.locator('.condition-operator').selectOption('exists');
-  assert.equal(await page.locator('.condition-value').isDisabled(),true);
-  await page.locator('#addRuleCondition').click();assert.equal(await page.locator('.manual-condition-row').count(),2);
-  await page.locator('.remove-condition').last().click();
-  await page.locator('#manualRuleForm [type=submit]').click();
-  await page.waitForFunction(()=>document.querySelector('#manualRuleForm').hidden);
-  assert.equal(requests[0].body.conditions[0].operator,'exists');assert.equal(requests[0].body.approval_status,'draft');
-  assert.match(await page.locator('#ruleDetail').textContent(),/现场核对/);
-  assert.equal(await page.locator('#toggleRuleForm').getAttribute('aria-expanded'),'false');
+  await page.route('**/api/rules/library', route=>route.fulfill({json:{
+    rules:[{id:'old',title:'现场核对',extraction_method:'manual_input',approval_status:'draft'}],
+    documents:[],stats:{},publication_status:'candidate_not_approved'
+  }}));
+  await page.reload();
+  await page.getByText('查看历史候选规则').click();
+  await page.locator('#ruleDetail h2').getByText('现场核对').waitFor();
+  assert.equal(await page.locator('#manualRuleForm, .delete-manual-rule').count(),0);
+  assert.deepEqual(requests,[]);
 });
 
-test('schema failure leaves rule data visible and explains why entry is disabled',async t=>{
-  const {page}=await workbench(t,'rules',{failSchema:true});
-  await page.waitForFunction(()=>document.querySelector('#manualRuleStatus').textContent.includes('配置读取失败'));
-  assert.equal(await page.locator('#manualRuleStatus').isVisible(),true);
-  assert.equal(await page.locator('#toggleRuleForm').isDisabled(),true);
-});
-
-test('failed rule deletion keeps the record visible and allows retry',async t=>{
-  const {page,state,requests}=await workbench(t,'rules');
-  await page.locator('#toggleRuleForm').click();await page.locator('[name=title]').fill('保留这条规则');
-  await page.locator('#manualRuleForm [type=submit]').click();await page.locator('.delete-manual-rule').waitFor();
-  state.failWrite=true;page.on('dialog',dialog=>dialog.accept());
-  await page.locator('.delete-manual-rule').click();
-  await page.waitForFunction(()=>document.querySelector('#ruleDetail .manual-save-status').textContent.includes('删除失败'));
-  assert.match(await page.locator('#ruleDetail').textContent(),/保留这条规则/);
-  assert.equal(await page.locator('.delete-manual-rule').isEnabled(),true);
-  assert.equal(requests[1].method,'DELETE');
-  assert.equal(await page.locator('#ruleDetail .manual-save-status b').count(),0);
-});
-
-test('expanded editors fit mobile screens and provide desktop screenshots',async t=>{
-  for(const name of ['risk','rules']) {
-    const {page}=await workbench(t,name);
-    await page.locator(name==='risk'?'.manual-edit-toggle':'#toggleRuleForm').click();
-    await page.locator(name==='risk'?'.manual-slope-form':'#manualRuleForm').waitFor();
-    if(process.env.SLOPEKG_MANUAL_SCREENSHOTS) await page.screenshot({path:path.join(process.env.SLOPEKG_MANUAL_SCREENSHOTS,`${name}-desktop.png`),fullPage:true});
-    await page.setViewportSize({width:390,height:844});
-    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true,name);
-    if(process.env.SLOPEKG_MANUAL_SCREENSHOTS) await page.screenshot({path:path.join(process.env.SLOPEKG_MANUAL_SCREENSHOTS,`${name}-mobile.png`),fullPage:true});
-  }
+test('expanded slope editor fits mobile screens',async t=>{
+  const {page}=await workbench(t);
+  await page.locator('.manual-edit-toggle').click();
+  await page.locator('.manual-slope-form').waitFor();
+  if(process.env.SLOPEKG_MANUAL_SCREENSHOTS) await page.screenshot({path:path.join(process.env.SLOPEKG_MANUAL_SCREENSHOTS,'risk-desktop.png'),fullPage:true});
+  await page.setViewportSize({width:390,height:844});
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+  if(process.env.SLOPEKG_MANUAL_SCREENSHOTS) await page.screenshot({path:path.join(process.env.SLOPEKG_MANUAL_SCREENSHOTS,'risk-mobile.png'),fullPage:true});
 });

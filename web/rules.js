@@ -4,7 +4,7 @@
   let library = null;
   let documents = new Map();
   let selectedId = null;
-  let pollTimer = null;
+
 
   const labels = {
     candidate_not_approved: "候选库·未审核",
@@ -69,15 +69,8 @@
     return `<article class="card metric-card"><strong>${e(value ?? 0)}</strong><span>${e(title)}</span></article>`;
   }
 
-  async function loadLibrary(strict = false) {
-    library = await api.getJson("/api/rules/library", strict ? null : {
-      publication_status: "not_generated",
-      execution_enabled: false,
-      documents: [],
-      rules: [],
-      formulas: [],
-      stats: {},
-    });
+  async function loadLibrary() {
+    library = await api.requestJson("/api/rules/library");
     documents = new Map((library.documents || []).map((row) => [row.id, row]));
     return library;
   }
@@ -168,31 +161,16 @@
       <div class="detail-block"><h3>例外/限制</h3><p>${e(exceptions)}</p></div>
       <div class="detail-block"><h3>${isManual ? "逻辑说明" : "原文证据"}</h3><blockquote class="evidence-quote">${e(row.evidence_quote || "无")}</blockquote>${isManual ? "" : sourceLinks(row)}</div>
       <div class="notice">${isManual ? (row.execution_enabled ? "该规则已审核启用，可调整P1—P4复核顺序，但不会生成正式风险等级。" : "该规则已经保存，但未参与风险排序；请检查状态及不可执行原因。") : "此项为自动提取候选。完成规范有效性、数值、比较符号和适用条件审核前，系统不会执行该规则。"}</div>
-      ${isManual ? `<button class="button danger small delete-manual-rule" type="button">删除规则</button><p class="manual-save-status" role="status" aria-live="polite"></p>` : ""}`;
-    const deleteButton = detail.querySelector(".delete-manual-rule");
-    if (deleteButton) deleteButton.addEventListener("click", async () => {
-      if (!window.confirm("确定删除这条人工规则吗？")) return;
-      deleteButton.disabled = true;
-      const status = detail.querySelector('.manual-save-status');
-      let deleted = false;
-      try {
-        await api.requestJson(`/api/manual/rules/${encodeURIComponent(row.id)}`, { method: "DELETE" });
-        deleted = true;
-        await loadLibrary(true); renderRuleMetrics(); renderRuleRows();
-        const first = (library.rules || [])[0];
-        if (first) selectRule(first.id);
-        else detail.textContent = '规则已删除，当前没有可显示的规则。';
-      } catch (error) {
-        status.textContent = deleted ? `已删除，但刷新失败：${error.message}。请刷新页面。` : `删除失败：${error.message}`;
-        status.dataset.state = 'error'; status.setAttribute('role','alert');
-      } finally { deleteButton.disabled = deleted; }
-    });
+    `;
   }
 
   async function initRules() {
-    await window.SlopeKGManual.mountRuleForm(async result => {
-      await loadLibrary(true); renderRuleMetrics(); renderRuleRows(); selectRule(result.rule.id);
-    });
+    const archive = document.getElementById("archive");
+    const openArchive = () => {
+      if (location.hash === "#archive") archive.open = true;
+    };
+    openArchive();
+    window.addEventListener("hashchange", openArchive);
     await loadLibrary();
     renderRuleMetrics();
     const kinds = [...new Set((library.rules || []).map((row) => row.rule_kind).filter(Boolean))].sort();
@@ -286,7 +264,7 @@
     const rows = library.documents || [];
     const target = document.getElementById("sourceRows");
     if (!rows.length) {
-      target.innerHTML = `<tr><td colspan="6">尚未生成规则资料目录，请执行一次提取。</td></tr>`;
+      target.innerHTML = `<tr><td colspan="6">尚无历史资料目录。</td></tr>`;
       return;
     }
     target.innerHTML = rows.map((row) => `
@@ -294,78 +272,16 @@
         <td><strong>${e(row.code || row.title)}</strong><span class="table-subtext">${e(row.title)}</span><span class="source-path">${e(row.path)}</span></td>
         <td>${e(row.authority)}<span class="table-subtext">${e(label(row.priority))} / ${e(label(row.source_type))}</span></td>
         <td>${e(row.pages)}</td>
-        <td>${e(row.selected_page_count || 0)}<span class="table-subtext">${e((row.selected_pages || []).join("、") || "未选页")}</span><label>下次读取页<input data-page-selection="${e(row.id)}" aria-label="${e(row.title)}选页" placeholder="auto / all / none / 1-3,5" value="auto"/></label></td>
+        <td>${e(row.selected_page_count || 0)}<span class="table-subtext">${e((row.selected_pages || []).join("、") || "未选页")}</span></td>
         <td>${e((row.topics || []).join("、"))}</td>
         <td><span class="badge">${e(label(row.content_status || row.processing_status || row.review_status))}</span></td>
       </tr>`).join("");
-  }
-
-  function setJob(job) {
-    window.clearTimeout(pollTimer);
-    pollTimer = null;
-    const progress = Number(job.progress || 0);
-    document.getElementById("ruleJobBar").style.width = `${Math.max(0, Math.min(100, progress))}%`;
-    document.getElementById("ruleJobMessage").textContent = job.status === "failed"
-      ? `提取失败：${job.error || job.message || "未知错误"}`
-      : `${job.message || "等待任务"}${job.status && job.status !== "none" ? `（${progress}%）` : ""}`;
-    const running = ["queued", "running"].includes(job.status);
-    document.getElementById("runRuleExtraction").disabled = running;
-    if (running) {
-      pollTimer = window.setTimeout(() => pollJob(job.id), 900);
-    }
-  }
-
-  async function pollJob(id) {
-    try {
-      const job = await api.getJson(`/api/rules/jobs/${encodeURIComponent(id)}`);
-      setJob(job);
-      if (job.status === "completed") {
-        await loadLibrary();
-        renderSourceMetrics();
-        renderSources();
-      }
-    } catch (error) {
-      if (error.status === 404) {
-        setJob({ status: "failed", error: "任务记录不存在，服务可能已重启，请刷新页面确认结果。" });
-        return;
-      }
-      document.getElementById("ruleJobMessage").textContent = `任务状态读取失败，稍后重试：${error.message}`;
-      document.getElementById("runRuleExtraction").disabled = true;
-      window.clearTimeout(pollTimer);
-      pollTimer = window.setTimeout(() => pollJob(id), 900);
-    }
-  }
-
-  async function startExtraction() {
-    const button = document.getElementById("runRuleExtraction");
-    button.disabled = true;
-    document.getElementById("ruleJobMessage").textContent = "正在提交规则提取任务…";
-    try {
-      const response = await fetch("/api/rules/jobs", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          use_llm: document.getElementById("ruleUseLlm").checked,
-          force_ocr: document.getElementById("ruleForceOcr").checked,
-          include_unselected: Boolean(document.getElementById("ruleIncludeUnselected")?.checked),
-          page_selection: Object.fromEntries(Array.from(document.querySelectorAll("[data-page-selection]")).map(input => [input.dataset.pageSelection, input.value.trim() || "auto"])),
-        }),
-      });
-      const job = await response.json();
-      if (!response.ok && response.status !== 409) throw new Error(job.error || `HTTP ${response.status}`);
-      setJob(job);
-    } catch (error) {
-      setJob({ status: "failed", error: error.message, progress: 0 });
-    }
   }
 
   async function initSources() {
     await loadLibrary();
     renderSourceMetrics();
     renderSources();
-    document.getElementById("runRuleExtraction").addEventListener("click", startExtraction);
-    const latest = await api.getJson("/api/rules/jobs/latest", { status: "none", progress: 0 });
-    if (latest.status !== "none") setJob(latest);
   }
 
   const initializers = { rules: initRules, formulas: initFormulas, "rule-sources": initSources };

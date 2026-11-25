@@ -74,7 +74,8 @@ def verified_context_pdf(paths, context):
     source = context.get('source_path')
     if not isinstance(source, str) or not source or not isinstance(digest, str) or digest in DENIED_HASHES:
         raise ValueError('该证据没有可核对的开放原件')
-    path = _safe_location(source, paths.root)
+    from ..source_catalog import resolve
+    path = resolve(paths.root, context)
     if path.suffix.lower() != '.pdf' or not path.is_file():
         raise ValueError('未找到本条证据对应的 PDF 原件')
     allowed_roots = (paths.raw_dir.resolve(), (paths.output_dir / 'debug-history').resolve())

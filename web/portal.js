@@ -191,7 +191,7 @@ function renderSlopeDetail(detail, payload, savedMessage = "") {
     ${dossierGroups.map(([key, title, description]) => `<details class="detail-block" open><summary>${title} · 已有 ${slopeFieldCount(groups[key])}</summary>
       <p>${description}</p>${groups[key].length ? fieldGrid(groups[key]) : "<p>检查项暂不可读。</p>"}</details>`).join("")}
     ${groups.other.length ? `<details class="detail-block"><summary>其他档案字段</summary>${fieldGrid(groups.other)}</details>` : ""}
-    <p style="margin-top:16px"><a href="./graph.html">在关系图谱中查看</a></p>`;
+    <p style="margin-top:16px"><a href="./graph.html?slope_id=${encodeURIComponent(slope.id)}">在关系图谱中查看</a></p>`;
   const editor = detail.querySelector(".manual-editor");
   async function refresh(message, anchor) {
     const refreshed = await api.getJson(`/api/slopes/${encodeURIComponent(slope.id)}`);

@@ -97,7 +97,15 @@ async function main() {
   const allTypes = [...new Set(state.graph.nodes.map((n) => n.type))];
   state.enabledTypes = new Set(allTypes);
   bindEvents();
-  render();
+  const slopeId = new URLSearchParams(location.search).get("slope_id");
+  if (slopeId && state.graph.nodes.some(node => node.type === "Slope" && node.id === slopeId)) {
+    state.mode = "hazard";
+    document.querySelectorAll(".segment").forEach(button => button.classList.toggle("active", button.dataset.mode === state.mode));
+    selectNode(slopeId);
+  } else {
+    render();
+    if (slopeId) $("#viewTitle").textContent = "当前图谱没有该边坡节点 · 全库视图";
+  }
   graphVersion = statusVersion(state.status);
   setInterval(refreshPublishedGraph, 4000);
 }

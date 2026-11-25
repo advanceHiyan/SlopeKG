@@ -14,14 +14,14 @@
   }
   function renderFiles() {
     const q=el('searchFiles').value.toLowerCase();
-    el('files').innerHTML=files.filter(f=>f.path.toLowerCase().includes(q)).map(f=>`<label class="recognition-file"><input type="checkbox" value="${esc(f.path)}" ${selected.has(f.path)?'checked':''}><span>${esc(f.path)}</span></label>`).join('') || '没有匹配的PDF。';actions();
+    el('files').innerHTML=files.filter(f=>f.path.toLowerCase().includes(q)).map(f=>`<label class="recognition-file"><input type="checkbox" value="${esc(f.source_ref||f.path)}" ${selected.has(f.source_ref||f.path)?'checked':''}><span>${esc(f.path)}</span></label>`).join('') || '没有匹配的PDF。';actions();
   }
   function endpoint() {const p=profiles.find(p=>p.id===el('model').value);el('endpoint').textContent=p?`${p.model} · ${p.endpoint}`:'暂无可用模型';actions();}
   async function catalog() {
     try {
       const [a,b]=await Promise.all([getJson('/api/recognition/profiles'),getJson('/api/recognition/documents')]);
       profiles=a.profiles||[];files=b.documents||[];const old=el('model').value;
-      for(const path of selected) if(!files.some(f=>f.path===path)) selected.delete(path);
+      for(const path of selected) if(!files.some(f=>(f.source_ref||f.path)===path)) selected.delete(path);
       el('model').innerHTML=profiles.map(p=>`<option value="${esc(p.id)}">${esc(p.name)} · ${esc(p.model)}</option>`).join('');
       if(profiles.some(p=>p.id===old)) el('model').value=old;
       else if(profiles.some(p=>p.id==='deepseek-knowledge')) el('model').value='deepseek-knowledge';
@@ -29,7 +29,7 @@
     } catch(e) {profiles=[];files=[];el('model').innerHTML='';el('endpoint').textContent='模型列表暂不可读';el('files').textContent='资料暂不可读';actions();error(e.message);}
   }
   function source(f,e) {
-    const href=f.source_path && Number.isInteger(e.page)?`/data/rawPDF/${f.source_path.split('/').map(encodeURIComponent).join('/')}#page=${e.page}`:'';
+    const href=f.source_path && Number.isInteger(e.page)?`/${f.source_path.startsWith('data/')?'':'data/rawPDF/'}${f.source_path.split('/').map(encodeURIComponent).join('/')}#page=${e.page}`:'';
     return `<blockquote>${esc(e.quote)}<br>${href?`<a href="${esc(href)}" target="_blank" rel="noopener">${esc(f.file_name)} · 物理页${e.page}</a>`:`物理页${esc(e.page)}`}</blockquote>`;
   }
   async function results() {

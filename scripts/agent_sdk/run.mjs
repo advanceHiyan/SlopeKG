@@ -1,9 +1,9 @@
 import fs from 'node:fs/promises';
-import {appendFileSync} from 'node:fs';
 import path from 'node:path';
 import {createRequire} from 'node:module';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {continueDelivery} from './delivery_check.mjs';
+import {visibleTraceEvent} from './trace_events.mjs';
 
 const spec=JSON.parse(await fs.readFile(process.argv[2],'utf8'));
 const requireRuntime=createRequire(path.join(spec.modules,'..','package.json'));
@@ -72,7 +72,10 @@ try{
   if(spec.preflight_only){console.log(JSON.stringify({status:'ready',...compatibility}));}
   else{
     const result=await continueDelivery({spec,run: prompt=>harness.run(prompt,{sessionId:spec.session_id,onNotification:n=>{
-      appendFileSync(path.join(spec.control_dir,'events.jsonl'),JSON.stringify(n)+'\n');
+      const event = n.params?.event;
+      if (n.method === 'session.event' && n.params.sessionId === spec.session_id && visibleTraceEvent(event)) {
+        process.stdout.write(JSON.stringify({slopekg_trace: event})+'\n');
+      }
     }}),stopped: async()=>{
       if(stopping||timedOut)return true;
       try{await fs.access(path.join(spec.control_dir,'stop.request.json'));return true;}

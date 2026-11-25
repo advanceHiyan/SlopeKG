@@ -12,7 +12,15 @@ class DemoPipeline(BasicPipeline):
 
     def run(self, *args, recognizer="basic", input_pdfs=None, model_profile=None, review_profile=None,
             visual_settings=None, knowledge_settings=None, document_settings=None, agent_settings=None,
-            prepare_only=False, resume_from=None, page_selections=None, **options):
+            prepare_only=False, resume_from=None, page_selections=None, source_references=None, **options):
+        if source_references is not None:
+            from .source_catalog import resolve
+            if not input_pdfs or len(source_references) != len(input_pdfs):
+                raise ValueError('资料编号清单与任务输入不一致')
+            resolved = [str(resolve(self.paths.root, ref)) for ref in source_references]
+            if page_selections is not None:
+                page_selections = {new: page_selections[old] for old, new in zip(input_pdfs, resolved)}
+            input_pdfs = resolved
         result = self._recognize(*args, recognizer=recognizer, input_pdfs=input_pdfs,
             model_profile=model_profile, review_profile=review_profile, visual_settings=visual_settings,
             knowledge_settings=knowledge_settings, document_settings=document_settings,

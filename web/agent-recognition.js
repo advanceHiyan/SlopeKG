@@ -37,9 +37,9 @@
     const running=active(current.processing_status)&&!draft;$('runningBar').hidden=!running;
     $('stop').disabled=sending||current.processing_status==='stopping';
   }
-  function renderFiles(){const q=$('searchFiles').value.toLowerCase();$('files').innerHTML=files.filter(f=>f.path.toLowerCase().includes(q)).map(f=>`<label><input type="checkbox" value="${esc(f.path)}" ${selected.has(f.path)?'checked':''}><span>${esc(f.path)}</span></label>`).join('')||'<p class="muted">没有匹配的 PDF，可上传资料。</p>';updateActions();}
+  function renderFiles(){const q=$('searchFiles').value.toLowerCase();$('files').innerHTML=files.filter(f=>f.path.toLowerCase().includes(q)).map(f=>`<label><input type="checkbox" value="${esc(f.source_ref||f.path)}" ${selected.has(f.source_ref||f.path)?'checked':''}><span>${esc(f.path)}</span></label>`).join('')||'<p class="muted">没有匹配的 PDF，可上传资料。</p>';updateActions();}
   function endpoint(){const p=profiles.find(p=>p.id===$('model').value);$('endpoint').textContent=p?`${p.model} · ${p.endpoint}`:'模型列表暂不可读';updateActions();}
-  async function catalog(){const [a,b]=await Promise.all([getJson('/api/recognition/profiles'),getJson('/api/recognition/documents')]);profiles=(a.profiles||[]).filter(p=>p.model==='deepseek-flash'&&p.endpoint==='https://api.deepseek.com');files=b.documents||[];const old=$('model').value;for(const p of selected)if(!files.some(f=>f.path===p))selected.delete(p);$('model').innerHTML=profiles.map(p=>`<option value="${esc(p.id)}">${esc(p.name||p.id)} · ${esc(p.model)}</option>`).join('');$('model').value=profiles.some(p=>p.id===old)?old:profiles.some(p=>p.id==='deepseek-knowledge-max')?'deepseek-knowledge-max':profiles[0]?.id||'';endpoint();renderFiles();}
+  async function catalog(){const [a,b]=await Promise.all([getJson('/api/recognition/profiles'),getJson('/api/recognition/documents')]);profiles=(a.profiles||[]).filter(p=>p.model==='deepseek-flash'&&p.endpoint==='https://api.deepseek.com');files=b.documents||[];const old=$('model').value;for(const p of selected)if(!files.some(f=>(f.source_ref||f.path)===p))selected.delete(p);$('model').innerHTML=profiles.map(p=>`<option value="${esc(p.id)}">${esc(p.name||p.id)} · ${esc(p.model)}</option>`).join('');$('model').value=profiles.some(p=>p.id===old)?old:profiles.some(p=>p.id==='deepseek-knowledge-max')?'deepseek-knowledge-max':profiles[0]?.id||'';endpoint();renderFiles();}
   let historySignature='';
   function history(){ const html=runs.map(r=>`<button data-run="${esc(r.run_id)}" class="${!draft&&r.run_id===runId?'active':''}" title="${esc(r.title)}"><strong>${esc(r.title)}</strong><small><span>${shortDate(r.started_at)}</span><span>${esc(stateNames[r.processing_status]||r.processing_status)}</span></small></button>`).join('')||'<p class="muted small">暂无任务，添加资料开始。</p>';if(html!==historySignature){$('history').innerHTML=html;historySignature=html;} }
   function welcome(){if(selected.size)return `<div class="welcome"><div class="agent-avatar">▤</div><h2>已选 ${selected.size} 份资料</h2><p>在下方填写识别重点，确认资料发送范围后开始。<br>结果会按对象和原文证据保存。</p><button class="primary" data-choose>核对资料与发送范围</button></div>`;return '<div class="welcome"><div class="agent-avatar">✦</div><h2>让资料里的信息，变得清楚。</h2><p>添加 PDF，告诉 Agent 识别重点。<br>它会自行阅读、查找、放大原图，整理对象与证据。</p><button class="primary" data-choose>选择资料</button></div>';}
@@ -63,19 +63,60 @@
       .replace(/^Unknown fact role:/, '事实类别未通过校验：');
   }
   function libraryHTML(){return `<section class="assessment-handoff"><h3>识别结果 → 边坡资料库</h3><p>识别完成后先保存原件、候选事实和图片，再按实际边坡核对归属。</p>${dossierLink()}<p class="small muted">资料库保留不同来源和识别版本。字段值仍待核对，图片仅归档；扫描表的文字、勾选项和数值继续识别。</p>${recoveryAction()}</section>`;}
+  function ownershipIds(errors) {
+    const prefix = 'Fact/object document mismatch: ';
+    return [...new Set(errors.filter(item => typeof item === 'string' && item.startsWith(prefix))
+      .map(item => item.slice(prefix.length)))];
+  }
+
+  async function conflictRows(run, ids) {
+    const wanted = new Set(ids), rows = [];
+    for (let start = 0; wanted.size; ) {
+      const params = new URLSearchParams({run, stage:'facts', limit:'100', offset:String(start)});
+      const page = await getJson('/api/agent-recognition?' + params);
+      for (const row of page.rows) {
+        if (wanted.delete(row.record.id)) rows.push(row);
+      }
+      start += page.rows.length;
+      if (!page.rows.length || start >= page.count) break;
+    }
+    return rows;
+  }
+
+  function ownershipDetails(rows) {
+    return rows.map(({record,document_id}) => {
+      const spans = Array.isArray(record.evidence) ? record.evidence : [record.evidence];
+      const evidence = spans.filter(Boolean).map(span => {
+        const page = workspace.pages.find(p => p.document_id === (span.document_id || document_id) && p.page === span.physical_page);
+        return `<blockquote>${esc(span.quote)}</blockquote>${page ? `<button data-source="${esc(page.path)}" data-quote="${esc(span.quote)}">核对原页 · ${esc(page.name)} 第 ${esc(page.page)} 页</button>` : '原页定位待核对'}`;
+      }).join('');
+      return `<article class="record-card"><strong>${esc(record.field)} · ${esc(record.id)}</strong>
+        <p>当前归到：${esc(record.object_name || record.object)}</p>${evidence}</article>`;
+    }).join('');
+  }
+
   function assessmentHTML(){
-    if(current.workflow==='recognition_to_library')return libraryHTML();
+    if(current.workflow==='recognition_to_library') {
+      const running = active(current.processing_status);
+      return `<section class="assessment-handoff"><h3>${running ? '正在识别，尚无研判结果' : '按边坡查看研判结果'}</h3>
+        <p>${running ? '已读取的候选和原页可在识别结果中查看。' : '先核对资料所属边坡，再到风险研判中选择该边坡，查看已有评估或准备评估。'}</p>
+        ${dossierLink()}<a class="button secondary" href="${esc(assessmentUrl('./slope-assessment.html'))}">打开风险研判</a></section>`;
+    }
     const status = current.processing_status;
     if (status !== 'completed') {
       const errors = workspace.errors || [];
       const coverageBlocked = errors.some(message => /^(Declared incomplete page|Coverage must|Original page images)/.test(message));
       const otherErrors = errors.filter(message => !message.startsWith('Declared incomplete page:'));
       const facts = current.summary?.facts || 0;
+      const conflicts = ownershipIds(errors);
       const resultLink = stage => './pdf-ingestion.html?' + new URLSearchParams({run:runId, tab:'results', stage});
       const message = active(status) ? current.delivery_repair_attempted ?
         'Agent 正在核对交接问题，修正后会重新校验。' : '识别完成并通过校验后，将自动交接风险评估。' :
         '识别结果还未通过交接校验。';
-      return `<section class="assessment-handoff"><h3>${active(status) ? '等待识别完成' : '暂未进入风险评估'}</h3><p>${message}</p>
+      return `<section class="assessment-handoff"><h3>${active(status) ? '等待识别完成' : conflicts.length ? `未评估：${conflicts.length} 条候选的资料归属有冲突` : '暂未进入风险评估'}</h3><p>${message}</p>
+        ${conflicts.length ? `<p>已保存 ${number(facts)} 条候选。请核对以下记录的原文和所属对象，归属明确前暂不采用。</p>
+        ${ownershipDetails(current.conflictRows || [])}
+        ${(current.conflictRows || []).length < conflicts.length ? `<p>待定位记录：${esc(conflicts.filter(id => !current.conflictRows?.some(r => r.record.id === id)).join('、'))}</p>` : ''}` : ''}
         ${coverageBlocked ? '<p>有页面未通过覆盖检查。可以在逐页记录里核对尚未读清的内容。</p>' : ''}
         ${otherErrors.length ? `<details><summary>查看校验问题</summary><ul>${otherErrors.map(error => `<li>${esc(errorLabel(error))}</li>`).join('')}</ul></details>` : ''}
         ${facts ? `<div class="record-links"><a href="${esc(resultLink('facts'))}">查看已保存的 ${number(facts)} 条候选和原页</a>
@@ -180,7 +221,16 @@
       }
     }
     if(!draft&&!runId)runId=list.latest_id||'';
-    if(!draft&&runId){const query=new URLSearchParams({run:runId,stage:tab==='calls'?'calls':resultStage,document:documentId,offset:String(offset),limit:'30'});const [data,trace]=await Promise.all([getJson('/api/agent-recognition?'+query),getJson('/api/agent-recognition/workspace?'+new URLSearchParams({run:runId,offset:String(traceOffset),limit:'40'}))]);if(seq!==revision)return;current=data;workspace=trace;if(tab==='auto')tab=active(current.processing_status)?'chat':'library';side();}
+    if(!draft&&runId){const query=new URLSearchParams({run:runId,stage:tab==='calls'?'calls':resultStage,document:documentId,offset:String(offset),limit:'30'});const [data,trace]=await Promise.all([getJson('/api/agent-recognition?'+query),getJson('/api/agent-recognition/workspace?'+new URLSearchParams({run:runId,offset:String(traceOffset),limit:'40'}))]);if(seq!==revision)return;
+      const conflicts = ownershipIds(trace.errors || []);
+      if(tab === 'assessment' && conflicts.length) {
+        const key = JSON.stringify([runId, conflicts, data.finished_at, data.summary?.facts]);
+        if(key === current.conflictKey) data.conflictRows = current.conflictRows;
+        else data.conflictRows = await conflictRows(runId, conflicts);
+        data.conflictKey = key;
+        if(seq!==revision)return;
+      }
+      current=data;workspace=trace;if(tab==='auto')tab=active(current.processing_status)?'chat':'library';side();}
     render();error();
   }catch(e){if(seq===revision)error('读取失败：'+e.message);}finally{if(seq===revision)timer=setTimeout(refresh,busy?1600:6000);}}
   function choose(){if(!$('filesDialog').open)$('filesDialog').showModal();}
@@ -225,7 +275,7 @@
   $('detailDialog').addEventListener('close',()=>{detailRevision++;});
   $('toggleTasks').onclick=()=>document.querySelector('.workspace').classList.toggle('show-tasks');
   $('closeEvidence').onclick=()=>{const w=document.querySelector('.workspace');w.classList.remove('show-evidence');w.classList.add('evidence-hidden');remember();};
-  $('upload').onclick=()=>$('uploadInput').click();$('uploadInput').onchange=async()=>{const chosen=[...$('uploadInput').files];if(!chosen.length)return;const data=new FormData();chosen.forEach(f=>data.append('files',f,f.name));$('upload').disabled=true;$('uploadStatus').textContent='正在上传并建立本地资料索引…';try{const response=await fetch('/api/documents/upload',{method:'POST',body:data}),result=await response.json();if(!response.ok)throw Error(result.error||response.status);await catalog();for(const f of result.files||[])selected.add(f.file_name);$('allow').checked=false;renderFiles();$('uploadStatus').textContent=result.message;refresh();}catch(e){$('uploadStatus').textContent=e.message;}finally{$('upload').disabled=false;$('uploadInput').value='';}};
+  $('upload').onclick=()=>$('uploadInput').click();$('uploadInput').onchange=async()=>{const chosen=[...$('uploadInput').files];if(!chosen.length)return;const data=new FormData();chosen.forEach(f=>data.append('files',f,f.name));$('upload').disabled=true;$('uploadStatus').textContent='正在上传并建立本地资料索引…';try{const response=await fetch('/api/documents/upload',{method:'POST',body:data}),result=await response.json();if(!response.ok)throw Error(result.error||response.status);await catalog();for(const f of result.files||[])selected.add(f.source_document_id&&f.source_sha256?f.source_document_id+'@'+f.source_sha256:files.find(x=>x.name===f.file_name)?.source_ref||f.file_name);$('allow').checked=false;renderFiles();$('uploadStatus').textContent=result.message;refresh();}catch(e){$('uploadStatus').textContent=e.message;}finally{$('upload').disabled=false;$('uploadInput').value='';}};
   if(query.get('evidence')==='1'){document.querySelector('.workspace').classList.remove('evidence-hidden');document.querySelector('.workspace').classList.add('show-evidence');}
   $('feed').addEventListener('scroll',saveScroll,{passive:true});window.addEventListener('pagehide',saveScroll);
   catalog().then(()=>{if(draft){render();}}).catch(e=>error(e.message));refresh();

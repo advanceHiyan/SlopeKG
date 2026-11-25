@@ -140,7 +140,8 @@ class AssessmentWorkspace:
         rows = [dict(s, source_count=counts[s['id']], case_count=history[s['id']] + counts[s['id']])
                 for s in slopes.values()]
         rows.sort(key=lambda r: (not bool(r['case_count']), not r['supported'], r['label']))
-        return {'slopes': rows, 'source_cases': origins, 'test_only': self.test_only, 'scenario_options': SCENARIO_LABELS}
+        return {'slopes': rows, 'source_cases': origins, 'test_only': self.test_only, 'scenario_options': SCENARIO_LABELS,
+                'rule_version': self.api.rule_version}
 
     def slope(self, slope_id):
         slope_id = text_value(slope_id, '边坡标识', 150)

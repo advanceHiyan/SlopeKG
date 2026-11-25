@@ -17,7 +17,7 @@ def run_document_recognition(paths,*,input_pdfs,model_profile,review_profile=Non
     with pipeline_run_guard(paths.output_dir/'.pipeline.lock'):
         return DocumentPipeline(model,paths.output_dir/'document-recognition',
             settings=DocumentSettings(**(document_settings or {})),review_model=reviewer,
-            progress_callback=progress_callback).run(input_pdfs,prepare_only=prepare_only)
+            progress_callback=progress_callback,project_root=paths.root).run(input_pdfs,prepare_only=prepare_only)
 
 
 def document_job_options(paths,body):

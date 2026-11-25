@@ -142,7 +142,8 @@ class OcrRunner:
         return updated_tasks, results
 
     def render_page(self, task: dict[str, Any], force: bool = False) -> Path:
-        source = self.root / task["path"]
+        from .source_catalog import resolve
+        source = resolve(self.root, task["path"], sha256=task.get("source_sha256"))
         out_dir = ensure_dir(self.assets_dir / "ocr_pages")
         source_tag = str(task.get("source_sha256") or "legacy")[:10]
         prefix = out_dir / f"{Path(task['file_name']).stem}_{source_tag}_p{int(task['page']):04d}"

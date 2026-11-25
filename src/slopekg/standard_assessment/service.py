@@ -330,7 +330,8 @@ class StandardAssessmentService(AssessmentWorkflow):
                 for cid in fact['evidence_refs']:
                     ctx = contexts.get(cid) or self.store.get('evidence_context',cid,db)
                     ctx.setdefault('requested_fact_ids',[]).append(fid)
-                    path = self.paths.root/ctx['source_path']
+                    from ..source_catalog import resolve
+                    path = resolve(self.paths.root, ctx, must_exist=False)
                     ctx['snapshot_matches_current_source'] = path.is_file() and sha(path)==ctx['source_sha256']
                     contexts[cid] = ctx
             return {'contract_version':CONTRACT_VERSION,'case_id':case['case_id'],'contexts':list(contexts.values()),'missing':missing,

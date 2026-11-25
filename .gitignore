@@ -46,3 +46,7 @@ Thumbs.db
 *.pem
 __pycache__/
 *.pyc
+
+# Local source identity registry travels with original data, never publish it.
+/data/source_catalog.sqlite3*
+/config/source-processing.json

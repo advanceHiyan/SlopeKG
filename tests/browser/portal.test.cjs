@@ -103,9 +103,10 @@ test('workbench distinguishes unknown conditions and keeps excluded original evi
   assert.match(await detail.textContent(), /2021-06-16 至 2021-07-05.*工况未明确/s);
   assert.doesNotMatch(await detail.textContent(), /时期未明确/);
   assert.match(await detail.textContent(), /已有来源记录 1 条 · 通过组证检查 0 条 · 待核 0 条 · 未纳入 1 条/);
-  assert.equal(await detail.getByRole('button', { name: '补充证据' }).isDisabled(), true);
-  assert.equal(await detail.getByRole('link', { name: '查看或关联资料' }).getAttribute('href'), '#wsSources');
+  assert.equal(await detail.locator('#wsSupplement').isHidden(), true);
+  assert.equal(await detail.getByRole('link', { name: '回到准备评估' }).getAttribute('href'), '#wsSources');
   assert.doesNotMatch(await page.locator('#wsSources').textContent(), /时期或工况不同/);
+  await page.getByText('资料采用明细与版本', {exact:true}).click();
   await page.getByText('未纳入本次评估的来源记录 · 1 条').click();
   await page.getByText('查看来源原文').click();
   await page.getByText('原文中的历史观测记录').waitFor();
@@ -121,6 +122,10 @@ test('overview shows the two graph metrics and keeps completeness on the data pa
     '/api/evaluation': {},
   });
   await page.goto('http://slopekg.test/web/index.html');
+  await page.waitForURL('**/slope-assessment.html');
+  assert.deepEqual(await page.locator('.app-nav > a').allTextContents(), ['风险研判', '边坡资料库', '规则库']);
+  await page.getByText('后台管理', {exact:true}).click();
+  await page.getByRole('link', {name:'项目总览与导出'}).click();
   const overview = page.locator('#dashboardMetrics');
   await overview.getByText('候选边坡').waitFor();
   assert.deepEqual(await overview.locator('.metric-card span').allTextContents(), ['候选边坡', '图谱节点']);
@@ -150,6 +155,7 @@ test('all five recognition methods share names, selection and the fifth route ta
     '/api/agent-recognition/workspace': {},
   });
   await page.goto('http://slopekg.test/web/index.html');
+  await page.getByText('后台管理', {exact:true}).click();
   await page.locator('.app-nav').getByRole('link', { name: '识别方法', exact: true }).click();
   const names = ['基读 Basic', '知联 Knowledge（暂时归档）', '视读 Visual（暂时归档）', '整读 Document', '智能识别'];
   const methods = page.locator('.method-nav');
@@ -165,7 +171,7 @@ test('all five recognition methods share names, selection and the fifth route ta
   }
   await page.getByRole('heading', { name: '已保存资料' }).waitFor();
   assert.equal(new URL(page.url()).searchParams.get('run'), 'saved-task');
-  assert.equal(await page.locator('.app-nav').getByRole('link', { name: '识别方法', exact: true }).getAttribute('aria-current'), 'location');
+  assert.equal(await page.locator('.app-nav a[href="./recognition-methods.html"], .app-nav a[href*="recognition-methods.html?"]').getAttribute('aria-current'), 'location');
   await page.setViewportSize({ width: 390, height: 844 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 

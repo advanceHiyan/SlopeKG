@@ -66,10 +66,16 @@ def profile_catalog(paths):
 
 
 def recognition_documents(paths):
-    return {'documents':[{'path':p.relative_to(paths.raw_dir).as_posix(),
-                           'name':p.name,'size_bytes':p.stat().st_size}
-                          for p in discover_pdf_files(paths.raw_dir,recursive=True)
-                          if p.resolve().is_relative_to(paths.raw_dir.resolve())]}
+    from .source_catalog import register
+    rows = []
+    for p in discover_pdf_files(paths.raw_dir, recursive=True):
+        if not p.resolve().is_relative_to(paths.raw_dir.resolve()):
+            continue
+        ref = register(paths.root, p)
+        rows.append({**ref, 'path': ref['relative_path'],
+                     'source_ref': ref['source_document_id'] + '@' + ref['source_sha256'],
+                     'name': p.name, 'size_bytes': p.stat().st_size})
+    return {'documents': rows}
 
 
 def visual_job_options(paths, body):
@@ -77,12 +83,28 @@ def visual_job_options(paths, body):
     if not isinstance(names,list) or not 1 <= len(names) <= 100 or any(not isinstance(v,str) for v in names):
         raise ValueError('请选择1～100份目录中的PDF')
     files=[]
+    source_references=[]
     for name in names:
-        source=(paths.raw_dir / name).resolve()
+        from .source_catalog import resolve
+        if name.startswith('src_'):
+            try:
+                source = resolve(paths.root, name)
+            except (OSError, ValueError) as exc:
+                raise ValueError('所选资料版本已变化或不可用，请刷新资料列表后重新选择') from exc
+        elif name.replace('\\', '/').startswith('data/'):
+            source = resolve(paths.root, name, must_exist=False)
+        else:
+            source = resolve(paths.root, paths.raw_dir / name, must_exist=False)
         if (not source.is_relative_to(paths.raw_dir.resolve()) or source.suffix.lower()!='.pdf'
                 or not source.is_file()):
             raise ValueError('只能处理原始资料目录中存在的PDF')
         files.append(str(source))
+        if name.startswith('src_'):
+            source_references.append(name)
+        else:
+            from .source_catalog import register
+            ref = register(paths.root, source)
+            source_references.append(ref['source_document_id'] + '@' + ref['source_sha256'])
     if len(set(files)) != len(files):
         raise ValueError('不能重复选择同一份PDF')
     for name in ('prepare_only','allow_external'):
@@ -103,7 +125,7 @@ def visual_job_options(paths, body):
     if any(type(v) is not int for k,v in limits.items() if k != 'record_model_inputs'):
         raise ValueError('调用上限和并发必须是整数')
     VisualSettings(**limits)
-    return {'recognizer':'multimodal','input_pdfs':files,'model_profile':str(profile),
+    return {'recognizer':'multimodal','input_pdfs':files,'source_references':source_references,'model_profile':str(profile),
         'review_profile':str(reviewer) if reviewer else None,'visual_settings':limits,'prepare_only':prepared}
 
 
@@ -120,8 +142,15 @@ def recognition_payload(paths, *, status='', offset=0, limit=50):
     rows=[]
     documents=run.get('documents',[])
     by_id={d.get('id'):Path(d.get('path','')).name for d in documents}
-    source_paths={d.get('id'):Path(d['path']).resolve().relative_to(paths.raw_dir.resolve()).as_posix()
-                  for d in documents if d.get('path') and Path(d['path']).resolve().is_relative_to(paths.raw_dir.resolve())}
+    from .source_catalog import resolve
+    source_paths = {}
+    for doc in documents:
+        if not doc.get('path'):
+            continue
+        source = resolve(paths.root, doc, must_exist=False)
+        if source.is_relative_to(paths.raw_dir.resolve()):
+            source_paths[doc.get('id')] = source.relative_to(paths.root.resolve()).as_posix()
+
     for fact in selected[offset:offset+limit]:
         rows.append({**{k:fact.get(k) for k in fields},'file_name':by_id.get(fact.get('document_id'),''),
                      'source_path':source_paths.get(fact.get('document_id'))})

@@ -92,6 +92,13 @@ def safe_static_path(request_path: str, root: Path = PATHS.root) -> Path:
         candidate.relative_to(public_root)
     except ValueError:
         return root / DENIED_STATIC_PATH
+    if public_prefix == '/data/rawPDF/':
+        from .source_catalog import resolve
+        try:
+            candidate = resolve(root, decoded.lstrip('/'), must_exist=False)
+            candidate.relative_to(public_root)
+        except (ValueError, OSError):
+            return root / DENIED_STATIC_PATH
     return candidate
 
 
@@ -958,23 +965,27 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
             self.write_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
             return
         ensure_dir(PATHS.raw_dir)
+        from .source_catalog import register, automatic_basic_enabled
         saved = []
         for file_name, data in pending:
             destination = save_pdf_upload(PATHS.raw_dir, file_name, data)
             saved.append(
                 {
+                    **register(PATHS.root, destination),
                     "original_name": file_name,
                     "file_name": destination.name,
                     "size_bytes": len(data),
                     "renamed": destination.name != file_name,
                 }
             )
-        job, created = JOB_MANAGER.start(options, trigger="upload")
+        auto = automatic_basic_enabled(PATHS.root)
+        job, created = JOB_MANAGER.start(options, trigger="upload") if auto else (None, False)
         self.write_json(
             {
                 "count": len(saved),
                 "files": saved,
-                "message": "PDF已安全保存，已自动触发基础解析" if created else "PDF已安全保存；当前任务结束后将自动检测并更新",
+                "message": ("PDF已保存并登记，请选择资料开始识别" if not auto else
+                            "PDF已安全保存，已自动触发基础解析" if created else "PDF已安全保存；当前任务结束后将自动检测并更新"),
                 "job": job,
                 "job_created": created,
             },

@@ -77,7 +77,10 @@ class PdfParser:
         selected = set(selected_pages) if selected_pages is not None else None
         source_stat = file.stat()
         doc_id = doc_id_for(file)
-        rel_path = str(file.relative_to(self.root))
+        from .source_catalog import register, basic_id
+        source_ref = register(self.root, file)
+        doc_id = basic_id(self.root, source_ref, doc_id)
+        rel_path = source_ref['relative_path']
         kind = "通用资料" if generic else infer_doc_kind(file.name)
         page_limit = len(reader.pages) if text_sample_pages is None else min(len(reader.pages), text_sample_pages)
         documents = [
@@ -86,6 +89,7 @@ class PdfParser:
                 "title": file.stem,
                 "file_name": file.name,
                 "path": rel_path,
+                "source_document_id": source_ref["source_document_id"],
                 "kind": kind,
                 "pages": len(reader.pages),
                 "parser": "pymupdf_layout+pypdf_fallback",
@@ -194,6 +198,7 @@ class PdfParser:
                             "page_id": page_id,
                             "file_name": file.name,
                             "path": rel_path,
+                "source_document_id": source_ref["source_document_id"],
                             "page": page_no,
                             "status": "pending",
                             "reason": classification["ocr_reason"],

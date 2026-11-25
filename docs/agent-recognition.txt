@@ -101,7 +101,9 @@
   run.json为最新结果索引，历史workspace/control不覆盖。
   history目录保留被新任务替换的历史索引，包括之前发布的开放18页试跑。
   workspace/inputs是原图与辅助文字；workspace/scratch是裁图/中间文件；workspace/outputs是交付。
-  control/events.jsonl保存DSH消息、流式事件和工具输入/返回；control/tool_calls.jsonl是资料工具审计。
+  运行中，工作台通过 SDK 通知读取消息与工具操作。任务结束后从 control/dsh-home/sessions/ 读取 DSH 会话日志。
+  新任务无需另存 events.jsonl 或 sdk_result.json。缺少可读 DSH 会话的旧任务仍可读取原 events.jsonl。
+  control/tool_calls.jsonl 是资料工具审计，用于核验原页读取和交付。
   在“操作轨迹”点任一步查看完整参数与返回；“模型调用”查看完整请求和SSE原文。
   “资料与产物”可打开原页、翻页和查看生成文件；展开“过程保存在哪里”可复制实际目录。
   大请求按流传输；大于2MiB的文件提供完整打开/下载，不以截断文本冒充完整输入输出。

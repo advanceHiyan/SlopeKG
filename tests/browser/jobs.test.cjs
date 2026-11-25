@@ -35,25 +35,9 @@ async function jobPage(t, kind, failure, initialStatus = 'running') {
     }
     return route.fulfill({ status: 404, body: 'Not found' });
   });
-  await page.goto(`http://slopekg.test/web/${kind === 'rules' ? 'rule-sources' : 'pdf-library'}.html`);
+  await page.goto(`http://slopekg.test/web/${kind === 'rules' ? 'rule-sources' : 'recognition-methods'}.html`);
   return { page, state };
 }
-
-test('a temporary rules status failure keeps the task busy and retries', async t => {
-  const { page, state } = await jobPage(t, 'rules', 500);
-  await page.waitForFunction(() => document.querySelector('#ruleJobMessage').textContent.includes('读取'));
-  assert.equal(await page.locator('#runRuleExtraction').isDisabled(), true);
-  await page.waitForFunction(() => !document.querySelector('#runRuleExtraction').disabled);
-  assert.ok(state.polls >= 2);
-});
-
-test('a missing rules task explains the lost record and releases the button', async t => {
-  const { page, state } = await jobPage(t, 'rules', 404);
-  await page.waitForFunction(() => document.querySelector('#ruleJobMessage').textContent.includes('任务记录不存在'));
-  assert.ok(state.polls >= 1);
-  assert.equal(await page.locator('#runRuleExtraction').isDisabled(), false);
-  assert.match(await page.locator('#ruleJobMessage').textContent(), /任务记录不存在/);
-});
 
 test('an existing PDF job disables every processing action', async t => {
   const { page } = await jobPage(t, 'pdf', 0);
@@ -117,24 +101,15 @@ test('PDF evidence links carry only valid physical page numbers', async t => {
   assert.ok(links[0].includes(encodeURIComponent('边坡 设计.pdf')));
 });
 
-test('knowledge pages can be selected per document without changing automatic defaults', async t => {
-  const { page } = await jobPage(t, 'rules', 0, 'none');
-  await page.route('**/api/rules/library', route => route.fulfill({ json: {
-    documents: [{id:'reference',title:'匿名分类资料',pages:5,selected_pages:[],processing_status:'cataloged_only'}],
-    rules:[], formulas:[], stats:{}
+test('archived rule sources show saved pages without offering extraction', async t => {
+  const { page, state } = await jobPage(t, 'rules', 0);
+  await page.route('**/api/rules/library', route => route.fulfill({json:{
+    documents:[{id:'ref',title:'历史规范',selected_pages:[4, 8]}], stats:{}
   }}));
   await page.reload();
-  await page.locator('[data-page-selection="reference"]').fill('1-3,5');
-  await page.locator('#ruleIncludeUnselected').check();
-  let options;
-  await page.route('**/api/rules/jobs', async route => {
-    options=route.request().postDataJSON();
-    return route.fulfill({status:202,json:{id:'selected',status:'completed',progress:100,message:'done'}});
-  });
-  await page.locator('#runRuleExtraction').click();
-  await page.waitForFunction(()=>document.querySelector('#runRuleExtraction').disabled===false);
-  assert.deepEqual(options.page_selection,{reference:'1-3,5'});
-  assert.equal(options.include_unselected,true);
+  await page.locator('#sourceRows').getByText('4、8').waitFor();
+  assert.equal(await page.locator('#runRuleExtraction, [data-page-selection]').count(), 0);
+  assert.equal(state.polls, 0);
 });
 
 test('legacy artifacts are not presented as matching the running implementation', async t => {

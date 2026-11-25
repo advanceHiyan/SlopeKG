@@ -142,6 +142,8 @@ def prepare(paths,request):
     page_targets={p:{s['id'] for s in data['subjects'] if any(compact(a) in compact(text) for a in s['aliases'])}
                   for p,text in data['page_texts'].items()}
     source_path=str(data['source'].relative_to(paths.root))
+    from ..source_catalog import register
+    source_ref = register(paths.root, data['source'])
     input_rows=[(r,'recognition') for r in data['raw']]+[(r,'explicit_source_statement_retrieval') for r in explicit_judgment_candidates(data['units'])]
     for index,(original,origin) in enumerate(input_rows):
         raw=copy.deepcopy(original)
@@ -166,10 +168,10 @@ def prepare(paths,request):
                 'evidence':raw['evidence'],'accepted':mapped['accepted'],'reason':mapped.get('reason')}
         if not mapped['accepted']:mapping.append(record);continue
         src={'record_ref_id':identity('debugsource_',{'lineage':frozen_context,'index':index,'row':original}),
-             'source_path':source_path,'snapshot_sha256':data['sha256'],'collection':'recognition_history.'+origin,
+             'source_path':source_path,'source_document_id':source_ref['source_document_id'],'snapshot_sha256':data['sha256'],'collection':'recognition_history.'+origin,
              'record_id':raw['id'],'original_record':original,'recognition_context':frozen_context}
         ctx={'context_id':identity('debugctx_',{'record':src['record_ref_id'],'quotes':raw['evidence']}),
-             'source_path':source_path,'source_sha256':data['sha256'],
+             'source_path':source_path,'source_document_id':source_ref['source_document_id'],'source_sha256':data['sha256'],
              'spans':[{'quote':e['quote'],'file_page_1_based':e.get('page'),'source_span_id':e.get('span_id')} for e in raw['evidence']],
              'table_context':{},'recognition_context':frozen_context}
         binding={'binding_id':identity('debugbinding_',{'source':src['record_ref_id'],'scope':scope}),

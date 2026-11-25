@@ -1,4 +1,5 @@
 from __future__ import annotations
+from .source_catalog import basic_files
 
 import hashlib
 import json
@@ -152,7 +153,8 @@ class RuleExtractionPipeline:
         page_rows: list[dict[str, Any]] = []
         ocr_engine: Any = None
         for document in documents:
-            pdf = self.paths.root / document["path"]
+            from .source_catalog import resolve
+            pdf = resolve(self.paths.root, document["path"], sha256=document.get("source_sha256"))
             native_pages = extract_native_candidate_pages(pdf, document)
             automatic_pages = sorted(set(document.get("target_pages", [])) | set(native_pages))
             choice = selections.get(document["id"], "auto")
@@ -320,7 +322,7 @@ class RuleExtractionPipeline:
                     continue
                 seen.add(pdf)
                 documents.append(document_record(pdf, self.paths, profile))
-        for pdf in discover_pdf_files(self.paths.raw_dir):
+        for pdf in basic_files(self.paths.raw_dir):
             if not pdf.name.casefold().startswith("g"):
                 continue
             if pdf in seen:

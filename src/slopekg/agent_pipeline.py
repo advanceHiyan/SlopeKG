@@ -9,12 +9,14 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import uuid
 
 from .agent_gateway import AgentGateway, dump, utc_now
 from .agent_prompts import DELIVERY_REPAIR, SYSTEM, TASK
 from .agent_settings import AgentSettings, VERSION
+from .agent_trace import live_trace, read_sdk_stdout
 from .model_client import ModelProfile, ModelError
 
 
@@ -158,14 +160,16 @@ class AgentPipeline:
             for item in input_pdfs:
                 source = Path(item).resolve(strict=True)
                 if source.suffix.lower() != '.pdf': raise ValueError('Explicit PDF files required')
-                source_hash = sha(source)
+                from .source_catalog import register
+                source_ref = register(self.paths.root, source)
+                source_hash = source_ref['source_sha256']
                 doc_id = 'pdf_'+source_hash[:20]
                 with fitz.open(source) as pdf:
                     pages = list((page_selections or {}).get(str(source), range(1,len(pdf)+1)))
                     if not pages or len(set(pages)) != len(pages) or any(type(p) is not int or p<1 or p>len(pdf) for p in pages):
                         raise ValueError('Invalid explicit physical-page selection')
                     doc = {'document_id':doc_id,'original_filename':source.name,'original_source_sha256':source_hash,
-                           'source_path':str(source),
+                           'source_path':source_ref['relative_path'], 'source_document_id':source_ref['source_document_id'],
                            'original_page_count':len(pdf),'selected_physical_pages':pages,'files':[]}
                     folder = workspace/'inputs'/doc_id
                     folder.mkdir(parents=True,exist_ok=True)
@@ -244,7 +248,7 @@ class AgentPipeline:
             if (control/'stop.request.json').exists():
                 result['processing_status']='cancelled';return result
             result['documents']=[{'id':d['document_id'],'name':d['original_filename'],
-                'path':d.get('source_path'),
+                'path':d.get('source_path'), 'source_document_id':d.get('source_document_id'),
                 'selection':{'selected_pages':d['selected_physical_pages'],'source_pages':d['original_page_count']},
                 'source_sha256':d['original_source_sha256'],'status':'prepared','facts':[],'objects':[]} for d in manifest['documents']]
             result['summary']={'documents':len(manifest['documents']),'pages':sum(len(d['selected_physical_pages']) for d in manifest['documents']),
@@ -282,9 +286,13 @@ class AgentPipeline:
                     'SYSTEMDRIVE','PROCESSOR_ARCHITECTURE','NUMBER_OF_PROCESSORS','HTTPS_PROXY','HTTP_PROXY','NO_PROXY','SSL_CERT_FILE','SSL_CERT_DIR'}}
                 env['SLOPEKG_GATEWAY_TOKEN']=gateway.secret
                 result['processing_status']='running';save()
-                with (control/'stdout.txt').open('w',encoding='utf-8') as stdout,(control/'stderr.txt').open('w',encoding='utf-8') as stderr:
+                with (live_trace(control.parent) as trace,
+                      (control/'stdout.txt').open('w', encoding='utf-8') as stdout,
+                      (control/'stderr.txt').open('w', encoding='utf-8') as stderr):
                     proc=subprocess.Popen([str(node),str(self.paths.root/'scripts/agent_sdk/run.mjs'),str(control/'launch.json')],
-                        cwd=workspace,env=env,stdout=stdout,stderr=stderr,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+                        cwd=workspace,env=env,stdout=subprocess.PIPE,stderr=stderr,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+                    reader = threading.Thread(target=read_sdk_stdout, args=(proc.stdout, stdout, trace), daemon=True)
+                    reader.start()
                     try:
                         stop_started=None
                         while proc.poll() is None:
@@ -302,7 +310,14 @@ class AgentPipeline:
                             time.sleep(2)
                     finally:
                         if proc.poll() is None:proc.terminate()
-                        proc.wait(timeout=15)
+                        try:
+                            proc.wait(timeout=15)
+                        except subprocess.TimeoutExpired:
+                            proc.kill()
+                            proc.wait()
+                            raise
+                        finally:
+                            reader.join()
                 result['usage']=gateway.usage();result['summary']['calls']=len(gateway.receipts)
                 if (control/'delivery-repair.json').is_file(): result['delivery_repair_attempted']=True
                 if (control/'stop.request.json').exists():

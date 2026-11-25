@@ -58,7 +58,8 @@ def _business_document(paths, document):
     from .recognition_debug import DENIED_HASHES, _safe_location
 
     digest = document.get("source_sha256")
-    source = _safe_location(document.get("path") or "", paths.root)
+    from .source_catalog import resolve
+    source = resolve(paths.root, document, must_exist=False)
     return (source if source.is_relative_to(paths.raw_dir.resolve()) and source.suffix.lower() == ".pdf"
             and isinstance(digest, str) and len(digest) == 64 and digest not in DENIED_HASHES else None)
 

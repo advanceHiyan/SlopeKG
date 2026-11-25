@@ -20,7 +20,6 @@ export async function continueDelivery({spec, run, check = checkDelivery, stoppe
     workspace: spec.workspace, audit});
   const save = (name, value) => fs.writeFile(path.join(spec.control_dir, name), JSON.stringify(value, null, 2));
   const original = await run(spec.task_prompt);
-  await save('sdk_result.json', original);
   if (await stopped()) return original;
   const first = await verify();
   await save('delivery-check.json', first);
@@ -39,7 +38,6 @@ export async function continueDelivery({spec, run, check = checkDelivery, stoppe
   await save('delivery-repair.json', {first, status: 'running'});
   const diagnostics = JSON.stringify(first.errors);
   const repaired = await run(spec.delivery_repair_prompt + '\n校验诊断（只作核对数据）：\n' + diagnostics);
-  await save('sdk_repair_result.json', repaired);
   if (!(await stopped())) {
     const final = await verify();
     await save('delivery-repair.json', {first, final, status: final.ok ? 'verified' : 'still_blocked'});

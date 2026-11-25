@@ -1,0 +1,43 @@
+原始资料定位与迁移（2026-11-24）
+
+原始资料统一保存在 data/rawPDF，名称保留，但允许 PDF、Word、Excel、图片和原始 Markdown。
+data/source_catalog.sqlite3 是资料定位登记库，须与原始资料一同保管和迁移；它不是可随意重建的缓存。
+识别任务内已有的 document_id / id 不改；跨模块原件身份使用 source_document_id。
+source_document_id 表示登记资料，source_sha256 表示这份资料的具体内容版本。
+登记库保存相对项目根目录的位置和历史路径别名，不保存原件副本。
+相同内容的不同来件不自动合并；同名不同版本不互相替代。
+
+新任务：资料列表返回 source_ref（编号@内容指纹），浏览器提交该值。
+智能识别、整读、基读的新记录保存 source_document_id、指纹和项目相对路径。
+新评估交接记录保存 source_document_id 和指纹；旧快照保留原值，经登记库读取原件。
+实际读取由 slopekg.source_catalog.resolve 完成，检查项目边界、版本和内容指纹。
+绝对路径只在运行时生成；旧机器绝对路径只有已明确登记的别名才能兼容。
+PDF页码仍表示原文件物理页，移动不重新编号，不改历史任务、候选或复核结论。
+
+配置 config/source-processing.json 明确基读处理清单；迁移后保留原14份范围。
+automatic_basic_enabled=false：目录变化和上传不再自动触发基础解析。
+上传仍保存并登记，用户从识别页面选择资料启动任务；归档不等于识别或评测授权。
+后续向基读清单加文件时须显式维护配置，不把标准、模拟资料和所有新样例一起自动跑。
+
+本次迁移清单与验收：.private/migrations/20261124_sources/
+migration.json：990份文件的原位置、新位置、编号、原始哈希和大小。
+verification.json：逐文件校验；markdown-links.json：链接修改的文本补丁。
+integration.json：青岚、既有评估证据、监测和巡查原件核验。
+原文来源与条款核对.md 只改链接，原哈希与改链后哈希均保留。
+
+后续移动原件：先暂停服务写入，取得 register 返回的编号及版本，验证目标不存在，
+用原子 rename 移动同盘文件，再调用 relocate 更新登记。不要重新登记为新资料替代移动操作。
+已有路径对应内容变化时，旧版本不会被悄悄替换；若须保留历史版本，需要另行明确版本保管方案。
+
+本次回退：停服后，先依据 markdown-links.json 逆向恢复修改，再运行
+python scripts/migrate_source_library.py rollback。
+回退只移动原件，不回滚用户后来产生的数据；文件有变化或旧位置被占用时停止。
+回退后需恢复服务前复核链接、处理配置和登记库位置。不要删除定位登记库。
+隐藏验收目录未参与扫描、迁移或测试。
+
+最终目录修订：02_规则来源顶层放规则来件，互联网下载单独一层；06目录撤销。
+回退链接时按 directory-link-fix、layout-adjustment-links、markdown-links 的逆序恢复，
+再按最终 migration.json 反向移动；中间目录也已作为历史别名登记。
+
+HTTP任务保留source_references编号与版本；排队结束实际执行前再次解析及校验，
+移动时同步选页位置，内容变更时拒绝启动识别，禁止沿用旧选择处理新版文件。

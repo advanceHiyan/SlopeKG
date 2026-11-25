@@ -29,7 +29,8 @@ def _raw(value: Any) -> Any:
 def build_inspection_history(paths: DemoPaths = PATHS) -> dict[str, Any]:
     from openpyxl import load_workbook
     from openpyxl.utils import get_column_letter
-    source = paths.root / SOURCE
+    from .source_catalog import resolve
+    source = resolve(paths.root, SOURCE)
     raw = source.read_bytes()
     digest = sha256(raw).hexdigest()
     batch_id = sha256(f'{VERSION}:{digest}'.encode()).hexdigest()[:24]
@@ -149,8 +150,9 @@ def history_source(paths: DemoPaths = PATHS) -> tuple[Path, bytes]:
     catalog = history_catalog(paths)
     if catalog['status'] == 'not_imported':
         raise FileNotFoundError('历史巡查尚未导入')
-    source = (paths.root / catalog['source_file']).resolve()
-    if source != (paths.root / SOURCE).resolve():
+    from .source_catalog import resolve
+    source = resolve(paths.root, catalog['source_file'], must_exist=False)
+    if source != resolve(paths.root, SOURCE, must_exist=False):
         raise ValueError('巡查来源路径不合法')
     data = source.read_bytes()
     if sha256(data).hexdigest() != catalog['source_sha256']:

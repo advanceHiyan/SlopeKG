@@ -74,8 +74,8 @@ STAGES = {
 
 
 def _safe_location(path, root):
-    path = Path(path)
-    path = (path if path.is_absolute() else Path(root) / path).resolve()
+    from .source_catalog import resolve
+    path = resolve(root, path, must_exist=False)
     lower = path.as_posix().lower()
     if (not path.is_relative_to(Path(root).resolve()) or '/.private/evaluation/' in lower
             or re.search(r'/(?:sealed_holdout|r0[123])/', lower)):
@@ -410,7 +410,8 @@ def debug_image(paths, *, route, run_id, document, key, index):
 
 def debug_source(paths, *, route, run_id, document):
     _, _, doc = _document(paths, route, run_id, document)
-    source = _safe_location(doc['path'], paths.root)
+    from .source_catalog import resolve
+    source = resolve(paths.root, doc, must_exist=False)
     from .debug_history import checked_artifact
     checked_artifact(source)
     expected = doc.get('source_sha256')

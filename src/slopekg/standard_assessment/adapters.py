@@ -84,7 +84,8 @@ class PilotAdapter:
 
     def basic_context(self, evidence: dict) -> str:
         doc = self.documents.get(evidence.get("document_id"), {})
-        path = self.root / str(doc.get("path") or ("data/rawPDF/" + evidence.get("source_file", "unknown"))).replace("\\", "/")
+        from ..source_catalog import resolve
+        path = resolve(self.root, doc.get("path") or ("data/rawPDF/" + evidence.get("source_file", "unknown")), must_exist=False)
         source_hash = doc.get("source_sha256", "unknown")
         if path.is_file():
             source_hash = sha(path)
@@ -176,7 +177,8 @@ class PilotAdapter:
             is_zoned_g344 = route == "G344" and belongs_document
             if not belongs_document or not (station_matches or is_zoned_g344 or e.get("field") == "survey_period"):
                 continue
-            path = self.root / e["source_path"]
+            from ..source_catalog import resolve
+            path = resolve(self.root, e["source_path"], must_exist=False)
             if sha(path) != e["source_pdf_sha256"]:
                 raise ValueError("curated source PDF changed")
             page_id = self.page_context(path, e["file_page_1_based"])

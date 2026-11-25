@@ -1,5 +1,6 @@
 """Read-only application queries with explicitly supplied workspace paths."""
 from __future__ import annotations
+from .source_catalog import basic_files
 
 from datetime import datetime
 from pathlib import Path
@@ -40,7 +41,7 @@ def document_inventory(paths: DemoPaths = PATHS) -> dict[str, Any]:
 
     rows = []
     ensure_dir(paths.raw_dir)
-    for file in discover_pdf_files(paths.raw_dir):
+    for file in basic_files(paths.raw_dir):
         parsed_record = by_name.get(file.name)
         doc_id = parsed_record.get("id") if parsed_record else None
         stat = file.stat()

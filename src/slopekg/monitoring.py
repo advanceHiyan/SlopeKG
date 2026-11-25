@@ -173,7 +173,9 @@ def _column_letter(index: int) -> str:
 
 
 def build_huichang_pilot(paths: DemoPaths = PATHS) -> dict[str, Any]:
-    source_dir = paths.root / "data" / "202610" / "监测数据" / "会昌"
+    source_dir = paths.root / "data/rawPDF/07_时序与监测资料/202610时序数据/监测数据/会昌"
+    if not source_dir.is_dir():
+        source_dir = paths.root / "data" / "202610" / "监测数据" / "会昌"
     sources = [source_dir / name for name in PILOT_FILES]
     missing = [p.name for p in sources if not p.is_file()]
     if missing:
@@ -341,8 +343,11 @@ def source_file(series_id: str, paths: DemoPaths = PATHS) -> Path:
     meta = next((s for s in monitoring_catalog(paths).get("series", []) if s["id"] == series_id), None)
     if meta is None:
         raise KeyError("unknown monitoring series")
-    source = (paths.root / meta["source_file"]).resolve()
-    source.relative_to((paths.root / "data" / "202610" / "监测数据" / "会昌").resolve())
+    from .source_catalog import resolve
+    source = resolve(paths.root, meta["source_file"], sha256=meta["sha256"], must_exist=False)
+    allowed = [paths.root / "data/202610/监测数据/会昌", paths.raw_dir / "07_时序与监测资料/202610时序数据/监测数据/会昌"]
+    if not any(source.is_relative_to(p.resolve()) for p in allowed):
+        raise ValueError("监测资料路径不合法")
     if _digest(source.read_bytes()) != meta["sha256"]:
         raise ValueError("原表已变化，与当前导入版本不一致，请重新构建样例")
     return source

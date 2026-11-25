@@ -121,3 +121,6 @@
   .workbench-row .workbench-actions { justify-content: flex-start; }
   .workbench-dialog { padding: 14px; }
 }
+
+.workbench-more > summary { width: fit-content; cursor: pointer; margin-left: auto; }
+.workbench-more[open] > .workbench-actions { margin-top: .5rem; }

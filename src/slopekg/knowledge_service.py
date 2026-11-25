@@ -45,9 +45,10 @@ def knowledge_payload(paths, *, entity_id='', status='', offset=0, limit=50):
     implementation = version_status(run.get('producer'))
     for doc in docs:
         try:
-            digest = hashlib.sha256(Path(doc['path']).read_bytes()).hexdigest()
+            from .source_catalog import resolve
+            digest = hashlib.sha256(resolve(paths.root, doc, must_exist=False).read_bytes()).hexdigest()
             doc['source_status'] = 'current' if digest == doc['source_sha256'] else 'source_changed'
-        except OSError:
+        except (OSError, ValueError):
             doc['source_status'] = 'source_unavailable'
         reason = doc['source_status'] if doc['source_status'] != 'current' else (
             'implementation_changed' if implementation != 'current' else '')
@@ -61,8 +62,9 @@ def knowledge_payload(paths, *, entity_id='', status='', offset=0, limit=50):
         raise ValueError('对象不存在')
     rows, relations = [], []
     for doc in docs:
-        source = Path(doc['path']).resolve()
-        source_path = source.relative_to(paths.raw_dir.resolve()).as_posix() if source.is_relative_to(paths.raw_dir.resolve()) else None
+        from .source_catalog import resolve
+        source = resolve(paths.root, doc, must_exist=False)
+        source_path = source.relative_to(paths.root.resolve()).as_posix() if source.is_relative_to(paths.raw_dir.resolve()) else None
         relations.extend({**r, 'file_name': source.name, 'source_path': source_path}
             for r in doc.get('relations', []) if (not entity_id or r['entity_id'] == entity_id)
             and (not status or r['status'] == status))

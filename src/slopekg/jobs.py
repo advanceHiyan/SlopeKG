@@ -1,5 +1,6 @@
 """Background task state and source-directory scheduling, independent of HTTP."""
 from __future__ import annotations
+from .source_catalog import basic_files
 
 import json
 import threading
@@ -178,12 +179,15 @@ class PdfDirectoryWatcher:
     def snapshot(self) -> tuple[tuple[str, int, int], ...]:
         ensure_dir(self.paths.raw_dir)
         rows = []
-        for file in discover_pdf_files(self.paths.raw_dir):
+        for file in basic_files(self.paths.raw_dir):
             stat = file.stat()
             rows.append((file.name, stat.st_size, stat.st_mtime_ns))
         return tuple(rows)
 
     def check_once(self) -> bool:
+        from .source_catalog import automatic_basic_enabled
+        if not automatic_basic_enabled(self.paths.root):
+            return False
         snapshot = self.snapshot()
         if snapshot != self._candidate:
             self._candidate = snapshot

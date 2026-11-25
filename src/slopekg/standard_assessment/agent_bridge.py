@@ -107,14 +107,8 @@ def recognition_store(paths, run_id):
         run['assessment_submission'] = read_json(root/'workspace/outputs/assessment.json')
     for doc in run.get('documents', []):
         if doc['source_sha256'] in DENIED_HASHES: raise ValueError('该资料不在开放调试范围')
-        source = Path(doc.get('path') or '')
-        if not source.is_file():
-            # Legacy runs stored the original filename/hash, not its path.
-            # Search only the project source directory, never evaluation files.
-            choices = list(paths.raw_dir.rglob(doc['name']))
-            source = next((p for p in choices if hashlib.sha256(p.read_bytes()).hexdigest() == doc['source_sha256']), source)
-        source = _safe_location(source, paths.root)
-        if not source.is_file(): raise ValueError('未找到与第五路哈希匹配的原PDF：'+doc['name'])
+        from ..source_catalog import resolve
+        source = resolve(paths.root, doc)
         doc['path'] = str(source)
         doc['units'] = []
         entry = next((d for d in manifest.get('documents', []) if d['document_id'] == doc['id']), {})
@@ -244,10 +238,12 @@ def prepare(data, request, paths, meta, original_context, original_run_hash, *, 
     except KeyError: pass
     originals = {r['id']: r for r in data['raw']}
     source_path = str(data['source'].relative_to(paths.root))
+    from ..source_catalog import register
+    source_ref = register(paths.root, data['source'])
     source_rows, contexts, facts, mapping, bindings = [], [], [], [], []
     for row in proposal['inputs']:
         related = [originals[i] for i in row.get('fact_ids',[])]
-        src = {'record_ref_id':identity('agentsource_',{'context':context,'input':row}), 'source_path':source_path,
+        src = {'record_ref_id':identity('agentsource_',{'context':context,'input':row}), 'source_path':source_path,'source_document_id':source_ref['source_document_id'],
                'snapshot_sha256':data['sha256'],'collection':'agent_assessment_submission','record_id':row['id'],
                'original_record':copy.deepcopy(row),'original_facts':related,'recognition_context':context}
         spans = []
@@ -255,7 +251,7 @@ def prepare(data, request, paths, meta, original_context, original_run_hash, *, 
             evidence = f.get('evidence', [])
             for e in evidence if isinstance(evidence, list) else [evidence]:
                 spans.append({'quote':e['quote'],'file_page_1_based':e['physical_page'],'locator':e['locator'],'source_fact_id':f['id']})
-        ctx = {'context_id':identity('agentctx_',src),'source_path':source_path,'source_sha256':data['sha256'],
+        ctx = {'context_id':identity('agentctx_',src),'source_path':source_path,'source_document_id':source_ref['source_document_id'],'source_sha256':data['sha256'],
                'spans':spans,'table_context':{},'recognition_context':context}
         conflicted = row.get('status') == 'conflict' or any(f.get('model_status', f.get('status')) in {'conflict','unclear','partial'} for f in related)
         unresolved_scope = isinstance(row.get('scope'), str) and bool(row['scope'])

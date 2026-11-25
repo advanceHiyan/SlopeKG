@@ -128,7 +128,7 @@ class RecognitionServiceTests(unittest.TestCase):
             with self.subTest(extra=extra),self.assertRaises(ValueError):visual_job_options(self.paths,{**body,**extra})
 
     def test_nested_pdf_catalog_and_profile_listing_do_not_read_secrets(self):
-        self.assertEqual(recognition_documents(self.paths)['documents'][0]['path'],'nested/source.pdf')
+        self.assertEqual(recognition_documents(self.paths)['documents'][0]['path'],'data/rawPDF/nested/source.pdf')
         with patch.object(CompatibleVisionClient,'_key',side_effect=AssertionError('no credentials in listing')):
             catalog=profile_catalog(self.paths)
         self.assertEqual(catalog['profiles'][0]['id'],'provider')
@@ -167,7 +167,7 @@ class RecognitionServiceTests(unittest.TestCase):
                 with opener.open(req,timeout=5) as response:return json.load(response)
             try:
                 self.assertEqual(request('/api/recognition/profiles')['profiles'][0]['id'],'provider')
-                self.assertEqual(request('/api/recognition/documents')['documents'][0]['path'],'nested/source.pdf')
+                self.assertEqual(request('/api/recognition/documents')['documents'][0]['path'],'data/rawPDF/nested/source.pdf')
                 job=request('/api/pipeline/jobs',{'recognizer':'multimodal','input_pdfs':['nested/source.pdf'],
                                                 'model_profile':'provider'})
                 deadline=time.monotonic()+5
@@ -188,7 +188,7 @@ class RecognitionServiceTests(unittest.TestCase):
             'receipts':[{'private':'not public'}], 'documents':[{'id':'d','path':str(self.paths.raw_dir/'nested/source.pdf'),
             'pages':[],'facts':[fact,{**fact,'id':'g','status':'verified_model'}]}]})
         result=recognition_payload(self.paths,status='pending',limit=1)
-        self.assertEqual(result['count'],1);self.assertEqual(result['rows'][0]['source_path'],'nested/source.pdf')
+        self.assertEqual(result['count'],1);self.assertEqual(result['rows'][0]['source_path'],'data/rawPDF/nested/source.pdf')
         self.assertIsNone(result['precision']);self.assertNotIn('private-key',json.dumps(result))
         self.assertNotIn(str(self.paths.root),json.dumps(result))
 

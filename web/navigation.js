@@ -33,23 +33,23 @@
   if (!header) { header = document.createElement('header'); header.className = 'site-header'; document.body.prepend(header); }
   header.classList.add('app-header');
   const links = [
-    ['index.html', '总览'],
-    ['pdf-library.html', '资料管理'],
-    ['recognition-methods.html', '识别方法'],
-    ['slope-library.html', '边坡资料库'],
-    ['graph.html', '关系图谱'],
     ['slope-assessment.html', '风险研判'],
+    ['slope-library.html', '边坡资料库'],
+    ['rules.html', '规则库'],
   ];
   const moreLinks = [
-    ['rules.html', '规则库'],
+    ['pdf-library.html', '资料管理'],
+    ['pdf-ingestion.html', '识别任务'],
+    ['recognition-methods.html', '识别方法'],
+    ['overview.html', '项目总览与导出'],
     ['data-status.html', '数据与接口'],
-    ['recognition-debug.html', '开发工具 · 识别调试'],
+    ['recognition-debug.html', '识别调试'],
   ];
   function link([file, title]) {
     const current = page === file ? 'page' : currentMethod && file === 'recognition-methods.html' ? 'location' : '';
     return `<a href="./${file}" ${current ? `class="active" aria-current="${current}"` : ''}>${title}</a>`;
   }
-  header.innerHTML = `<div class="app-header-inner"><a class="app-brand" href="./index.html">SlopeKG<small>边坡资料与风险分析</small></a><nav class="app-nav" aria-label="主导航">${links.map(link).join('')}<details class="app-more"><summary>更多</summary><div>${moreLinks.map(link).join('')}</div></details></nav></div>`;
+  header.innerHTML = `<div class="app-header-inner"><a class="app-brand" href="./index.html">SlopeKG<small>边坡资料与风险分析</small></a><nav class="app-nav" aria-label="主导航">${links.map(link).join('')}<details class="app-more"><summary>后台管理</summary><div>${moreLinks.map(link).join('')}</div></details></nav></div>`;
   if (oldBack || returnTo) {
     const bar = document.createElement('div'); bar.className = 'app-context';
     const a = oldBack || document.createElement('a'); a.className = 'context-back';

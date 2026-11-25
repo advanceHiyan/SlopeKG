@@ -73,13 +73,14 @@ class AssessmentWorkflow:
             snapshots = dict(case['source_hashes'])
             contexts = [self.store.get('evidence_context',i,db) for i in case['context_ids']]
         keywords = ['发育程度','危害程度','受威胁','威胁人口','威胁人数','人员伤亡','经济损失','潜在损失','直接损失']
-        files = [self.paths.root/p for p in snapshots if p.lower().endswith('.pdf') and '规范' not in Path(p).name]
+        from ..source_catalog import resolve
+        files = [(p, resolve(self.paths.root, p, sha256=digest)) for p, digest in snapshots.items() if p.lower().endswith('.pdf') and '规范' not in Path(p).name]
         hits, searched = [], []
         import fitz
-        for path in files:
-            if not path.is_file() or sha(path)!=snapshots[str(path.relative_to(self.paths.root))]:
+        for original_path, path in files:
+            if not path.is_file() or sha(path)!=snapshots[original_path]:
                 raise OSError('source changed since case preparation')
-            known_pages = {s['file_page_1_based'] for c in contexts if c['source_path']==str(path.relative_to(self.paths.root))
+            known_pages = {s['file_page_1_based'] for c in contexts if c['source_path']==original_path
                            for s in c['spans'] if s.get('file_page_1_based')}
             with fitz.open(path) as document:
                 page_count=len(document)

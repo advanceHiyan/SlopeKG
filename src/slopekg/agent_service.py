@@ -38,7 +38,8 @@ def resume_inputs(paths, run):
     raw = paths.raw_dir.resolve()
     files, pages = [], {}
     for doc in run['documents']:
-        source = Path(doc.get('path') or '').resolve()
+        from .source_catalog import resolve
+        source = resolve(paths.root, doc, must_exist=False)
         entry = saved.get(doc['id'], {})
         selected = doc.get('selection', {}).get('selected_pages')
         if (not source.is_relative_to(raw) or source.suffix.lower() != '.pdf' or not source.is_file()
@@ -233,7 +234,7 @@ def agent_workspace(paths, *, run_id='', offset=-1, limit=40, event=None):
     run=select_run(paths,run_id)
     if not run:return {'rows':[],'count':0,'offset':0,'files':[],'pages':[]}
     root=run_root(paths,run)
-    trace=trace_snapshot(root,offset=offset,limit=limit,event=event)
+    trace=trace_snapshot(root,project=paths.root,offset=offset,limit=limit,event=event)
     if event is not None:return trace
     manifest=read_json(root/'workspace/manifest.json',{})
     pages=[{'document_id':d['document_id'],'name':d.get('original_filename',d['document_id']),
@@ -248,4 +249,4 @@ def agent_workspace(paths, *, run_id='', offset=-1, limit=40, event=None):
             files.append({'path':p.relative_to(root).as_posix(),'name':p.name,'bytes':target.stat().st_size})
     return trace | {'run_id':run.get('run_id'),'files':files,'pages':pages,'errors':run.get('errors',[]),
         'storage':{'root':str(root),'inputs':str(root/'workspace/inputs'),'outputs':str(root/'workspace/outputs'),
-                   'trace':str(root/'control/events.jsonl'),'exchanges':str(root/'control/exchanges')}}
+                   'trace':trace['source'],'exchanges':str(root/'control/exchanges')}}

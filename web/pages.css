@@ -290,3 +290,6 @@ a { color: inherit; }
   .manual-form-footer .button { flex-grow: 1; }
   .grid.metrics-grid, .grid.risk-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+.rule-archive > summary { width: fit-content; cursor: pointer; }
+.rule-archive[open] > summary { margin-bottom: 1rem; }

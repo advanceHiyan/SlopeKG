@@ -67,7 +67,8 @@ def extraction_batches(groups,blocks,settings,links=()):
 
 
 class DocumentPipeline:
-    def __init__(self,model,output_dir,*,settings=None,review_model=None,progress_callback=None):
+    def __init__(self,model,output_dir,*,settings=None,review_model=None,progress_callback=None,project_root=None):
+        self.project_root=project_root
         self.model=model;self.review_model=review_model or model;self.output_dir=Path(output_dir).resolve()
         self.settings=settings or DocumentSettings();self.progress_callback=progress_callback
         self.runtime=VisualRuntime(model,self.review_model,self.output_dir,self.settings,version=VERSION,
@@ -140,6 +141,10 @@ class DocumentPipeline:
                         'selection':{'scope':'whole_document' if page_selections is None else 'selected_pages','selected_pages':numbers},
                         'pages':[],'blocks':[],'groups':[],'claims':[],'facts':[],'relations':[],'stages':[],
                         'errors':[],'unresolved':[],'status':'prepared' if prepare_only else 'running'}
+                    if self.project_root is not None:
+                        from .source_catalog import register
+                        ref = register(self.project_root, source)
+                        doc.update(source_document_id=ref['source_document_id'], path=ref['relative_path'])
                     result['documents'].append(doc);self.runtime.document_id=doc['id']
                     images={}
                     for number in numbers:

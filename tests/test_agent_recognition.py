@@ -12,7 +12,7 @@ import urllib.error
 from slopekg.agent_gateway import AgentGateway, dump
 from slopekg.agent_pipeline import AgentPipeline, validate_outputs
 from slopekg.agent_service import agent_artifact, agent_job_options, agent_payload, agent_runs, agent_workspace, stop_agent, select_run
-from slopekg.agent_trace import trace_snapshot
+from slopekg.agent_trace import live_trace, read_sdk_stdout, trace_snapshot
 from slopekg.agent_settings import AgentSettings
 from slopekg.model_client import ModelProfile, ModelError
 from slopekg.pipeline import DemoPipeline
@@ -141,6 +141,22 @@ class AgentContracts(unittest.TestCase):
             self.assertEqual(second['count'],2);self.assertEqual(second['rows'][0]['status'],'complete')
             self.assertIn('result',trace_snapshot(root,event='1')['event'])
             self.assertEqual(trace_snapshot(root)['count'],2)
+
+    def test_sdk_stdout_projects_live_events_without_writing_a_trace_file(self):
+        with TemporaryDirectory() as td:
+            root = Path(td)
+            message = {'slopekg_trace': {'seq': 1, 'type': 'assistant/message',
+                       'data': {'step': 1, 'message': {'content': [{'type': 'text', 'text': '已看原页'}]}}}}
+            pipe = io.BytesIO((json.dumps(message) + '\n{"status":"idle"}\n').encode())
+            diagnostics = io.StringIO()
+            with live_trace(root) as trace:
+                read_sdk_stdout(pipe, diagnostics, trace)
+                result = trace_snapshot(root)
+                self.assertEqual(result['source'], 'SDK 实时通知')
+                self.assertEqual(result['rows'][0]['text'], '已看原页')
+                self.assertEqual(diagnostics.getvalue(), '{"status":"idle"}\n')
+                self.assertFalse((root/'control/events.jsonl').exists())
+            self.assertEqual(trace_snapshot(root)['rows'], [])
 
     def test_history_selection_artifacts_and_stop_are_bound_to_run(self):
         with TemporaryDirectory() as td:

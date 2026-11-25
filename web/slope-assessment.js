@@ -492,6 +492,7 @@
         ${versions.length > 1 ? `<label class="workbench-version" for="wsVersion">结果版本<select id="wsVersion">
           <option value="" ${!state.resultId ? 'selected' : ''}>当前案例 · 版本 ${e(record.resolution_version)}</option>
           ${versions.filter(item => item.result_id !== currentResult()?.result_id).map(item => `<option value="${e(item.result_id)}" ${state.resultId === item.result_id ? 'selected' : ''}>版本 ${e(item.resolution_version)} · ${e(resultTitle(item))}</option>`).join('')}</select></label>` : ''}
+        <p class="workbench-muted">本结果使用的规则版本 · ${e(result?.rule_version || "历史结果未记录")}</p>
         ${scopeTrace(record)}${reviewHistory()}
         ${active && canSupplement ? '<button type="button" class="button ghost small" data-action="evaluate">重新计算</button>' : ''}</details></section>`;
   }
@@ -515,6 +516,7 @@
 
   async function readCatalog() {
     state.catalog = await api.requestJson(`${base}catalog`);
+    $('wsRuleVersion').textContent = state.catalog.rule_version ? '当前国标规则包 · ' + state.catalog.rule_version : '';
   }
 
   async function readSlope(id) {

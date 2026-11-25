@@ -18,8 +18,9 @@
         <p>选边坡、选资料、开始评估。页面会显示本次结论和还缺哪些证据。</p>
       </div>
       <div class="workbench-actions">
-        <a class="button" id="wsIngest" href="./pdf-ingestion.html">上传或识别 PDF</a>
-        <a class="button ghost" href="./risk.html?legacy=1">原有评估与筛查</a>
+        <details class="workbench-more"><summary class="button secondary">相关操作</summary><div class="workbench-actions"><a class="button ghost" id="wsIngest" href="./pdf-ingestion.html">上传或识别 PDF</a>
+        <a class="button ghost" href="./risk.html?legacy=1">历次评估与 P1—P4 筛查</a>
+        <small id="wsRuleVersion"></small><a class="button ghost" href="./overview.html#export">导出离线成果</a></div></details>
       </div>
     </div>
     <div id="wsTestBanner" class="notice" hidden>模拟验收工作区。本页的资料、评估和人工复核仅用于本次测试。</div>
