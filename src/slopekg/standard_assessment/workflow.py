@@ -172,7 +172,12 @@ class AssessmentWorkflow:
             attempt=len(previous)+1
             run_id=identity('judgment_attempt_',{'request_hash':key,'attempt':attempt})
         receipt={};error=None;rejected_answer=None;validation_error=None
-        if not packet['facts']:
+        if packet.get('truncated'):
+            error='incomplete_evidence_packet'
+            validation_error='证据包存在截断或遗漏，本次没有发送模型请求；请按规则完整分组后重新处理。'
+            answer={'decision':'abstain','development':None,'support':[],'counterevidence':[],
+                    'missing':[],'rationale':validation_error,'rule_refs':[]}
+        elif not packet['facts']:
             answer={'decision':'abstain','development':None,'support':[],'counterevidence':[],
                     'missing':['缺少同对象时期、有原句支持的观察资料'],'rationale':'本次证据不足，未发送模型请求。','rule_refs':[]}
         else:

@@ -7,15 +7,16 @@
   <link rel="stylesheet" href="./pages.css?v=20261102-nav3"/>
   <link rel="stylesheet" href="./navigation.css?v=20261109-workbench"/>
   <link rel="stylesheet" href="./slope-assessment.css?v=20261110-history"/>
+  <link rel="stylesheet" href="./assessment-hybrid.css?v=20261125"/>
 </head>
 <body class="portal-body">
   <header class="site-header"></header>
   <main class="page-main slope-workbench">
     <div class="page-heading">
       <div>
-        <p class="workbench-kicker">GB/T 40112—2021 · 滑坡现状危险性评估</p>
+        <p class="workbench-kicker">资料证据 · 规则 · 计算 · 人工复核</p>
         <h1>风险研判</h1>
-        <p>选边坡、选资料、开始评估。页面会显示本次结论和还缺哪些证据。</p>
+        <p>核对本次资料与规则，查看有出处的候选判断，并围绕结果继续追问。</p>
       </div>
       <div class="workbench-actions">
         <details class="workbench-more"><summary class="button secondary">相关操作</summary><div class="workbench-actions"><a class="button ghost" id="wsIngest" href="./pdf-ingestion.html">上传或识别 PDF</a>
@@ -23,6 +24,8 @@
         <small id="wsRuleVersion"></small><a class="button ghost" href="./overview.html#export">导出离线成果</a></div></details>
       </div>
     </div>
+    <section id="hybridAssessment" class="assessment-app" aria-label="资料与规则研判"><p role="status">正在读取规则与资料…</p></section>
+    <details id="wsLegacy" class="assessment-legacy"><summary>既有国标评估与历史</summary>
     <div id="wsTestBanner" class="notice" hidden>模拟验收工作区。本页的资料、评估和人工复核仅用于本次测试。</div>
     <div id="wsNotice" class="notice workbench-notice" role="status" aria-live="polite" hidden></div>
     <div id="wsSourceHint" class="notice info" hidden></div>
@@ -42,6 +45,7 @@
         <section class="card detail-empty">正在读取边坡和资料…</section>
       </div>
     </div>
+    </details>
   </main>
   <dialog id="wsDialog" class="workbench-dialog" aria-labelledby="wsDialogTitle">
     <form id="wsActionForm">
@@ -60,5 +64,6 @@
   <script src="./navigation.js?v=20261109-workbench"></script>
   <script src="./api.js?v=20261028"></script>
   <script src="./slope-assessment.js?v=20261110-history"></script>
+  <script src="./assessment-hybrid.js?v=20261125"></script>
 </body>
 </html>

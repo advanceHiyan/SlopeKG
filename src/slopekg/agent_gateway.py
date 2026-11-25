@@ -40,8 +40,13 @@ def dump(path, value):
             time.sleep(0.05*(attempt+1))
 
 
+DOCUMENT_TOOLS = frozenset({'list_files','read_text','search_text','view_image','write_text','write_json','check_outputs'})
+ASSESSMENT_TOOLS = frozenset({'get_rule_context','get_case_evidence','calculate','submit_assessment'})
+
+
 class AgentGateway(AbstractContextManager):
-    def __init__(self, profile: ModelProfile, root: Path, audit_dir: Path, *, max_calls=None, transport=None):
+    def __init__(self, profile: ModelProfile, root: Path, audit_dir: Path, *, max_calls=None, transport=None,
+                 allowed_tools=None, capture_exchange=False):
         self.profile = profile
         self.audit_dir = Path(audit_dir)
         self.max_calls = max_calls
@@ -51,6 +56,10 @@ class AgentGateway(AbstractContextManager):
         self._lock = threading.Lock()
         self.receipts = []
         self.transport = transport or urllib.request.build_opener(NoRedirect()).open
+        self.allowed_tools = DOCUMENT_TOOLS if allowed_tools is None else frozenset(allowed_tools)
+        if not self.allowed_tools or not self.allowed_tools <= DOCUMENT_TOOLS | ASSESSMENT_TOOLS:
+            raise ValueError('Unsupported gateway tool capability')
+        self.capture_exchange = bool(capture_exchange)
         self.server = None
 
     def __enter__(self):
@@ -84,9 +93,8 @@ class AgentGateway(AbstractContextManager):
                     payload = json.loads(self.rfile.read(size))
                     if payload.get('model') != owner.profile.model:
                         return self.reject(400, 'Model differs from the frozen project profile')
-                    allowed = {'list_files','read_text','search_text','view_image','write_text','write_json','check_outputs'}
                     names = {t.get('function',{}).get('name') for t in payload.get('tools',[])}
-                    if names-allowed:
+                    if names-owner.allowed_tools:
                         return self.reject(400, 'SDK tool catalog changed; compatibility check required')
                     with owner._lock:
                         if owner.max_calls is not None and len(owner.receipts) >= owner.max_calls:
@@ -117,6 +125,8 @@ class AgentGateway(AbstractContextManager):
         payload.pop('dsh_session_log', None)
         payload.pop('dsh_plugin_packages', None)
         body = json.dumps(payload, ensure_ascii=False).encode('utf-8')
+        if self.capture_exchange:
+            dump(self.audit_dir / f'{number:04d}.request.json', payload)
         receipt.update(requested_max_output_tokens=payload['max_tokens'],
                        request_sha256=hashlib.sha256(body).hexdigest(),
                        usage=None, finish_reasons=[], stream_done=False)
@@ -133,30 +143,40 @@ class AgentGateway(AbstractContextManager):
                 handler.end_headers()
                 handler.close_connection = True
                 sent_headers = True
-                while True:
-                    line = upstream.readline()
-                    if not line:
-                        break
-                    handler.wfile.write(line)
-                    handler.wfile.flush()
-                    if not line.startswith(b'data:'):
-                        continue
-                    data = line[5:].strip()
-                    if data == b'[DONE]':
-                        receipt['stream_done'] = True
-                        continue
-                    try:
-                        event = json.loads(data)
-                    except ValueError:
-                        receipt['malformed_sse'] = True
-                        continue
-                    if event.get('usage'):
-                        receipt['usage'] = event['usage']
-                    if event.get('model'):
-                        receipt['response_model'] = event['model']
-                    for choice in event.get('choices', []):
-                        if choice.get('finish_reason'):
-                            receipt['finish_reasons'].append(choice['finish_reason'])
+                capture = None
+                if self.capture_exchange:
+                    self.audit_dir.mkdir(parents=True, exist_ok=True)
+                    capture = (self.audit_dir / f'{number:04d}.response.sse').open('wb')
+                try:
+                    while True:
+                        line = upstream.readline()
+                        if not line:
+                            break
+                        if capture:
+                            capture.write(line)
+                        handler.wfile.write(line)
+                        handler.wfile.flush()
+                        if not line.startswith(b'data:'):
+                            continue
+                        data = line[5:].strip()
+                        if data == b'[DONE]':
+                            receipt['stream_done'] = True
+                            continue
+                        try:
+                            event = json.loads(data)
+                        except ValueError:
+                            receipt['malformed_sse'] = True
+                            continue
+                        if event.get('usage'):
+                            receipt['usage'] = event['usage']
+                        if event.get('model'):
+                            receipt['response_model'] = event['model']
+                        for choice in event.get('choices', []):
+                            if choice.get('finish_reason'):
+                                receipt['finish_reasons'].append(choice['finish_reason'])
+                finally:
+                    if capture:
+                        capture.close()
                 reasons = receipt['finish_reasons']
                 receipt['status'] = ('complete' if receipt['stream_done'] and reasons
                     and all(v in {'stop', 'tool_calls'} for v in reasons)

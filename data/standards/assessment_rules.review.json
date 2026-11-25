@@ -1,0 +1,1737 @@
+{
+  "schema_version": "slopekg.assessment-rules/1",
+  "seed_version": "2026-11-25.review-1",
+  "expert_approved": false,
+  "entries": [
+    {
+      "id": "GBT40112-T4-CONTEXT",
+      "revision": 1,
+      "schema_version": "slopekg.assessment-rules/1",
+      "title": "滑坡发育程度分级表",
+      "kind": "qualitative",
+      "mode": "context",
+      "branch": "standard",
+      "hazard_types": [
+        "滑坡"
+      ],
+      "condition_text": "强发育｜a）滑坡前缘临空，坡度较陡且常处于地表径流的冲刷之下，有发展趋势并有季节性泉水出露，岩土潮湿、饱水；b）滑体平均坡度>40°，坡面上有多条新发展的滑坡裂缝，其上建筑物、植被有新的变形迹象；c）后缘壁上可见擦痕或有明显位移迹象，后缘有裂缝发育｜不稳定 F_s≤1.00\n中等发育｜a）滑坡前缘临空，有间断季节性地表径流流经，岩土体较湿，斜坡坡度为30°～45°；b）滑体平均坡度为25°～40°，坡面上局部有小的裂缝，其上建筑物、植被无新的变形迹象；c）后缘壁上有不明显变形迹象；后缘有断续的小裂缝发育｜欠稳定 1.00<F_s≤F_st\n弱发育｜a）滑坡前缘斜坡较缓，临空高差小，无地表径流流经和继续变形的迹象，岩土体干燥；b）滑体平均坡度<25°，坡面上无裂缝发展，其上建筑物、植被未有新的变形迹象；c）后缘壁上无擦痕和明显位移迹象，原有裂缝已被充填｜稳定 F_s>F_st",
+      "output_text": "结合完整特征提出相应候选，不将单项或系数列替代综合判断。",
+      "output_kind": "development",
+      "allowed_outputs": [
+        "强发育",
+        "中等发育",
+        "弱发育"
+      ],
+      "input_requirements": [
+        "同一对象、评价时点、工况及可追溯原文证据"
+      ],
+      "method_id": null,
+      "method_parameters": {},
+      "sources": [
+        {
+          "path": "data/rawPDF/02_规则来源/2021地质灾害评估规范.pdf",
+          "sha256": "bddc7e43305f6384d4d193793e03b2d5cc3006649df7796d8f7f36c0030dc583",
+          "pages": [
+            10
+          ],
+          "clause": "表4",
+          "quote": "",
+          "standard": "GB/T 40112—2021",
+          "source_check": "transcribed_not_expert_approved"
+        }
+      ],
+      "limitations": [
+        "直接把单个特征、坡度或阶段等同于整体发育等级",
+        "把表5阶段名改写为表4发育程度而不解释依据",
+        "让LLM自己补出现场事实或改变已核实数值"
+      ],
+      "review_issues": [
+        "RV-001"
+      ],
+      "context": {
+        "raw_table": {
+          "id": "GBT40112-2021-T4",
+          "number": "4",
+          "title": "滑坡发育程度分级表",
+          "source_pages": [
+            10
+          ],
+          "columns": [
+            "发育程度",
+            "发育特征",
+            "稳定系数F_s"
+          ],
+          "rows": [
+            [
+              "强发育",
+              "a）滑坡前缘临空，坡度较陡且常处于地表径流的冲刷之下，有发展趋势并有季节性泉水出露，岩土潮湿、饱水；b）滑体平均坡度>40°，坡面上有多条新发展的滑坡裂缝，其上建筑物、植被有新的变形迹象；c）后缘壁上可见擦痕或有明显位移迹象，后缘有裂缝发育",
+              "不稳定 F_s≤1.00"
+            ],
+            [
+              "中等发育",
+              "a）滑坡前缘临空，有间断季节性地表径流流经，岩土体较湿，斜坡坡度为30°～45°；b）滑体平均坡度为25°～40°，坡面上局部有小的裂缝，其上建筑物、植被无新的变形迹象；c）后缘壁上有不明显变形迹象；后缘有断续的小裂缝发育",
+              "欠稳定 1.00<F_s≤F_st"
+            ],
+            [
+              "弱发育",
+              "a）滑坡前缘斜坡较缓，临空高差小，无地表径流流经和继续变形的迹象，岩土体干燥；b）滑体平均坡度<25°，坡面上无裂缝发展，其上建筑物、植被未有新的变形迹象；c）后缘壁上无擦痕和明显位移迹象，原有裂缝已被充填",
+              "稳定 F_s>F_st"
+            ]
+          ],
+          "notes": [
+            "原注：F_st为滑坡稳定安全系数，根据滑坡防治工程等级及其对工程的影响综合确定。可参考当地经验值。",
+            "下标转写为F_s、F_st；没有补填F_st数值，也没有擅加发育特征各项之间的且/或关系。"
+          ],
+          "review_status": "AI逐页对照原图整理；非专家签认",
+          "execution_enabled": false
+        },
+        "permitted_use": [
+          "逐项对照现场证据",
+          "标出支持与反对某等级/阶段的证据",
+          "列出缺失调查项目与待专业判断问题"
+        ]
+      },
+      "interpretation_status": "source_transcription_for_review",
+      "adoption_status": "not_confirmed",
+      "expert_approved": false,
+      "actor": "Codex",
+      "reason": "按原件与人工核对稿建立首批候选；未代替项目采用确认",
+      "created_at": "2026-11-25"
+    },
+    {
+      "id": "GBT40112-T5-CONTEXT",
+      "revision": 1,
+      "schema_version": "slopekg.assessment-rules/1",
+      "title": "滑坡变形阶段及特征表",
+      "kind": "qualitative",
+      "mode": "context",
+      "branch": "standard",
+      "hazard_types": [
+        "滑坡"
+      ],
+      "condition_text": "弱变形阶段｜主滑段滑动带（面）在蠕动变形，但滑体尚未沿滑动带位移｜无明显变化，未发现新的泉点｜地表建设工程出现一条或数条与地形等高线大体平行的拉张裂缝，裂缝断续分布｜无明显裂缝，边界不明显｜无明显异常，偶见“醉树”\n强变形阶段｜主滑段滑动带（面）已大部分形成，部分探井及钻孔发现滑带有镜面、擦痕及搓揉现象，滑体局部沿滑动带位移｜常有隆起，发育放射状裂缝或大体垂直等高线的压张裂缝，有时有局部坍塌现象或出现湿地或泉水溢出｜地表或建设工程拉张裂缝多而宽且贯通，外侧下错｜出现雁行羽状剪裂缝｜有裂缝及少量沉陷等异常现象，可见“醉汉林”\n滑动阶段｜滑动带（面）已部分形成，滑带土特征明显且新鲜，绝大多数探井及钻孔发现滑动带有镜面、擦痕及搓揉现象，滑带土含水量常较高｜出现明显的剪出口并经常错出。剪出口附近湿地明显，有一个或多个泉点，有时形成了滑坡舌，鼓张及放射状裂缝加剧并常伴有坍塌｜张裂缝与滑坡两侧羽状裂缝连通，常出现多个阶坎或地堑式沉陷带。滑坡壁常较明显｜羽状裂缝与滑坡后缘张裂缝连通，滑坡周界明显｜有差异运动形成的纵向裂缝；中、后部有水塘，不少树木成“醉汉林”。滑坡体整体位移\n停滑阶段｜滑体不再沿滑动带位移，滑带土含水量降低，进入固结阶段｜滑坡舌伸出，覆盖于原地表上或到达前方阻挡体而臃高，前缘湿地明显，鼓丘不再发展｜裂缝不再增多，不再扩大，滑坡壁明显｜羽状裂缝不再扩大，不再增多甚至闭合｜滑体变形不再发展，原始地形总体坡度显著变小，裂缝不再扩大增多甚至闭合",
+      "output_text": "结合完整特征提出相应候选，不将单项或系数列替代综合判断。",
+      "output_kind": "deformation_stage",
+      "allowed_outputs": [
+        "弱变形阶段",
+        "强变形阶段",
+        "滑动阶段",
+        "停滑阶段"
+      ],
+      "input_requirements": [
+        "同一对象、评价时点、工况及可追溯原文证据"
+      ],
+      "method_id": null,
+      "method_parameters": {},
+      "sources": [
+        {
+          "path": "data/rawPDF/02_规则来源/2021地质灾害评估规范.pdf",
+          "sha256": "bddc7e43305f6384d4d193793e03b2d5cc3006649df7796d8f7f36c0030dc583",
+          "pages": [
+            10,
+            11
+          ],
+          "clause": "表5",
+          "quote": "",
+          "standard": "GB/T 40112—2021",
+          "source_check": "transcribed_not_expert_approved"
+        }
+      ],
+      "limitations": [
+        "直接把单个特征、坡度或阶段等同于整体发育等级",
+        "把表5阶段名改写为表4发育程度而不解释依据",
+        "让LLM自己补出现场事实或改变已核实数值"
+      ],
+      "review_issues": [
+        "RV-001"
+      ],
+      "context": {
+        "raw_table": {
+          "id": "GBT40112-2021-T5",
+          "number": "5",
+          "title": "滑坡变形阶段及特征表",
+          "source_pages": [
+            10,
+            11
+          ],
+          "columns": [
+            "变形阶段",
+            "滑动带（面）",
+            "滑坡前缘",
+            "滑坡后缘",
+            "滑坡两侧",
+            "滑坡体"
+          ],
+          "rows": [
+            [
+              "弱变形阶段",
+              "主滑段滑动带（面）在蠕动变形，但滑体尚未沿滑动带位移",
+              "无明显变化，未发现新的泉点",
+              "地表建设工程出现一条或数条与地形等高线大体平行的拉张裂缝，裂缝断续分布",
+              "无明显裂缝，边界不明显",
+              "无明显异常，偶见“醉树”"
+            ],
+            [
+              "强变形阶段",
+              "主滑段滑动带（面）已大部分形成，部分探井及钻孔发现滑带有镜面、擦痕及搓揉现象，滑体局部沿滑动带位移",
+              "常有隆起，发育放射状裂缝或大体垂直等高线的压张裂缝，有时有局部坍塌现象或出现湿地或泉水溢出",
+              "地表或建设工程拉张裂缝多而宽且贯通，外侧下错",
+              "出现雁行羽状剪裂缝",
+              "有裂缝及少量沉陷等异常现象，可见“醉汉林”"
+            ],
+            [
+              "滑动阶段",
+              "滑动带（面）已部分形成，滑带土特征明显且新鲜，绝大多数探井及钻孔发现滑动带有镜面、擦痕及搓揉现象，滑带土含水量常较高",
+              "出现明显的剪出口并经常错出。剪出口附近湿地明显，有一个或多个泉点，有时形成了滑坡舌，鼓张及放射状裂缝加剧并常伴有坍塌",
+              "张裂缝与滑坡两侧羽状裂缝连通，常出现多个阶坎或地堑式沉陷带。滑坡壁常较明显",
+              "羽状裂缝与滑坡后缘张裂缝连通，滑坡周界明显",
+              "有差异运动形成的纵向裂缝；中、后部有水塘，不少树木成“醉汉林”。滑坡体整体位移"
+            ],
+            [
+              "停滑阶段",
+              "滑体不再沿滑动带位移，滑带土含水量降低，进入固结阶段",
+              "滑坡舌伸出，覆盖于原地表上或到达前方阻挡体而臃高，前缘湿地明显，鼓丘不再发展",
+              "裂缝不再增多，不再扩大，滑坡壁明显",
+              "羽状裂缝不再扩大，不再增多甚至闭合",
+              "滑体变形不再发展，原始地形总体坡度显著变小，裂缝不再扩大增多甚至闭合"
+            ]
+          ],
+          "notes": [
+            "停滑阶段位于PDF第11页续表，不得漏掉。"
+          ],
+          "review_status": "AI逐页对照原图整理；非专家签认",
+          "execution_enabled": false
+        },
+        "permitted_use": [
+          "逐项对照现场证据",
+          "标出支持与反对某等级/阶段的证据",
+          "列出缺失调查项目与待专业判断问题"
+        ]
+      },
+      "interpretation_status": "source_transcription_for_review",
+      "adoption_status": "not_confirmed",
+      "expert_approved": false,
+      "actor": "Codex",
+      "reason": "按原件与人工核对稿建立首批候选；未代替项目采用确认",
+      "created_at": "2026-11-25"
+    },
+    {
+      "id": "GBT40112-T6-CONTEXT",
+      "revision": 1,
+      "schema_version": "slopekg.assessment-rules/1",
+      "title": "崩塌发育程度分级表",
+      "kind": "qualitative",
+      "mode": "context",
+      "branch": "standard",
+      "hazard_types": [
+        "崩塌"
+      ],
+      "condition_text": "强发育｜崩塌处于欠稳定～不稳定；评估区或周边同类崩塌多、多发；崩塌体上方多条平行沟谷的张性裂隙；主控裂隙上宽下窄、下部向外倾，近期碎石土流出或掉块；底部岩土压碎或压裂；上方新生裂隙明显\n中等发育｜欠稳定；同类较少、个别发生；主控破裂面直立、上宽下窄，上部充填土长灌木杂草；近期有碎石土流出或掉块；上方有新生细小裂隙\n弱发育｜稳定；同类分布但均无发生；主控破裂面直立，上部充填黏土、灌木年久茂盛，多年来裂面无掉块；上方无新裂隙",
+      "output_text": "按本表原生分类提出有据候选，完整危险性还需相应评估流程。",
+      "output_kind": "development",
+      "allowed_outputs": [
+        "强发育",
+        "中等发育",
+        "弱发育"
+      ],
+      "input_requirements": [
+        "同一对象、评价时点、工况及可追溯原文证据"
+      ],
+      "method_id": null,
+      "method_parameters": {},
+      "sources": [
+        {
+          "path": "data/rawPDF/02_规则来源/2021地质灾害评估规范.pdf",
+          "sha256": "bddc7e43305f6384d4d193793e03b2d5cc3006649df7796d8f7f36c0030dc583",
+          "pages": [
+            11
+          ],
+          "clause": "表6",
+          "quote": "",
+          "standard": "GB/T 40112—2021",
+          "source_check": "transcribed_not_expert_approved"
+        }
+      ],
+      "limitations": [
+        "逐项对照原文证据；组合方式未明确，不以任一特征直接定整坡等级。"
+      ],
+      "review_issues": [
+        "RV-079"
+      ],
+      "context": {
+        "raw_table": {
+          "columns": [
+            "发育程度",
+            "原文特征整理"
+          ],
+          "rows": [
+            [
+              "强发育",
+              "崩塌处于欠稳定～不稳定；评估区或周边同类崩塌多、多发；崩塌体上方多条平行沟谷的张性裂隙；主控裂隙上宽下窄、下部向外倾，近期碎石土流出或掉块；底部岩土压碎或压裂；上方新生裂隙明显"
+            ],
+            [
+              "中等发育",
+              "欠稳定；同类较少、个别发生；主控破裂面直立、上宽下窄，上部充填土长灌木杂草；近期有碎石土流出或掉块；上方有新生细小裂隙"
+            ],
+            [
+              "弱发育",
+              "稳定；同类分布但均无发生；主控破裂面直立，上部充填黏土、灌木年久茂盛，多年来裂面无掉块；上方无新裂隙"
+            ]
+          ]
+        },
+        "transcription": "按人工稿及本轮原页复核整理"
+      },
+      "interpretation_status": "source_transcription_for_review",
+      "adoption_status": "not_confirmed",
+      "expert_approved": false,
+      "actor": "Codex",
+      "reason": "按原件与人工核对稿建立首批候选；未代替项目采用确认",
+      "created_at": "2026-11-25"
+    },
+    {
+      "id": "GBT40112-T7-CONTEXT",
+      "revision": 1,
+      "schema_version": "slopekg.assessment-rules/1",
+      "title": "泥石流发育程度定性特征",
+      "kind": "qualitative",
+      "mode": "context",
+      "branch": "standard",
+      "hazard_types": [
+        "泥石流"
+      ],
+      "condition_text": "强发育｜评估区位于泥石流冲淤范围内的沟中、沟口；主沟及主要支沟纵坡大、松散物源丰富；有堵塞形成堰塞湖/水库或水流不畅；区域降雨强度大\n中等发育｜局部位于冲淤范围内沟上方两侧或距沟口较远的堆积区中下部；纵坡较大、物源较丰富，水流基本通畅；降雨强度中等\n弱发育｜位于冲淤范围外、历史最高泥位以上的沟上方两侧高处和距沟口较远的堆积区边部；纵坡小、物源少，水流通畅；降雨强度小",
+      "output_text": "按本表原生分类提出有据候选，完整危险性还需相应评估流程。",
+      "output_kind": "development",
+      "allowed_outputs": [
+        "强发育",
+        "中等发育",
+        "弱发育"
+      ],
+      "input_requirements": [
+        "同一对象、评价时点、工况及可追溯原文证据"
+      ],
+      "method_id": null,
+      "method_parameters": {},
+      "sources": [
+        {
+          "path": "data/rawPDF/02_规则来源/2021地质灾害评估规范.pdf",
+          "sha256": "bddc7e43305f6384d4d193793e03b2d5cc3006649df7796d8f7f36c0030dc583",
+          "pages": [
+            11
+          ],
+          "clause": "表7",
+          "quote": "",
+          "standard": "GB/T 40112—2021",
+          "source_check": "transcribed_not_expert_approved"
+        }
+      ],
+      "limitations": [
+        "逐项对照原文证据；组合方式未明确，不以任一特征直接定整坡等级。"
+      ],
+      "review_issues": [],
+      "context": {
+        "raw_table": {
+          "columns": [
+            "发育程度",
+            "原文特征整理"
+          ],
+          "rows": [
+            [
+              "强发育",
+              "评估区位于泥石流冲淤范围内的沟中、沟口；主沟及主要支沟纵坡大、松散物源丰富；有堵塞形成堰塞湖/水库或水流不畅；区域降雨强度大"
+            ],
+            [
+              "中等发育",
+              "局部位于冲淤范围内沟上方两侧或距沟口较远的堆积区中下部；纵坡较大、物源较丰富，水流基本通畅；降雨强度中等"
+            ],
+            [
+              "弱发育",
+              "位于冲淤范围外、历史最高泥位以上的沟上方两侧高处和距沟口较远的堆积区边部；纵坡小、物源少，水流通畅；降雨强度小"
+            ]
+          ]
+        },
+        "transcription": "按人工稿及本轮原页复核整理"
+      },
+      "interpretation_status": "source_transcription_for_review",
+      "adoption_status": "not_confirmed",
+      "expert_approved": false,
+      "actor": "Codex",
+      "reason": "按原件与人工核对稿建立首批候选；未代替项目采用确认",
+      "created_at": "2026-11-25"
+    },
+    {
+      "id": "GBT40112-T8-CONTEXT",
+      "revision": 1,
+      "schema_version": "slopekg.assessment-rules/1",
+      "title": "泥石流发育程度量化评分",
+      "kind": "qualitative",
+      "mode": "context",
+      "branch": "standard",
+      "hazard_types": [
+        "泥石流"
+      ],
+      "condition_text": "崩塌、滑坡及水土流失严重程度｜重力侵蚀严重、多层滑坡和大型崩塌，土疏松、冲沟十分发育／21｜崩塌滑坡发育，多层滑坡和中小型崩塌，零星植被、冲沟发育／16｜零星崩塌滑坡和冲沟／12｜无崩塌、滑坡、冲沟，或发育轻微／1\n泥砂沿程补给长度比/%｜>60／16｜60～30／12｜30～10／8｜<10／1\n沟口泥石流堆积活动程度｜主河河形弯曲或堵塞，主流受挤压偏移／14｜河形无较大变化，仅主流受迫偏移／11｜河形无变化，主流高水位时偏、低水位不偏／7｜河形、主流均无相应变化／1\n河沟纵坡：表头/%、格内°｜>12°／12｜12°～6°／9｜6°～3°／6｜<3°／1\n区域构造影响｜强抬升、6级以上地震区、断层破碎带／9｜抬升、4～6级地震区、中小支断层／7｜相对稳定、4级以下地震区、小断层／5｜沉降区、影响小或无／1\n流域植被覆盖率/%｜<10／9｜10～30／7｜30～60／5｜>60／1\n河沟近期一次变幅/m｜>2／8｜2～1／6｜1～0.2／4｜<0.2／1\n岩性影响｜软岩、黄土／6｜软硬相间／5｜风化强烈和节理发育的硬岩／4｜硬岩／1\n沿沟松散物储量/(10⁴m³/km²)｜>10／6｜10～5／5｜5～1／4｜<1／1\n沟岸山坡坡度：原表每格上下两行｜>32；>62.5／6｜32～25；62.5～46.6／5｜25～15；46.6～26.8／4｜<15；<26.8／1\n产沙区沟槽横断面｜V型谷、U型谷、谷中谷／5｜宽U型谷／4｜复式断面／3｜平坦型／1\n产沙区松散物平均厚度/m｜>10／5｜10～5／4｜5～1／3｜<1／1\n流域面积/km²｜0.2～5／5｜5～10／4｜10～100／3｜>100／1\n流域相对高差/m｜>500／4｜500～300／3｜300～100／2｜<100／1\n河沟堵塞程度（接表9）｜严重／4｜中等／3｜轻微／2｜无／1\n综合得分：116～130强发育；87～115中等发育；<86弱发育。",
+      "output_text": "按本表原生分类提出有据候选，完整危险性还需相应评估流程。",
+      "output_kind": "development",
+      "allowed_outputs": [
+        "强发育",
+        "中等发育",
+        "弱发育"
+      ],
+      "input_requirements": [
+        "同一对象、评价时点、工况及可追溯原文证据"
+      ],
+      "method_id": null,
+      "method_parameters": {},
+      "sources": [
+        {
+          "path": "data/rawPDF/02_规则来源/2021地质灾害评估规范.pdf",
+          "sha256": "bddc7e43305f6384d4d193793e03b2d5cc3006649df7796d8f7f36c0030dc583",
+          "pages": [
+            11,
+            12
+          ],
+          "clause": "表8",
+          "quote": "",
+          "standard": "GB/T 40112—2021",
+          "source_check": "transcribed_not_expert_approved"
+        }
+      ],
+      "limitations": [
+        "原表综合区间116～130、87～115、<86，86未覆盖。",
+        "原表河沟纵坡表头%与格内°矛盾；沟岸坡度上下行单位待核。",
+        "缺项不按1分或按比例扩总分；原表端点、单位及表7/9合用方式未核，暂作评分上下文。"
+      ],
+      "review_issues": [
+        "RV-012",
+        "RV-013",
+        "RV-014"
+      ],
+      "context": {
+        "raw_table": {
+          "columns": [
+            "因素",
+            "A：条件／分",
+            "B：条件／分",
+            "C：条件／分",
+            "D：条件／分"
+          ],
+          "rows": [
+            [
+              "崩塌、滑坡及水土流失严重程度",
+              "重力侵蚀严重、多层滑坡和大型崩塌，土疏松、冲沟十分发育／21",
+              "崩塌滑坡发育，多层滑坡和中小型崩塌，零星植被、冲沟发育／16",
+              "零星崩塌滑坡和冲沟／12",
+              "无崩塌、滑坡、冲沟，或发育轻微／1"
+            ],
+            [
+              "泥砂沿程补给长度比/%",
+              ">60／16",
+              "60～30／12",
+              "30～10／8",
+              "<10／1"
+            ],
+            [
+              "沟口泥石流堆积活动程度",
+              "主河河形弯曲或堵塞，主流受挤压偏移／14",
+              "河形无较大变化，仅主流受迫偏移／11",
+              "河形无变化，主流高水位时偏、低水位不偏／7",
+              "河形、主流均无相应变化／1"
+            ],
+            [
+              "河沟纵坡：表头/%、格内°",
+              ">12°／12",
+              "12°～6°／9",
+              "6°～3°／6",
+              "<3°／1"
+            ],
+            [
+              "区域构造影响",
+              "强抬升、6级以上地震区、断层破碎带／9",
+              "抬升、4～6级地震区、中小支断层／7",
+              "相对稳定、4级以下地震区、小断层／5",
+              "沉降区、影响小或无／1"
+            ],
+            [
+              "流域植被覆盖率/%",
+              "<10／9",
+              "10～30／7",
+              "30～60／5",
+              ">60／1"
+            ],
+            [
+              "河沟近期一次变幅/m",
+              ">2／8",
+              "2～1／6",
+              "1～0.2／4",
+              "<0.2／1"
+            ],
+            [
+              "岩性影响",
+              "软岩、黄土／6",
+              "软硬相间／5",
+              "风化强烈和节理发育的硬岩／4",
+              "硬岩／1"
+            ],
+            [
+              "沿沟松散物储量/(10⁴m³/km²)",
+              ">10／6",
+              "10～5／5",
+              "5～1／4",
+              "<1／1"
+            ],
+            [
+              "沟岸山坡坡度：原表每格上下两行",
+              ">32；>62.5／6",
+              "32～25；62.5～46.6／5",
+              "25～15；46.6～26.8／4",
+              "<15；<26.8／1"
+            ],
+            [
+              "产沙区沟槽横断面",
+              "V型谷、U型谷、谷中谷／5",
+              "宽U型谷／4",
+              "复式断面／3",
+              "平坦型／1"
+            ],
+            [
+              "产沙区松散物平均厚度/m",
+              ">10／5",
+              "10～5／4",
+              "5～1／3",
+              "<1／1"
+            ],
+            [
+              "流域面积/km²",
+              "0.2～5／5",
+              "5～10／4",
+              "10～100／3",
+              ">100／1"
+            ],
+            [
+              "流域相对高差/m",
+              ">500／4",
+              "500～300／3",
+              "300～100／2",
+              "<100／1"
+            ],
+            [
+              "河沟堵塞程度（接表9）",
+              "严重／4",
+              "中等／3",
+              "轻微／2",
+              "无／1"
+            ]
+          ]
+        },
+        "transcription": "按人工稿及本轮原页复核整理"
+      },
+      "interpretation_status": "source_transcription_for_review",
+      "adoption_status": "not_confirmed",
+      "expert_approved": false,
+      "actor": "Codex",
+      "reason": "按原件与人工核对稿建立首批候选；未代替项目采用确认",
+      "created_at": "2026-11-25"
+    },
+    {
+      "id": "GBT40112-T9-CONTEXT",
+      "revision": 1,
+      "schema_version": "slopekg.assessment-rules/1",
+      "title": "泥石流堵塞程度",
+      "kind": "qualitative",
+      "mode": "context",
+      "branch": "standard",
+      "hazard_types": [
+        "泥石流"
+      ],
+      "condition_text": "严重｜河槽弯曲、河段宽窄不均，卡口、陡坎多；多数支沟交汇角大、形成区集中；物质黏性大、稠度高，沟槽堵塞严重、阵流间隔长\n中等｜沟槽较顺直、宽窄较均匀，陡坎卡口不多；主支沟交角多小于60°，形成区不太集中；堵塞一般，流体多呈稠浆～稀粥状\n轻微｜沟槽顺直均匀、交汇角小，基本无卡口陡坎；形成区分散；黏度小，阵流间隔短而少",
+      "output_text": "按本表原生分类提出有据候选，完整危险性还需相应评估流程。",
+      "output_kind": "blockage",
+      "allowed_outputs": [
+        "严重",
+        "中等",
+        "轻微"
+      ],
+      "input_requirements": [
+        "同一对象、评价时点、工况及可追溯原文证据"
+      ],
+      "method_id": null,
+      "method_parameters": {},
+      "sources": [
+        {
+          "path": "data/rawPDF/02_规则来源/2021地质灾害评估规范.pdf",
+          "sha256": "bddc7e43305f6384d4d193793e03b2d5cc3006649df7796d8f7f36c0030dc583",
+          "pages": [
+            12
+          ],
+          "clause": "表9",
+          "quote": "",
+          "standard": "GB/T 40112—2021",
+          "source_check": "transcribed_not_expert_approved"
+        }
+      ],
+      "limitations": [
+        "逐项对照原文证据；组合方式未明确，不以任一特征直接定整坡等级。",
+        "表8另列无堵塞，但表9没有该档独立特征；缺记录不等于无。"
+      ],
+      "review_issues": [],
+      "context": {
+        "raw_table": {
+          "columns": [
+            "档位",
+            "原文特征摘要"
+          ],
+          "rows": [
+            [
+              "严重",
+              "河槽弯曲、河段宽窄不均，卡口、陡坎多；多数支沟交汇角大、形成区集中；物质黏性大、稠度高，沟槽堵塞严重、阵流间隔长"
+            ],
+            [
+              "中等",
+              "沟槽较顺直、宽窄较均匀，陡坎卡口不多；主支沟交角多小于60°，形成区不太集中；堵塞一般，流体多呈稠浆～稀粥状"
+            ],
+            [
+              "轻微",
+              "沟槽顺直均匀、交汇角小，基本无卡口陡坎；形成区分散；黏度小，阵流间隔短而少"
+            ]
+          ]
+        },
+        "transcription": "按人工稿及本轮原页复核整理"
+      },
+      "interpretation_status": "source_transcription_for_review",
+      "adoption_status": "not_confirmed",
+      "expert_approved": false,
+      "actor": "Codex",
+      "reason": "按原件与人工核对稿建立首批候选；未代替项目采用确认",
+      "created_at": "2026-11-25"
+    },
+    {
+      "id": "PROJECT-DEFORMATION-COLOR",
+      "revision": 1,
+      "schema_version": "slopekg.assessment-rules/1",
+      "title": "既有红橙黄预警对应项目高风险",
+      "kind": "qualitative",
+      "mode": "context",
+      "branch": "macro",
+      "hazard_types": [
+        "边坡"
+      ],
+      "condition_text": "2.1.1 边坡变形量达到国标、行标、团体标准中规定的红、橙、黄三级风险阈值的，判定为高风险边坡。",
+      "output_text": "保留原条输出层次，结合支持、反证与缺项形成候选。",
+      "output_kind": "risk",
+      "allowed_outputs": [
+        "高风险"
+      ],
+      "input_requirements": [
+        "同一对象、评价时点、工况及可追溯原文证据"
+      ],
+      "method_id": null,
+      "method_parameters": {},
+      "sources": [
+        {
+          "path": "data/rawPDF/02_规则来源/1110版边坡变形风险分级与识别判定条文.docx",
+          "sha256": "0afcd626eaa5f04cfb16aff11aab00ec587a0f8c6928f8fc28013c6ccd1836bb",
+          "pages": [],
+          "clause": "2.1.1",
+          "quote": "2.1.1 边坡变形量达到国标、行标、团体标准中规定的红、橙、黄三级风险阈值的，判定为高风险边坡。",
+          "standard": "项目1110版变形条文",
+          "source_check": "transcribed_not_expert_approved"
+        }
+      ],
+      "limitations": [
+        "限处于变形阶段边坡，既有预警须有采用标准、日期和出处。",
+        "本轮不从监测时序计算预警色；历史颜色不能当当前实时状态。"
+      ],
+      "review_issues": [
+        "RV-078"
+      ],
+      "context": {},
+      "interpretation_status": "source_transcription_for_review",
+      "adoption_status": "not_confirmed",
+      "expert_approved": false,
+      "actor": "Codex",
+      "reason": "按原件与人工核对稿建立首批候选；未代替项目采用确认",
+      "created_at": "2026-11-25"
+    },
+    {
+      "id": "PROJECT-DEFORMATION-LARGE",
+      "revision": 1,
+      "schema_version": "slopekg.assessment-rules/1",
+      "title": "坡体大变形可能迹象",
+      "kind": "qualitative",
+      "mode": "context",
+      "branch": "macro",
+      "hazard_types": [
+        "边坡"
+      ],
+      "condition_text": "2.1.2 存在下列情形的，可判定具有大变形可能：\n（1）坡体后缘发育拉张变形迹象。\n（2）坡体后缘发育下错变形，表现为沉降、错台、陡坎等形态，变形方向与坡体运动方向一致。\n（3）坡体前缘发育挤压变形，表现为鼓胀、隆起等迹象。\n（4）坡体侧壁发育剪切变形，表现为错移、擦痕等迹象。\n（5）坡脚位置出现剪出变形，可见新生滑面、土体挤出、局部坍塌等现象。\n（6）边坡影响范围内的地物出现形变，包括树木、房屋等建（构）筑物变形迹象。\n2.3 复核要求\n判定为大变形可能的边坡，应进一步核实变形发展状态，可采用以下技术手段：\n（1）现场监测；\n（2）解析计算、数值模拟计算；\n（3）专项现场调查。",
+      "output_text": "保留原条输出层次，结合支持、反证与缺项形成候选。",
+      "output_kind": "deformation_possible",
+      "allowed_outputs": [
+        "大变形可能"
+      ],
+      "input_requirements": [
+        "同一对象、评价时点、工况及可追溯原文证据"
+      ],
+      "method_id": null,
+      "method_parameters": {},
+      "sources": [
+        {
+          "path": "data/rawPDF/02_规则来源/1110版边坡变形风险分级与识别判定条文.docx",
+          "sha256": "0afcd626eaa5f04cfb16aff11aab00ec587a0f8c6928f8fc28013c6ccd1836bb",
+          "pages": [],
+          "clause": "2.1.2及2.3",
+          "quote": "2.1.2 存在下列情形的，可判定具有大变形可能：\n（1）坡体后缘发育拉张变形迹象。\n（2）坡体后缘发育下错变形，表现为沉降、错台、陡坎等形态，变形方向与坡体运动方向一致。\n（3）坡体前缘发育挤压变形，表现为鼓胀、隆起等迹象。\n（4）坡体侧壁发育剪切变形，表现为错移、擦痕等迹象。\n（5）坡脚位置出现剪出变形，可见新生滑面、土体挤出、局部坍塌等现象。\n（6）边坡影响范围内的地物出现形变，包括树木、房屋等建（构）筑物变形迹象。\n2.3 复核要求\n判定为大变形可能的边坡，应进一步核实变形发展状态，可采用以下技术手段：\n（1）现场监测；\n（2）解析计算、数值模拟计算；\n（3）专项现场调查。",
+          "standard": "项目1110版变形条文",
+          "source_check": "transcribed_not_expert_approved"
+        }
+      ],
+      "limitations": [
+        "分项之间的组合与高、中重叠处理待确认。",
+        "2.3要求进一步核实发展状态；单个迹象不直接输出最终高风险。"
+      ],
+      "review_issues": [
+        "RV-077"
+      ],
+      "context": {},
+      "interpretation_status": "source_transcription_for_review",
+      "adoption_status": "not_confirmed",
+      "expert_approved": false,
+      "actor": "Codex",
+      "reason": "按原件与人工核对稿建立首批候选；未代替项目采用确认",
+      "created_at": "2026-11-25"
+    },
+    {
+      "id": "PROJECT-STRUCTURE-LARGE",
+      "revision": 1,
+      "schema_version": "slopekg.assessment-rules/1",
+      "title": "工程结构大变形与功能失效",
+      "kind": "qualitative",
+      "mode": "context",
+      "branch": "macro",
+      "hazard_types": [
+        "边坡"
+      ],
+      "condition_text": "2.2 工程结构大变形判定\n（1）边坡防护工程出现结构破坏、功能失效，或因坡体大变形引发防护结构产生显著开裂变形。\n（2）（支挡结构类）抗滑桩、抗滑挡墙出现明显大变形：\n①抗滑桩桩顶位移，桩身裂缝、露筋、倾斜、滑动、剪断等。\n②桩间挡板（墙）裂缝、露筋、倾斜、剪切、鼓胀、渗水等。\n（3）（锚固结构类）锚索、锚杆出现明显大变形：\n①框架裂缝、架空、下沉等。\n②锚头锈蚀、变形开裂、松动或脱落，锚垫板锈蚀等。\n③锚索锚杆断裂破坏，钢筋锈蚀等。\n（坡面防护类）格构、浆砌块石护坡、喷浆、挂网等坡面防护设施出现明显大变形：\n①喷面裂缝、鼓胀、坡面渗水等。\n②护面墙或格架等防护裂缝、倾斜、鼓胀、滑动、下沉等；坡面渗水、漏水；基础冲刷或下沉等。\n③防护网破损、锈蚀；防护网内落石兜集；被动防护网的锚头松动或锈蚀；被动防护网的支柱松动或破坏。\n（5）截排水系统出现明显大变形、排水功能失效：淤积、堵塞、破裂、变形漏水、冲刷损毁。",
+      "output_text": "保留原条输出层次，结合支持、反证与缺项形成候选。",
+      "output_kind": "structural_condition",
+      "allowed_outputs": [
+        "结构大变形线索",
+        "功能失效线索"
+      ],
+      "input_requirements": [
+        "同一对象、评价时点、工况及可追溯原文证据"
+      ],
+      "method_id": null,
+      "method_parameters": {},
+      "sources": [
+        {
+          "path": "data/rawPDF/02_规则来源/1110版边坡变形风险分级与识别判定条文.docx",
+          "sha256": "0afcd626eaa5f04cfb16aff11aab00ec587a0f8c6928f8fc28013c6ccd1836bb",
+          "pages": [],
+          "clause": "2.2",
+          "quote": "2.2 工程结构大变形判定\n（1）边坡防护工程出现结构破坏、功能失效，或因坡体大变形引发防护结构产生显著开裂变形。\n（2）（支挡结构类）抗滑桩、抗滑挡墙出现明显大变形：\n①抗滑桩桩顶位移，桩身裂缝、露筋、倾斜、滑动、剪断等。\n②桩间挡板（墙）裂缝、露筋、倾斜、剪切、鼓胀、渗水等。\n（3）（锚固结构类）锚索、锚杆出现明显大变形：\n①框架裂缝、架空、下沉等。\n②锚头锈蚀、变形开裂、松动或脱落，锚垫板锈蚀等。\n③锚索锚杆断裂破坏，钢筋锈蚀等。\n（坡面防护类）格构、浆砌块石护坡、喷浆、挂网等坡面防护设施出现明显大变形：\n①喷面裂缝、鼓胀、坡面渗水等。\n②护面墙或格架等防护裂缝、倾斜、鼓胀、滑动、下沉等；坡面渗水、漏水；基础冲刷或下沉等。\n③防护网破损、锈蚀；防护网内落石兜集；被动防护网的锚头松动或锈蚀；被动防护网的支柱松动或破坏。\n（5）截排水系统出现明显大变形、排水功能失效：淤积、堵塞、破裂、变形漏水、冲刷损毁。",
+          "standard": "项目1110版变形条文",
+          "source_check": "transcribed_not_expert_approved"
+        }
+      ],
+      "limitations": [
+        "保留明显大变形、因坡体变形、功能失效等限定。",
+        "锈蚀、渗水、网内落石等单项不独立证明整体失效。"
+      ],
+      "review_issues": [
+        "RV-077"
+      ],
+      "context": {},
+      "interpretation_status": "source_transcription_for_review",
+      "adoption_status": "not_confirmed",
+      "expert_approved": false,
+      "actor": "Codex",
+      "reason": "按原件与人工核对稿建立首批候选；未代替项目采用确认",
+      "created_at": "2026-11-25"
+    },
+    {
+      "id": "PROJECT-DEFORMATION-MEDIUM",
+      "revision": 1,
+      "schema_version": "slopekg.assessment-rules/1",
+      "title": "坡体中变形可能条件",
+      "kind": "qualitative",
+      "mode": "context",
+      "branch": "macro",
+      "hazard_types": [
+        "边坡"
+      ],
+      "condition_text": "3.1.1 存在下列情形的，可判定具有中变形可能：\n（1）坡体后缘拉张变形单独发育，无多部位联动，未形成贯通的整体变形体系。\n（2）坡体后缘下错变形单独发育，无其他配套变形迹象。\n（3）坡体前缘挤压变形单独发育，坡脚仅浅层剪出，变形规模与深度较局限。\n（4）坡体侧壁剪切变形单独发育，无其他配套变形迹象。\n（5）坡脚出现浅层剪出变形，且该变形迹象单独存在。\n（6）边坡影响范围内地物形变迹象单独出现，仅单点或局部出现。\n（7）坡体表面出现溜塌现象，无整体滑移迹象。\n3.3.1 考虑为中变形可能的边坡，应进一步核实变形发展状态，可采用以下技术手段：（1）现场调查；（2）变形监测；（3）计算分析。",
+      "output_text": "保留原条输出层次，结合支持、反证与缺项形成候选。",
+      "output_kind": "deformation_possible",
+      "allowed_outputs": [
+        "中变形可能"
+      ],
+      "input_requirements": [
+        "同一对象、评价时点、工况及可追溯原文证据"
+      ],
+      "method_id": null,
+      "method_parameters": {},
+      "sources": [
+        {
+          "path": "data/rawPDF/02_规则来源/1110版边坡变形风险分级与识别判定条文.docx",
+          "sha256": "0afcd626eaa5f04cfb16aff11aab00ec587a0f8c6928f8fc28013c6ccd1836bb",
+          "pages": [],
+          "clause": "3.1.1及3.3",
+          "quote": "3.1.1 存在下列情形的，可判定具有中变形可能：\n（1）坡体后缘拉张变形单独发育，无多部位联动，未形成贯通的整体变形体系。\n（2）坡体后缘下错变形单独发育，无其他配套变形迹象。\n（3）坡体前缘挤压变形单独发育，坡脚仅浅层剪出，变形规模与深度较局限。\n（4）坡体侧壁剪切变形单独发育，无其他配套变形迹象。\n（5）坡脚出现浅层剪出变形，且该变形迹象单独存在。\n（6）边坡影响范围内地物形变迹象单独出现，仅单点或局部出现。\n（7）坡体表面出现溜塌现象，无整体滑移迹象。\n3.3.1 考虑为中变形可能的边坡，应进一步核实变形发展状态，可采用以下技术手段：（1）现场调查；（2）变形监测；（3）计算分析。",
+          "standard": "项目1110版变形条文",
+          "source_check": "transcribed_not_expert_approved"
+        }
+      ],
+      "limitations": [
+        "单独、无联动、无整体滑移等需要明确调查证据，未写不等于否定。",
+        "第（3）项中的前缘挤压与浅层坡脚剪出同时保留，不擅改为任选一个。",
+        "3.3要求进一步复核发展状态。"
+      ],
+      "review_issues": [
+        "RV-077"
+      ],
+      "context": {},
+      "interpretation_status": "source_transcription_for_review",
+      "adoption_status": "not_confirmed",
+      "expert_approved": false,
+      "actor": "Codex",
+      "reason": "按原件与人工核对稿建立首批候选；未代替项目采用确认",
+      "created_at": "2026-11-25"
+    },
+    {
+      "id": "PROJECT-STRUCTURE-MEDIUM",
+      "revision": 1,
+      "schema_version": "slopekg.assessment-rules/1",
+      "title": "工程结构中等局部变形且功能尚好",
+      "kind": "qualitative",
+      "mode": "context",
+      "branch": "macro",
+      "hazard_types": [
+        "边坡"
+      ],
+      "condition_text": "3.2 工程结构中变形判定\n3.2.1 边坡防护工程出现中等程度变形，未达到结构破坏、功能失效的程度。\n3.2.2 支挡结构类：抗滑桩、抗滑挡墙出现中等局部变形，功能尚好。\n3.2.3 锚固结构类：锚索、锚杆出现中等局部变形，功能尚好。\n3.2.4 坡面防护类：格构、浆砌块石护坡、喷浆、挂网等坡面防护设施出现中等局部变形，功能尚好。\n3.2.5 截排水系统出现中等局部变形，功能尚好。",
+      "output_text": "保留原条输出层次，结合支持、反证与缺项形成候选。",
+      "output_kind": "structural_condition",
+      "allowed_outputs": [
+        "中等局部变形、功能尚好"
+      ],
+      "input_requirements": [
+        "同一对象、评价时点、工况及可追溯原文证据"
+      ],
+      "method_id": null,
+      "method_parameters": {},
+      "sources": [
+        {
+          "path": "data/rawPDF/02_规则来源/1110版边坡变形风险分级与识别判定条文.docx",
+          "sha256": "0afcd626eaa5f04cfb16aff11aab00ec587a0f8c6928f8fc28013c6ccd1836bb",
+          "pages": [],
+          "clause": "3.2",
+          "quote": "3.2 工程结构中变形判定\n3.2.1 边坡防护工程出现中等程度变形，未达到结构破坏、功能失效的程度。\n3.2.2 支挡结构类：抗滑桩、抗滑挡墙出现中等局部变形，功能尚好。\n3.2.3 锚固结构类：锚索、锚杆出现中等局部变形，功能尚好。\n3.2.4 坡面防护类：格构、浆砌块石护坡、喷浆、挂网等坡面防护设施出现中等局部变形，功能尚好。\n3.2.5 截排水系统出现中等局部变形，功能尚好。",
+          "standard": "项目1110版变形条文",
+          "source_check": "transcribed_not_expert_approved"
+        }
+      ],
+      "limitations": [
+        "中等、局部、功能尚好的尺度和专业依据待确认。",
+        "同一构件的结论不扩大为全坡结论。"
+      ],
+      "review_issues": [
+        "RV-077"
+      ],
+      "context": {},
+      "interpretation_status": "source_transcription_for_review",
+      "adoption_status": "not_confirmed",
+      "expert_approved": false,
+      "actor": "Codex",
+      "reason": "按原件与人工核对稿建立首批候选；未代替项目采用确认",
+      "created_at": "2026-11-25"
+    },
+    {
+      "id": "PROJECT-DEFORMATION-LOW-GAP",
+      "revision": 1,
+      "schema_version": "slopekg.assessment-rules/1",
+      "title": "低风险完整条文待补",
+      "kind": "incomplete",
+      "mode": "candidate",
+      "branch": "macro",
+      "hazard_types": [
+        "边坡"
+      ],
+      "condition_text": "Word第4节仅标题；导图提出蓝色＋持续变形。",
+      "output_text": "仅记录缺失条文，不从蓝色推定低风险。",
+      "output_kind": "deformation_possible",
+      "allowed_outputs": [],
+      "input_requirements": [
+        "同一对象、评价时点、工况及可追溯原文证据"
+      ],
+      "method_id": null,
+      "method_parameters": {},
+      "sources": [
+        {
+          "path": "data/rawPDF/02_规则来源/1110版边坡变形风险分级与识别判定条文.docx",
+          "sha256": "0afcd626eaa5f04cfb16aff11aab00ec587a0f8c6928f8fc28013c6ccd1836bb",
+          "pages": [],
+          "clause": "第4节",
+          "quote": "4",
+          "standard": "",
+          "source_check": "transcribed_not_expert_approved"
+        }
+      ],
+      "limitations": [
+        "极缓慢数值、持续时长、缺测和分支对应未定。"
+      ],
+      "review_issues": [
+        "RV-076",
+        "RV-078"
+      ],
+      "context": {},
+      "interpretation_status": "source_transcription_for_review",
+      "adoption_status": "not_confirmed",
+      "expert_approved": false,
+      "actor": "Codex",
+      "reason": "按原件与人工核对稿建立首批候选；未代替项目采用确认",
+      "created_at": "2026-11-25"
+    },
+    {
+      "id": "PROJECT-STABLE-GAP",
+      "revision": 1,
+      "schema_version": "slopekg.assessment-rules/1",
+      "title": "非常稳定、不会变形：进入判据待补",
+      "kind": "incomplete",
+      "mode": "candidate",
+      "branch": "macro",
+      "hazard_types": [
+        "边坡"
+      ],
+      "condition_text": "导图只有节点，未给调查覆盖、监测时长、工况及有效期。",
+      "output_text": "记录有时点的事实；不推断未来不会变形。",
+      "output_kind": "deformation_possible",
+      "allowed_outputs": [],
+      "input_requirements": [
+        "同一对象、评价时点、工况及可追溯原文证据"
+      ],
+      "method_id": null,
+      "method_parameters": {},
+      "sources": [
+        {
+          "path": "data/rawPDF/02_规则来源/公路边坡风险评估方法2-su.md",
+          "sha256": "7d0713329524dfbfa15883aea97540c8829ce71bcb716b9ba4b647e4a8acf31c",
+          "pages": [],
+          "clause": "非常稳定，不会变形节点",
+          "quote": "",
+          "standard": "",
+          "source_check": "transcribed_not_expert_approved"
+        }
+      ],
+      "limitations": [],
+      "review_issues": [
+        "RV-076"
+      ],
+      "context": {},
+      "interpretation_status": "source_transcription_for_review",
+      "adoption_status": "not_confirmed",
+      "expert_approved": false,
+      "actor": "Codex",
+      "reason": "按原件与人工核对稿建立首批候选；未代替项目采用确认",
+      "created_at": "2026-11-25"
+    },
+    {
+      "id": "PROJECT-FUSION-GAP",
+      "revision": 1,
+      "schema_version": "slopekg.assessment-rules/1",
+      "title": "多路结果综合口径待补",
+      "kind": "incomplete",
+      "mode": "candidate",
+      "branch": "integration",
+      "hazard_types": [
+        "边坡"
+      ],
+      "condition_text": "四路如何合评及冲突裁决尚未明确。",
+      "output_text": "保留分项，不自定取最高、投票或加权。",
+      "output_kind": "missing_rule",
+      "allowed_outputs": [],
+      "input_requirements": [
+        "同一对象、评价时点、工况及可追溯原文证据"
+      ],
+      "method_id": null,
+      "method_parameters": {},
+      "sources": [
+        {
+          "path": "data/rawPDF/02_规则来源/公路边坡风险评估方法2-su.md",
+          "sha256": "7d0713329524dfbfa15883aea97540c8829ce71bcb716b9ba4b647e4a8acf31c",
+          "pages": [],
+          "clause": "四路框架",
+          "quote": "",
+          "standard": "",
+          "source_check": "transcribed_not_expert_approved"
+        }
+      ],
+      "limitations": [],
+      "review_issues": [
+        "RV-011"
+      ],
+      "context": {},
+      "interpretation_status": "source_transcription_for_review",
+      "adoption_status": "not_confirmed",
+      "expert_approved": false,
+      "actor": "Codex",
+      "reason": "按原件与人工核对稿建立首批候选；未代替项目采用确认",
+      "created_at": "2026-11-25"
+    },
+    {
+      "id": "MONITORING-DEFERRED",
+      "revision": 1,
+      "schema_version": "slopekg.assessment-rules/1",
+      "title": "时序监测：本轮暂缓",
+      "kind": "incomplete",
+      "mode": "disabled",
+      "branch": "monitoring",
+      "hazard_types": [
+        "边坡"
+      ],
+      "condition_text": "本轮不接时序接口、不处理CSV、不执行动态调级。",
+      "output_text": "已有报告事实可按时点引用。",
+      "output_kind": "missing_rule",
+      "allowed_outputs": [],
+      "input_requirements": [
+        "同一对象、评价时点、工况及可追溯原文证据"
+      ],
+      "method_id": null,
+      "method_parameters": {},
+      "sources": [
+        {
+          "path": "data/rawPDF/02_规则来源/公路边坡风险评估方法2-su.md",
+          "sha256": "7d0713329524dfbfa15883aea97540c8829ce71bcb716b9ba4b647e4a8acf31c",
+          "pages": [],
+          "clause": "monitoring分支",
+          "quote": "",
+          "standard": "",
+          "source_check": "transcribed_not_expert_approved"
+        }
+      ],
+      "limitations": [],
+      "review_issues": [],
+      "context": {},
+      "interpretation_status": "source_transcription_for_review",
+      "adoption_status": "not_confirmed",
+      "expert_approved": false,
+      "actor": "Codex",
+      "reason": "按原件与人工核对稿建立首批候选；未代替项目采用确认",
+      "created_at": "2026-11-25"
+    },
+    {
+      "id": "EXTERNAL-DEFERRED",
+      "revision": 1,
+      "schema_version": "slopekg.assessment-rules/1",
+      "title": "外力动态分析：本轮暂缓",
+      "kind": "incomplete",
+      "mode": "disabled",
+      "branch": "external",
+      "hazard_types": [
+        "边坡"
+      ],
+      "condition_text": "本轮不接时序接口、不处理CSV、不执行动态调级。",
+      "output_text": "已有报告事实可按时点引用。",
+      "output_kind": "missing_rule",
+      "allowed_outputs": [],
+      "input_requirements": [
+        "同一对象、评价时点、工况及可追溯原文证据"
+      ],
+      "method_id": null,
+      "method_parameters": {},
+      "sources": [
+        {
+          "path": "data/rawPDF/02_规则来源/公路边坡风险评估方法2-su.md",
+          "sha256": "7d0713329524dfbfa15883aea97540c8829ce71bcb716b9ba4b647e4a8acf31c",
+          "pages": [],
+          "clause": "external分支",
+          "quote": "",
+          "standard": "",
+          "source_check": "transcribed_not_expert_approved"
+        }
+      ],
+      "limitations": [],
+      "review_issues": [],
+      "context": {},
+      "interpretation_status": "source_transcription_for_review",
+      "adoption_status": "not_confirmed",
+      "expert_approved": false,
+      "actor": "Codex",
+      "reason": "按原件与人工核对稿建立首批候选；未代替项目采用确认",
+      "created_at": "2026-11-25"
+    },
+    {
+      "id": "CALC-BISHOP-D30",
+      "revision": 1,
+      "schema_version": "slopekg.assessment-rules/1",
+      "title": "简化Bishop法",
+      "kind": "deterministic",
+      "mode": "trial",
+      "branch": "calculation",
+      "hazard_types": [
+        "边坡"
+      ],
+      "condition_text": "按给定滑面、条分、强度参数及竖向荷载求稳定系数；原条为路堤及地基整体稳定。",
+      "output_text": "输出本方法原生计算值或稳定状态，不直接映射项目风险。",
+      "output_kind": "stability",
+      "allowed_outputs": [
+        "稳定系数Fs"
+      ],
+      "input_requirements": [
+        "指定对象、正常工况、参数与单位、来源及输入字段，见计算方法说明"
+      ],
+      "method_id": "bishop_d30",
+      "method_parameters": {},
+      "sources": [
+        {
+          "path": "data/rawPDF/02_规则来源/互联网下载/JTG D30-2015 公路路基设计规范（交通运输部公开版）.pdf",
+          "sha256": "e8869c4328c55bbfa9401a4ea6880854109b4405df8314ee1a1cf93f02d946ac",
+          "pages": [
+            21,
+            22
+          ],
+          "clause": "3.6.9",
+          "quote": "",
+          "standard": "JTG D30—2015",
+          "source_check": "transcribed_not_expert_approved"
+        }
+      ],
+      "limitations": [
+        "原文方法与参数适用需核对；软件试算不表示工程采用或专业签认。",
+        "单位与断面宽度明确；不自动补水、地震或支护作用。"
+      ],
+      "review_issues": [],
+      "context": {},
+      "interpretation_status": "source_transcription_for_review",
+      "adoption_status": "not_confirmed",
+      "expert_approved": false,
+      "actor": "Codex",
+      "reason": "按原件与人工核对稿建立首批候选；未代替项目采用确认",
+      "created_at": "2026-11-25"
+    },
+    {
+      "id": "CALC-IMBALANCE-D30",
+      "revision": 1,
+      "schema_version": "slopekg.assessment-rules/1",
+      "title": "不平衡推力法",
+      "kind": "deterministic",
+      "mode": "trial",
+      "branch": "calculation",
+      "hazard_types": [
+        "边坡"
+      ],
+      "condition_text": "按条序计算剩余推力；给定正值区间内求末条推力为零的Fs。",
+      "output_text": "输出本方法原生计算值或稳定状态，不直接映射项目风险。",
+      "output_kind": "force",
+      "allowed_outputs": [
+        "剩余推力",
+        "稳定系数Fs"
+      ],
+      "input_requirements": [
+        "指定对象、正常工况、参数与单位、来源及输入字段，见计算方法说明"
+      ],
+      "method_id": "imbalance_d30",
+      "method_parameters": {},
+      "sources": [
+        {
+          "path": "data/rawPDF/02_规则来源/互联网下载/JTG D30-2015 公路路基设计规范（交通运输部公开版）.pdf",
+          "sha256": "e8869c4328c55bbfa9401a4ea6880854109b4405df8314ee1a1cf93f02d946ac",
+          "pages": [
+            22
+          ],
+          "clause": "3.6.10",
+          "quote": "",
+          "standard": "JTG D30—2015",
+          "source_check": "transcribed_not_expert_approved"
+        }
+      ],
+      "limitations": [
+        "原文方法与参数适用需核对；软件试算不表示工程采用或专业签认。",
+        "单位与断面宽度明确；不自动补水、地震或支护作用。"
+      ],
+      "review_issues": [],
+      "context": {},
+      "interpretation_status": "source_transcription_for_review",
+      "adoption_status": "not_confirmed",
+      "expert_approved": false,
+      "actor": "Codex",
+      "reason": "按原件与人工核对稿建立首批候选；未代替项目采用确认",
+      "created_at": "2026-11-25"
+    },
+    {
+      "id": "CALC-THRUST-3334",
+      "revision": 1,
+      "schema_version": "slopekg.assessment-rules/1",
+      "title": "正常工况滑坡设计推力",
+      "kind": "deterministic",
+      "mode": "trial",
+      "branch": "calculation",
+      "hazard_types": [
+        "边坡"
+      ],
+      "condition_text": "给定Ks计算剩余下滑力；本来源负推力取零。Ks为设计选值，非求解Fs。",
+      "output_text": "输出本方法原生计算值或稳定状态，不直接映射项目风险。",
+      "output_kind": "force",
+      "allowed_outputs": [
+        "设计推力"
+      ],
+      "input_requirements": [
+        "指定对象、正常工况、参数与单位、来源及输入字段，见计算方法说明"
+      ],
+      "method_id": "thrust_3334",
+      "method_parameters": {},
+      "sources": [
+        {
+          "path": "data/rawPDF/02_规则来源/互联网下载/JTG T 3334-2018 公路滑坡防治设计规范（交通运输部公开版）.pdf",
+          "sha256": "bc50849a2a8ba2003d7e31d63a7a791e989f946fed7ce88ed3684c084f85c439",
+          "pages": [
+            38,
+            39
+          ],
+          "clause": "5.4.9",
+          "quote": "",
+          "standard": "JTG/T3334—2018",
+          "source_check": "transcribed_not_expert_approved"
+        }
+      ],
+      "limitations": [
+        "原文方法与参数适用需核对；软件试算不表示工程采用或专业签认。",
+        "单位与断面宽度明确；不自动补水、地震或支护作用。"
+      ],
+      "review_issues": [],
+      "context": {},
+      "interpretation_status": "source_transcription_for_review",
+      "adoption_status": "not_confirmed",
+      "expert_approved": false,
+      "actor": "Codex",
+      "reason": "按原件与人工核对稿建立首批候选；未代替项目采用确认",
+      "created_at": "2026-11-25"
+    },
+    {
+      "id": "STABILITY-GB",
+      "revision": 1,
+      "schema_version": "slopekg.assessment-rules/1",
+      "title": "国标表4稳定系数列",
+      "kind": "deterministic",
+      "mode": "trial",
+      "branch": "calculation",
+      "hazard_types": [
+        "边坡"
+      ],
+      "condition_text": "Fs≤1.00不稳定；1.00<Fs≤Fst欠稳定；Fs>Fst稳定。",
+      "output_text": "输出本方法原生计算值或稳定状态，不直接映射项目风险。",
+      "output_kind": "stability",
+      "allowed_outputs": [
+        "不稳定",
+        "欠稳定",
+        "稳定"
+      ],
+      "input_requirements": [
+        "指定对象、正常工况、参数与单位、来源及输入字段，见计算方法说明"
+      ],
+      "method_id": "stability_gb",
+      "method_parameters": {},
+      "sources": [
+        {
+          "path": "data/rawPDF/02_规则来源/2021地质灾害评估规范.pdf",
+          "sha256": "bddc7e43305f6384d4d193793e03b2d5cc3006649df7796d8f7f36c0030dc583",
+          "pages": [
+            10
+          ],
+          "clause": "表4稳定系数列",
+          "quote": "",
+          "standard": "GB/T40112—2021",
+          "source_check": "transcribed_not_expert_approved"
+        }
+      ],
+      "limitations": [
+        "只核系数列，不替代整体发育特征；不同标准的Fs=1.00边界分别保留。"
+      ],
+      "review_issues": [],
+      "context": {},
+      "interpretation_status": "source_transcription_for_review",
+      "adoption_status": "not_confirmed",
+      "expert_approved": false,
+      "actor": "Codex",
+      "reason": "按原件与人工核对稿建立首批候选；未代替项目采用确认",
+      "created_at": "2026-11-25"
+    },
+    {
+      "id": "STABILITY-3334",
+      "revision": 1,
+      "schema_version": "slopekg.assessment-rules/1",
+      "title": "3334正常工况稳定状态",
+      "kind": "deterministic",
+      "mode": "trial",
+      "branch": "calculation",
+      "hazard_types": [
+        "边坡"
+      ],
+      "condition_text": "Fs<1.0不稳定；1.0≤Fs<1.05欠稳定；1.05≤Fs<Ks基本稳定；Fs≥Ks稳定。",
+      "output_text": "输出本方法原生计算值或稳定状态，不直接映射项目风险。",
+      "output_kind": "stability",
+      "allowed_outputs": [
+        "不稳定",
+        "欠稳定",
+        "基本稳定",
+        "稳定"
+      ],
+      "input_requirements": [
+        "指定对象、正常工况、参数与单位、来源及输入字段，见计算方法说明"
+      ],
+      "method_id": "stability_3334",
+      "method_parameters": {},
+      "sources": [
+        {
+          "path": "data/rawPDF/02_规则来源/互联网下载/JTG T 3334-2018 公路滑坡防治设计规范（交通运输部公开版）.pdf",
+          "sha256": "bc50849a2a8ba2003d7e31d63a7a791e989f946fed7ce88ed3684c084f85c439",
+          "pages": [
+            34
+          ],
+          "clause": "表5.1.5",
+          "quote": "",
+          "standard": "JTG/T3334—2018",
+          "source_check": "transcribed_not_expert_approved"
+        }
+      ],
+      "limitations": [
+        "只核系数列，不替代整体发育特征；不同标准的Fs=1.00边界分别保留。"
+      ],
+      "review_issues": [],
+      "context": {},
+      "interpretation_status": "source_transcription_for_review",
+      "adoption_status": "not_confirmed",
+      "expert_approved": false,
+      "actor": "Codex",
+      "reason": "按原件与人工核对稿建立首批候选；未代替项目采用确认",
+      "created_at": "2026-11-25"
+    },
+    {
+      "id": "APPENDIX-9-CONTEXT",
+      "revision": 1,
+      "schema_version": "slopekg.assessment-rules/1",
+      "title": "附表九：斜坡危险性评价表",
+      "kind": "qualitative",
+      "mode": "context",
+      "branch": "scoring",
+      "hazard_types": [
+        "边坡"
+      ],
+      "condition_text": "坡度/°｜<30→85；30～40→55；>40→20｜0.15\n坡高/m｜0–5→90；6–20→65；21–50→38；51–80→18；>81→5｜0.02\n临空高度/m｜0–3→90；3–5→65；5–10→38；>10→10｜0.08\n工程地质岩组｜坚硬→90；较坚硬→70；较软弱→50；软弱→30；松散→10；具体岩性示例见原表该栏，不能仅按名称猜组｜0.075\n斜坡结构｜反向→90；横向→70；切向→50；顺倾→30；土质→10｜0.13\n距断层距离/m｜>300→90；100–300→70；50–100→50；10–50→30；<10→10｜0.01\n断裂密度/条每单元｜0–1→90；1–3→66；3–5→36；>5→10｜0.05\n岩土体结构｜整体状→90；块状→70；层状→50；碎裂状→30；散体状→10｜0.025\n地表沟谷密度/条每单元｜0–1→90；1–3→66；3–5→36；>5→10｜与下项共用一个跨行0.02格\n坡脚河流侵蚀｜无→75；有→25｜同上，不能擅自重复或拆分计权\n地下水｜干燥且地表无泉→86；较湿润、偶有泉→56；潮湿、有积水或泉→20｜0.055\n地表变形｜无→90；弱→66；中→36；强→10｜0.20\n日降雨量/mm每日｜<30→90；30–50→66；50–120→36；>120→10｜0.04\n人类工程活动｜微弱→86；中等→56；强烈→20；具体活动范围见下文｜0.10\n斜坡防护｜有工程且正常合理运行→86；有工程但设计运行不太规范→56；无、形同虚设或加剧变形→20｜0.03\n原表总分：高0–30、中等30–70、低70–100。",
+      "output_text": "可核原表分项对应；总分和分档须先核定算法。",
+      "output_kind": "score",
+      "allowed_outputs": [],
+      "input_requirements": [
+        "同一对象、评价时点、工况及可追溯原文证据"
+      ],
+      "method_id": null,
+      "method_parameters": {},
+      "sources": [
+        {
+          "path": "data/rawPDF/02_规则来源/附表九斜坡危险性评价表.docx",
+          "sha256": "ea2def779800468180fb187b3345b81d85276411863b68f4d3afc2a80824d417",
+          "pages": [],
+          "clause": "唯一评分表及底部等级栏",
+          "quote": "",
+          "standard": "",
+          "source_check": "transcribed_not_expert_approved"
+        }
+      ],
+      "limitations": [
+        "30与70原表两邻档重复，暂不唯一分档。",
+        "字段对应、缺项、端点及总分算法待核。",
+        "独立显示权重合计0.985；沟谷密度与河流侵蚀共用0.02格，不能自动归一化或重复计权。",
+        "坡高81m及连续值间隔未覆盖。"
+      ],
+      "review_issues": [
+        "RV-081"
+      ],
+      "context": {
+        "raw_table": {
+          "columns": [
+            "指标",
+            "原表条件→分值",
+            "原表权重"
+          ],
+          "rows": [
+            [
+              "坡度/°",
+              "<30→85；30～40→55；>40→20",
+              "0.15"
+            ],
+            [
+              "坡高/m",
+              "0–5→90；6–20→65；21–50→38；51–80→18；>81→5",
+              "0.02"
+            ],
+            [
+              "临空高度/m",
+              "0–3→90；3–5→65；5–10→38；>10→10",
+              "0.08"
+            ],
+            [
+              "工程地质岩组",
+              "坚硬→90；较坚硬→70；较软弱→50；软弱→30；松散→10；具体岩性示例见原表该栏，不能仅按名称猜组",
+              "0.075"
+            ],
+            [
+              "斜坡结构",
+              "反向→90；横向→70；切向→50；顺倾→30；土质→10",
+              "0.13"
+            ],
+            [
+              "距断层距离/m",
+              ">300→90；100–300→70；50–100→50；10–50→30；<10→10",
+              "0.01"
+            ],
+            [
+              "断裂密度/条每单元",
+              "0–1→90；1–3→66；3–5→36；>5→10",
+              "0.05"
+            ],
+            [
+              "岩土体结构",
+              "整体状→90；块状→70；层状→50；碎裂状→30；散体状→10",
+              "0.025"
+            ],
+            [
+              "地表沟谷密度/条每单元",
+              "0–1→90；1–3→66；3–5→36；>5→10",
+              "与下项共用一个跨行0.02格"
+            ],
+            [
+              "坡脚河流侵蚀",
+              "无→75；有→25",
+              "同上，不能擅自重复或拆分计权"
+            ],
+            [
+              "地下水",
+              "干燥且地表无泉→86；较湿润、偶有泉→56；潮湿、有积水或泉→20",
+              "0.055"
+            ],
+            [
+              "地表变形",
+              "无→90；弱→66；中→36；强→10",
+              "0.20"
+            ],
+            [
+              "日降雨量/mm每日",
+              "<30→90；30–50→66；50–120→36；>120→10",
+              "0.04"
+            ],
+            [
+              "人类工程活动",
+              "微弱→86；中等→56；强烈→20；具体活动范围见下文",
+              "0.10"
+            ],
+            [
+              "斜坡防护",
+              "有工程且正常合理运行→86；有工程但设计运行不太规范→56；无、形同虚设或加剧变形→20",
+              "0.03"
+            ]
+          ]
+        }
+      },
+      "interpretation_status": "source_transcription_for_review",
+      "adoption_status": "not_confirmed",
+      "expert_approved": false,
+      "actor": "Codex",
+      "reason": "按原件与人工核对稿建立首批候选；未代替项目采用确认",
+      "created_at": "2026-11-25"
+    },
+    {
+      "id": "APPENDIX-10-CONTEXT",
+      "revision": 1,
+      "schema_version": "slopekg.assessment-rules/1",
+      "title": "附表十：滑坡危险性评价表",
+      "kind": "qualitative",
+      "mode": "context",
+      "branch": "scoring",
+      "hazard_types": [
+        "边坡"
+      ],
+      "condition_text": "坡高/m｜0–10→90；10–30→65；30–50→35；>50→10｜0.087\n坡度/°｜0–10→90；10–25→65；25–40→25；40–50→55；>50→85｜0.25\n斜坡结构｜反向→90；横向→70；切向→50；顺倾→30；土质→10｜0.10\n岩土体结构｜块状→90；层状→65；碎裂→35；散体→10｜0.05\n距断层距离/m｜>300→90；100–300→70；50–100→50；10–50→30；<10→10｜0.02\n断裂密度/条每单元｜0–1→90；1–3→65；3–5→35；>5→10｜0.035\n地表沟谷密度/条每单元｜0–1→90；1–3→65；3–5→35；>5→10｜0.012\n坡脚河流侵蚀｜无→75；有→25（原表“无”重复列出，未据此重复计分）｜0.04\n地下水｜干燥且地表无泉→90；较湿润、偶有泉→55；潮湿、有积水或泉→20｜0.055\n变形迹象｜无→90；弱→65；中→35；强→10｜0.215\n日降雨量/mm每日｜<30→90；30–50→65；50–120→35；>120→10｜0.066\n人类工程活动｜微弱→90；中等→55；强烈→20｜0.045\n斜坡防护｜正常合理运行→90；设计运行不太规范→55；无、形同虚设或加剧变形→20｜0.025\n原表总分：高0–30、中等30–70、低70–100。",
+      "output_text": "可核原表分项对应；总分和分档须先核定算法。",
+      "output_kind": "score",
+      "allowed_outputs": [],
+      "input_requirements": [
+        "同一对象、评价时点、工况及可追溯原文证据"
+      ],
+      "method_id": null,
+      "method_parameters": {},
+      "sources": [
+        {
+          "path": "data/rawPDF/02_规则来源/附表十滑坡危险性评价表.docx",
+          "sha256": "5231a3c84886a8550d0f02f8a352bb244f0444edb06c5a36ea480b41ea803c34",
+          "pages": [],
+          "clause": "唯一评分表及底部等级栏",
+          "quote": "",
+          "standard": "",
+          "source_check": "transcribed_not_expert_approved"
+        }
+      ],
+      "limitations": [
+        "30与70原表两邻档重复，暂不唯一分档。",
+        "字段对应、缺项、端点及总分算法待核。",
+        "两个坡度栏可能对应不同取分，须按字段含义确认。",
+        "原表无侵蚀重复显示，不重复计分。"
+      ],
+      "review_issues": [
+        "RV-081"
+      ],
+      "context": {
+        "raw_table": {
+          "columns": [
+            "指标",
+            "原表条件→分值",
+            "原表权重"
+          ],
+          "rows": [
+            [
+              "坡高/m",
+              "0–10→90；10–30→65；30–50→35；>50→10",
+              "0.087"
+            ],
+            [
+              "坡度/°",
+              "0–10→90；10–25→65；25–40→25；40–50→55；>50→85",
+              "0.25"
+            ],
+            [
+              "斜坡结构",
+              "反向→90；横向→70；切向→50；顺倾→30；土质→10",
+              "0.10"
+            ],
+            [
+              "岩土体结构",
+              "块状→90；层状→65；碎裂→35；散体→10",
+              "0.05"
+            ],
+            [
+              "距断层距离/m",
+              ">300→90；100–300→70；50–100→50；10–50→30；<10→10",
+              "0.02"
+            ],
+            [
+              "断裂密度/条每单元",
+              "0–1→90；1–3→65；3–5→35；>5→10",
+              "0.035"
+            ],
+            [
+              "地表沟谷密度/条每单元",
+              "0–1→90；1–3→65；3–5→35；>5→10",
+              "0.012"
+            ],
+            [
+              "坡脚河流侵蚀",
+              "无→75；有→25（原表“无”重复列出，未据此重复计分）",
+              "0.04"
+            ],
+            [
+              "地下水",
+              "干燥且地表无泉→90；较湿润、偶有泉→55；潮湿、有积水或泉→20",
+              "0.055"
+            ],
+            [
+              "变形迹象",
+              "无→90；弱→65；中→35；强→10",
+              "0.215"
+            ],
+            [
+              "日降雨量/mm每日",
+              "<30→90；30–50→65；50–120→35；>120→10",
+              "0.066"
+            ],
+            [
+              "人类工程活动",
+              "微弱→90；中等→55；强烈→20",
+              "0.045"
+            ],
+            [
+              "斜坡防护",
+              "正常合理运行→90；设计运行不太规范→55；无、形同虚设或加剧变形→20",
+              "0.025"
+            ]
+          ]
+        }
+      },
+      "interpretation_status": "source_transcription_for_review",
+      "adoption_status": "not_confirmed",
+      "expert_approved": false,
+      "actor": "Codex",
+      "reason": "按原件与人工核对稿建立首批候选；未代替项目采用确认",
+      "created_at": "2026-11-25"
+    },
+    {
+      "id": "APPENDIX-9-ANGLE",
+      "revision": 1,
+      "schema_version": "slopekg.assessment-rules/1",
+      "title": "附表九坡度分项试算",
+      "kind": "deterministic",
+      "mode": "trial",
+      "branch": "scoring",
+      "hazard_types": [
+        "边坡"
+      ],
+      "condition_text": "按原表坡度字段取分，仅对严格落在区间内部的值试算。",
+      "output_text": "返回未计权的分项分值，端点和总分不推定。",
+      "output_kind": "score",
+      "allowed_outputs": [
+        "分项分值"
+      ],
+      "input_requirements": [
+        "已核定的原始坡度字段x（deg），范围0～90°"
+      ],
+      "method_id": "interval_score",
+      "method_parameters": {
+        "unit": "deg",
+        "bands": [
+          {
+            "lower": 0,
+            "upper": 30,
+            "lower_inclusive": false,
+            "upper_inclusive": false,
+            "score": 85,
+            "label": "<30"
+          },
+          {
+            "lower": 30,
+            "upper": 40,
+            "lower_inclusive": false,
+            "upper_inclusive": false,
+            "score": 55,
+            "label": "30～40内部值"
+          },
+          {
+            "lower": 40,
+            "upper": 90,
+            "lower_inclusive": false,
+            "upper_inclusive": false,
+            "score": 20,
+            "label": ">40"
+          }
+        ]
+      },
+      "sources": [
+        {
+          "path": "data/rawPDF/02_规则来源/附表九斜坡危险性评价表.docx",
+          "sha256": "ea2def779800468180fb187b3345b81d85276411863b68f4d3afc2a80824d417",
+          "pages": [],
+          "clause": "坡度（°）栏",
+          "quote": "",
+          "standard": "",
+          "source_check": "transcribed_not_expert_approved"
+        }
+      ],
+      "limitations": [
+        "端点包含关系尚待确认，试算采用开区间；原文端点及0°、90°统一返回未决。",
+        "坡度物理范围需由输入校核，负值和超过90°不适用。",
+        "不是整表危险性等级。"
+      ],
+      "review_issues": [
+        "RV-081"
+      ],
+      "context": {},
+      "interpretation_status": "source_transcription_for_review",
+      "adoption_status": "not_confirmed",
+      "expert_approved": false,
+      "actor": "Codex",
+      "reason": "按原件与人工核对稿建立首批候选；未代替项目采用确认",
+      "created_at": "2026-11-25"
+    },
+    {
+      "id": "APPENDIX-10-ANGLE",
+      "revision": 1,
+      "schema_version": "slopekg.assessment-rules/1",
+      "title": "附表十坡度分项试算",
+      "kind": "deterministic",
+      "mode": "trial",
+      "branch": "scoring",
+      "hazard_types": [
+        "边坡"
+      ],
+      "condition_text": "按原表坡度字段取分，仅对严格落在区间内部的值试算。",
+      "output_text": "返回未计权的分项分值，端点和总分不推定。",
+      "output_kind": "score",
+      "allowed_outputs": [
+        "分项分值"
+      ],
+      "input_requirements": [
+        "已核定的原始坡度字段x（deg），范围0～90°"
+      ],
+      "method_id": "interval_score",
+      "method_parameters": {
+        "unit": "deg",
+        "bands": [
+          {
+            "lower": 0,
+            "upper": 10,
+            "lower_inclusive": false,
+            "upper_inclusive": false,
+            "score": 90,
+            "label": "0～10内部值"
+          },
+          {
+            "lower": 10,
+            "upper": 25,
+            "lower_inclusive": false,
+            "upper_inclusive": false,
+            "score": 65,
+            "label": "10～25内部值"
+          },
+          {
+            "lower": 25,
+            "upper": 40,
+            "lower_inclusive": false,
+            "upper_inclusive": false,
+            "score": 25,
+            "label": "25～40内部值"
+          },
+          {
+            "lower": 40,
+            "upper": 50,
+            "lower_inclusive": false,
+            "upper_inclusive": false,
+            "score": 55,
+            "label": "40～50内部值"
+          },
+          {
+            "lower": 50,
+            "upper": 90,
+            "lower_inclusive": false,
+            "upper_inclusive": false,
+            "score": 85,
+            "label": ">50"
+          }
+        ]
+      },
+      "sources": [
+        {
+          "path": "data/rawPDF/02_规则来源/附表十滑坡危险性评价表.docx",
+          "sha256": "5231a3c84886a8550d0f02f8a352bb244f0444edb06c5a36ea480b41ea803c34",
+          "pages": [],
+          "clause": "坡度（°）栏",
+          "quote": "",
+          "standard": "",
+          "source_check": "transcribed_not_expert_approved"
+        }
+      ],
+      "limitations": [
+        "端点包含关系尚待确认，试算采用开区间；原文端点及0°、90°统一返回未决。",
+        "坡度物理范围需由输入校核，负值和超过90°不适用。",
+        "不是整表危险性等级。"
+      ],
+      "review_issues": [
+        "RV-081"
+      ],
+      "context": {},
+      "interpretation_status": "source_transcription_for_review",
+      "adoption_status": "not_confirmed",
+      "expert_approved": false,
+      "actor": "Codex",
+      "reason": "按原件与人工核对稿建立首批候选；未代替项目采用确认",
+      "created_at": "2026-11-25"
+    }
+  ]
+}

@@ -12,6 +12,7 @@ TABLES = {
     "assessment_case": "case_id", "fact_assertion": "fact_id", "derivation_run": "derivation_id",
     "case_resolution": "resolution_id", "assessment_result": "result_id", "review_decision": "review_id",
     "identity_binding": "binding_id", "evidence_context": "context_id", "source_record": "record_ref_id",
+    "hybrid_case": "case_id", "hybrid_result": "result_id", "hybrid_review": "review_id",
 }
 
 

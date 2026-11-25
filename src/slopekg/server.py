@@ -266,6 +266,7 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
             self.end_headers()
             return
         for handler in (
+            self._hybrid_assessment,
             self._get_assessment_workspace,
             self._get_assessment_debug,
             self._get_standard_assessment,
@@ -297,6 +298,7 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
             if post_workspace_route(self, parsed, PATHS):
                 return
         for handler in (
+            self._hybrid_assessment,
             self._post_assessment_workspace,
             self._post_assessment_debug,
             self._post_standard_assessment,
@@ -324,6 +326,10 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
             self.write_json({"error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
             return
         self.write_json(state)
+
+    def _hybrid_assessment(self, parsed: Any) -> bool:
+        from .hybrid_assessment_http import route
+        return route(self, parsed, PATHS)
 
     def _get_assessment_workspace(self, parsed: Any) -> bool:
         from .standard_assessment.workspace_http import get_route

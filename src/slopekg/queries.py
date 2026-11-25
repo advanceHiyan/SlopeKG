@@ -105,7 +105,12 @@ def current_graph(paths: DemoPaths = PATHS) -> dict[str, Any]:
 
 def current_rule_library(paths: DemoPaths = PATHS) -> dict[str, Any]:
     base = read_json(paths.rules_json, empty_rule_library())
-    return merged_rule_library(base, paths=paths)
+    result = merged_rule_library(base, paths=paths)
+    from .assessment_rule_library import catalog
+    assessment = catalog(paths)
+    result['assessment_entries'] = assessment['entries']
+    result['assessment_stats'] = assessment['stats']
+    return result
 
 
 def current_completeness(paths: DemoPaths = PATHS) -> dict[str, Any]:

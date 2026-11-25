@@ -1,0 +1,100 @@
+(function () {
+  'use strict';
+  const root = document.getElementById('assessmentRules');
+  if (!root) return;
+  const { requestJson: request, escapeHtml: esc } = window.SlopeKGApi;
+  const $ = selector => root.querySelector(selector);
+  const state = { entries: [], methods: [], selected: null, busy: false };
+  const kinds = { deterministic: '确定计算', qualitative: '定性研判', incomplete: '待补条款' };
+  const modes = { candidate: '待核对', context: '用于研判上下文', trial: '用于试算', disabled: '已停用' };
+  const branches = { macro: '宏观迹象', calculation: '解析计算', standard: '规范评价', scoring: '指标评分', monitoring: '监测资料', external: '外力资料', integration: '综合研判' };
+  const listFields = { hazard_types: '适用灾害类型', allowed_outputs: '允许的判断用语', input_requirements: '需要哪些输入', limitations: '适用边界', review_issues: '待核对事项' };
+  const textFields = ['title', 'condition_text', 'output_text', 'output_kind'];
+  const bullet = values => values?.length ? `<ul class="ha-notes">${values.map(v => `<li>${esc(v)}</li>`).join('')}</ul>` : '';
+  function message(text, error = false) { const el = $('#arNotice'); el.textContent = text || ''; el.className = error ? 'ha-error' : 'ha-status'; el.hidden = !text; }
+  async function perform(fn) {
+    if (state.busy) return;
+    state.busy = true; root.querySelectorAll('[data-busy]').forEach(el => { el.disabled = true; }); message('');
+    try { await fn(); } catch (error) { message(error.message, true); }
+    finally { state.busy = false; root.querySelectorAll('[data-busy]').forEach(el => { el.disabled = false; }); }
+  }
+  function options(values, selected) { return Object.entries(values).map(([value, name]) => `<option value="${esc(value)}" ${value === selected ? 'selected' : ''}>${esc(name)}</option>`).join(''); }
+  function sourceView(source) {
+    const path = source.resolved_path || source.path || '';
+    const safePath = path && !path.includes('..') && !/[:\\]/.test(path) && !path.startsWith('/');
+    const pages = source.pages || [];
+    const url = safePath ? '/' + path.split('/').map(encodeURIComponent).join('/') : '';
+    return `<article class="ha-item"><strong>${esc(source.standard || path)}</strong><p>${esc(source.clause)}${pages.length ? ` · PDF 物理页 ${esc(pages.join('、'))}` : ''}</p>${source.quote ? `<blockquote>${esc(source.quote)}</blockquote>` : ''}<p>${url && source.status !== 'missing' ? `<a href="${esc(url)}${pages.length ? `#page=${pages[0]}` : ''}" target="_blank" rel="noopener">打开原始文件 ↗</a>` : '原始文件当前不可用'} · ${source.status === 'current' ? '文件哈希一致' : '文件需重新核对'}</p><details><summary>来源定位</summary><p>${esc(path)}</p><p>SHA-256：${esc(source.sha256)}</p><p>原文核对状态：${esc(source.source_check || '未记录')}</p></details></article>`;
+  }
+  function renderList() {
+    const search = ($('#arSearch').value || '').trim().toLowerCase();
+    const branch = $('#arBranch').value, mode = $('#arMode').value;
+    const rows = state.entries.filter(e => (!branch || e.branch === branch) && (!mode || e.mode === mode) && (!search || [e.title, e.condition_text, e.output_text, e.id].join(' ').toLowerCase().includes(search)));
+    $('#arCount').textContent = `${rows.length} / ${state.entries.length} 条规则`;
+    $('#arList').innerHTML = rows.map(e => `<button type="button" class="ha-list-button" data-action="select" data-id="${esc(e.id)}" aria-current="${state.selected?.id === e.id}"><strong>${esc(e.title)}</strong><small>${esc(branches[e.branch])} · ${esc(kinds[e.kind])} · 第 ${esc(e.revision)} 版</small><small>${esc(modes[e.mode])}${e.source_status !== 'current' ? ' · 来源不可用' : ''}</small></button>`).join('') || '<p>没有符合筛选条件的规则。</p>';
+  }
+  function renderDetail() {
+    const e = state.selected;
+    if (!e) { $('#arDetail').innerHTML = '<p>选择一条规则查看条件、输出、原文和版本。</p>'; return; }
+    const historical = e.latest_revision && e.revision !== e.latest_revision;
+    $('#arDetail').innerHTML = `<div class="ha-toolbar"><h2>${esc(e.title)}</h2>${historical ? `<button type="button" class="button secondary" data-action="latest" data-busy>回到当前版本</button>` : `<button type="button" class="button secondary" data-action="edit" data-busy>编辑解释</button>${e.mode !== 'disabled' ? '<button type="button" class="button ghost" data-action="disable" data-busy>停用</button>' : ''}`}</div><p><span class="ha-tag">${esc(kinds[e.kind])}</span><span class="ha-tag">${esc(modes[e.mode])}</span><span class="ha-tag">第 ${esc(e.revision)} 版${historical ? ' · 历史版本' : ''}</span></p><h3>适用条件</h3><p>${esc(e.condition_text || '尚未整理')}</p><h3>可给出的判断</h3><p>${esc(e.output_text || '尚未整理')}</p>${bullet(e.allowed_outputs)}${e.input_requirements?.length ? `<h3>需要的输入</h3>${bullet(e.input_requirements)}` : ''}${e.limitations?.length ? `<h3>适用边界</h3>${bullet(e.limitations)}` : ''}${e.review_issues?.length ? `<h3>待核对</h3>${bullet(e.review_issues)}` : ''}${e.method_id ? `<p>计算方法：${esc(state.methods.find(m => m.id === e.method_id)?.title || e.method_id)} · ${e.executable ? '软件可执行' : '当前不执行'}</p>` : ''}<h3>原始来源</h3>${(e.sources || []).map(sourceView).join('')}<p class="ha-muted">规则解释可按版本维护。启用上下文或试算不代表专业签认，原始文件与摘录保留。</p><details><summary>版本记录</summary>${(e.history || []).map(r => `<p><button type="button" class="button small ghost" data-action="revision" data-revision="${esc(r.revision)}">第 ${esc(r.revision)} 版</button> ${esc(modes[r.mode])} · ${esc(r.actor || '初始整理')} · ${esc(r.created_at || '')}<br/>${esc(r.reason || '')}</p>`).join('')}</details><div id="arEditor"></div>`;
+  }
+  async function select(id, revision) {
+    state.selected = await request(`/api/rules/entry?id=${encodeURIComponent(id)}${revision ? `&revision=${encodeURIComponent(revision)}` : ''}`);
+    const url = new URL(location.href); url.searchParams.set('rule_id', id); revision ? url.searchParams.set('revision', revision) : url.searchParams.delete('revision'); history.replaceState(null, '', url);
+    renderDetail(); renderList();
+  }
+  function renderEditor(action) {
+    const isNew = action === 'new'; const e = isNew ? { kind: 'qualitative', mode: 'candidate', branch: 'macro', output_kind: 'observation', method_parameters: {}, context: {} } : state.selected;
+    if (isNew) $('#arDetail').innerHTML = '<h2>新增规则</h2><div id="arEditor"></div>';
+    const target = $('#arEditor');
+    if (action === 'disable') target.innerHTML = `<form id="arForm" class="ha-editor" data-mode="disable"><h3>记录停用原因</h3><p>保存为新版本，既有案例仍保留原版本。</p><label>操作人<input name="actor" required/></label><label>停用原因<textarea name="reason" required></textarea></label><button type="submit" class="button" data-busy>保存停用版本</button></form>`;
+    else target.innerHTML = `<form id="arForm" class="ha-editor" data-mode="${action}"><label>规则名称<input name="title" value="${esc(e.title || '')}" required/></label><div class="ha-grid"><label>类型<select name="kind">${options(kinds, e.kind)}</select></label><label>使用方式<select name="mode">${options(modes, e.mode)}</select></label><label>所属分支<select name="branch">${options(branches, e.branch)}</select></label><label>输出含义<input name="output_kind" value="${esc(e.output_kind || 'observation')}" required/></label></div><label>适用条件<textarea name="condition_text">${esc(e.condition_text || '')}</textarea></label><label>输出解释<textarea name="output_text">${esc(e.output_text || '')}</textarea></label><div class="ha-grid">${Object.entries(listFields).map(([key, title]) => `<label>${title}（每行一项）<textarea name="${key}">${esc((e[key] || []).join('\n'))}</textarea></label>`).join('')}</div><details ${e.method_id ? 'open' : ''}><summary>计算方法与高级参数</summary><label>绑定方法<select name="method_id"><option value="">不绑定计算方法</option>${state.methods.map(m => `<option value="${esc(m.id)}" ${m.id === e.method_id ? 'selected' : ''}>${esc(m.title)}</option>`).join('')}</select></label><p class="ha-muted">仅确定计算类可绑定方法。固定判据如评分区间写入方法参数，作为规则版本保留。</p><label>方法固定参数（JSON 对象）<textarea class="ha-json" name="method_parameters">${esc(JSON.stringify(e.method_parameters || {}, null, 2))}</textarea></label><label>补充上下文（JSON 对象）<textarea class="ha-json" name="context">${esc(JSON.stringify(e.context || {}, null, 2))}</textarea></label></details>${isNew ? `<fieldset><legend>登记原始来源</legend><p class="ha-muted">原件须已在项目目录内。登记后保留文件哈希与原始摘录；后续编辑解释不覆盖原文。</p><label>项目内原件路径<input name="source_path" placeholder="data/rawPDF/…/规范.pdf" required/></label><label>规范 / 资料名称<input name="source_standard"/></label><div class="ha-grid"><label>PDF 物理页码（逗号分隔）<input name="source_pages" placeholder="10,11"/></label><label>条款位置<input name="source_clause" placeholder="例如：表4"/></label></div><label>原文摘录<textarea name="source_quote"></textarea></label></fieldset>` : '<p class="ha-muted">本次只改解释和使用方式，原始来源与摘录保持原记录。</p>'}<label>维护人<input name="actor" required/></label><label>变更原因<textarea name="reason" required></textarea></label><div class="ha-toolbar"><button type="submit" class="button" data-busy>${isNew ? '登记新规则' : '保存为新版本'}</button><button type="button" class="button ghost" data-action="cancel">取消编辑</button></div></form>`;
+    target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+  function parseObject(raw, name) { let value; try { value = JSON.parse(raw || '{}'); } catch (_) { throw new Error(`${name} 的 JSON 格式有误。`); } if (!value || Array.isArray(value) || typeof value !== 'object') throw new Error(`${name} 必须是 JSON 对象。`); return value; }
+  async function save(form) {
+    if (!form.reportValidity()) return;
+    const f = new FormData(form), isNew = form.dataset.mode === 'new';
+    let entry = {};
+    if (form.dataset.mode === 'disable') entry.mode = 'disabled';
+    else {
+      [...textFields, 'kind', 'mode', 'branch'].forEach(k => { entry[k] = f.get(k).trim(); });
+      Object.keys(listFields).forEach(k => { entry[k] = f.get(k).split('\n').map(v => v.trim()).filter(Boolean); });
+      entry.method_id = f.get('method_id') || null; entry.method_parameters = parseObject(f.get('method_parameters'), '方法固定参数'); entry.context = parseObject(f.get('context'), '补充上下文');
+      if (entry.kind !== 'deterministic' && (entry.method_id || entry.mode === 'trial')) throw new Error('仅确定计算类可以绑定方法并用于试算。');
+      if (entry.kind === 'incomplete' && !['candidate', 'disabled'].includes(entry.mode)) throw new Error('待补条款只能登记为待核对或停用。');
+      if (isNew) {
+        const rawPages = f.get('source_pages').trim(); const pages = rawPages ? rawPages.split(/[,，、\s]+/).map(Number) : [];
+        if (pages.some(n => !Number.isInteger(n) || n < 1)) throw new Error('页码应为正整数，用逗号分隔。');
+        entry.sources = [{ path: f.get('source_path').trim(), pages, clause: f.get('source_clause').trim(), standard: f.get('source_standard').trim(), quote: f.get('source_quote').trim() }];
+      }
+    }
+    const body = { ...(isNew ? {} : { id: state.selected.id }), expected_revision: isNew ? 0 : state.selected.revision, actor: f.get('actor').trim(), reason: f.get('reason').trim(), entry };
+    const saved = await request('/api/rules/entries', { method: 'POST', body });
+    const catalog = await request('/api/rules/entries'); state.entries = catalog.entries; await select(saved.id);
+    message(`已保存第 ${saved.revision} 版。原有版本和引用保留。`);
+  }
+  root.addEventListener('input', event => { if (event.target.id === 'arSearch') renderList(); });
+  root.addEventListener('change', event => { if (['arBranch', 'arMode'].includes(event.target.id)) renderList(); });
+  root.addEventListener('click', event => {
+    const el = event.target.closest('[data-action]'); if (!el) return;
+    perform(async () => {
+      const action = el.dataset.action;
+      if (action === 'select') await select(el.dataset.id);
+      else if (action === 'revision') await select(state.selected.id, el.dataset.revision);
+      else if (action === 'latest') await select(state.selected.id);
+      else if (['edit', 'new', 'disable'].includes(action)) renderEditor(action);
+      else if (action === 'cancel') renderDetail();
+    });
+  });
+  root.addEventListener('submit', event => { event.preventDefault(); if (event.target.id === 'arForm') perform(() => save(event.target)); });
+  async function init() {
+    try {
+      const [catalog, methods] = await Promise.all([request('/api/rules/entries'), request('/api/slope-assessment/methods')]); state.entries = catalog.entries || []; state.methods = methods.methods || [];
+      root.innerHTML = `<div id="arNotice" role="status" aria-live="polite" hidden></div><div class="ha-toolbar"><h2>当前规则 <small id="arCount" class="ha-count"></small></h2><button type="button" class="button" data-action="new" data-busy>新增规则</button><a href="./slope-assessment.html">进入风险研判</a></div><div class="ha-rules-layout"><section class="ha-card"><label>搜索<input type="search" id="arSearch" placeholder="名称、条件或输出"/></label><div class="ha-grid"><label>分支<select id="arBranch"><option value="">全部</option>${options(branches)}</select></label><label>使用方式<select id="arMode"><option value="">全部</option>${options(modes)}</select></label></div><div id="arList" class="ha-list"></div></section><section id="arDetail" class="ha-card"></section></div>`;
+      renderList(); renderDetail(); const query = new URL(location.href).searchParams; if (query.get('rule_id')) await select(query.get('rule_id'), query.get('revision'));
+    } catch (error) { if ($('#arNotice')) message(error.message, true); else root.innerHTML = `<p class="ha-error">读取规则失败：${esc(error.message)}</p>`; }
+  }
+  init();
+})();
