@@ -7,15 +7,19 @@ software executability and professional adoption are intentionally separate fact
 from __future__ import annotations
 
 from copy import deepcopy
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 import hashlib
 import json
+import os
 from pathlib import Path
+import posixpath
 import re
 import sqlite3
 import threading
 import uuid
+from zipfile import BadZipFile, ZipFile
+from xml.etree import ElementTree
 
 from .source_catalog import catalog_path, digest_file, resolve, safe_path
 from .standard_assessment.contract import VersionConflict
@@ -26,7 +30,8 @@ SEED_FILE = "data/standards/assessment_rules.review.json"
 KINDS = {"deterministic", "qualitative", "incomplete"}
 MODES = {"candidate", "context", "trial", "disabled"}
 BRANCHES = {"macro", "calculation", "standard", "scoring", "monitoring", "external", "integration"}
-METHOD_IDS = {"bishop_d30", "imbalance_d30", "thrust_3334", "stability_gb", "stability_3334", "interval_score"}
+METHOD_IDS = {"bishop_d30", "imbalance_d30", "thrust_3334", "stability_gb", "stability_3334", "interval_score",
+              "circular_project_20261127", "planar_project_20261127"}
 TEXT_FIELDS = {"title", "branch", "condition_text", "output_text", "output_kind", "kind", "mode"}
 LIST_FIELDS = {"hazard_types", "allowed_outputs", "input_requirements", "limitations", "review_issues"}
 EDITABLE = TEXT_FIELDS | LIST_FIELDS | {"method_id", "method_parameters", "context", "sources", "origin_candidate_id"}
@@ -43,6 +48,72 @@ def _sha(value):
 
 def _manual_file(paths):
     return paths.manual_dir / "assessment_rules.json"
+
+
+@contextmanager
+def _write_guard(paths):
+    """Serialize API and CLI writers; OS locks release even if a process exits."""
+    with _WRITE_LOCK:
+        paths.manual_dir.mkdir(parents=True, exist_ok=True)
+        with (paths.manual_dir / ".assessment_rules.lock").open("a+b") as lock:
+            lock.seek(0, os.SEEK_END)
+            if lock.tell() == 0:
+                lock.write(b"0")
+                lock.flush()
+            lock.seek(0)
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError as exc:
+                raise VersionConflict("规则正在被另一进程修改，请稍后重试") from exc
+            try:
+                yield
+            finally:
+                lock.seek(0)
+                if os.name == "nt":
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+
+
+def _pptx_slides(path):
+    """Validate logical slide order, rather than counting arbitrary ZIP members."""
+    ns = {"p": "http://schemas.openxmlformats.org/presentationml/2006/main",
+          "r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships"}
+    try:
+        with ZipFile(path) as archive:
+            presentation = ElementTree.fromstring(archive.read("ppt/presentation.xml"))
+            rels = ElementTree.fromstring(archive.read("ppt/_rels/presentation.xml.rels"))
+            relation = {}
+            for rel in rels:
+                rid = rel.get("Id")
+                if rid in relation:
+                    raise ValueError("PPT包含重复关系编号")
+                relation[rid] = rel
+            ordered = []
+            for slide in presentation.findall("./p:sldIdLst/p:sldId", ns):
+                rel = relation.get(slide.get("{" + ns["r"] + "}id"))
+                if rel is None or rel.get("TargetMode") == "External" or not rel.get("Type", "").endswith("/slide"):
+                    raise ValueError("PPT幻灯片关系无效")
+                raw = rel.get("Target", "")
+                if "\\" in raw or not raw:
+                    raise ValueError("PPT幻灯片位置无效")
+                part = posixpath.normpath(raw.lstrip("/") if raw.startswith("/") else "ppt/" + raw)
+                if not part.startswith("ppt/") or part in ordered:
+                    raise ValueError("PPT幻灯片位置重复或越界")
+                xml = ElementTree.fromstring(archive.read(part))
+                if xml.tag != "{" + ns["p"] + "}sld":
+                    raise ValueError("PPT幻灯片内容无效")
+                ordered.append(part)
+            if not ordered:
+                raise ValueError("PPT没有可定位的幻灯片")
+            return ordered
+    except (BadZipFile, KeyError, ElementTree.ParseError) as exc:
+        raise ValueError("PPT结构损坏或缺少幻灯片关系") from exc
 
 
 def _read_revisions(paths):
@@ -71,6 +142,11 @@ def _source_status(paths, source):
         if not source.get("sha256"):
             raise ValueError("来源缺少已冻结的内容指纹")
         result.update(status="current", resolved_path=path.relative_to(paths.root.resolve()).as_posix())
+        if path.suffix.lower() == ".pptx":
+            slides = _pptx_slides(path)
+            if any(type(p) is not int or not 1 <= p <= len(slides) for p in source.get("pages", [])):
+                raise ValueError("幻灯片编号超出原件范围")
+            result.update(source_kind="slides", slide_count=len(slides))
         # Resolve a previously registered stable identity without registering on GET.
         cp = catalog_path(paths.root)
         if cp.is_file() and not result.get("source_document_id"):
@@ -114,6 +190,8 @@ def _decorate(paths, record, source_cache=None):
     row["context_available"] = (row.get("mode") in {"context", "trial"}
                                 and row.get("kind") != "incomplete" and row["source_status"] == "current")
     row["expert_approved"] = False
+    from .assessment_conditions import get_policy
+    row["evaluation_policy"] = get_policy(record)
     row["snapshot_hash"] = _sha(record)
     return row
 
@@ -171,7 +249,7 @@ def _sources(paths, values):
         data_root = (paths.root / "data" / "rawPDF").resolve()
         if not path.is_relative_to(data_root):
             raise ValueError("规则原件须在项目开放资料目录 data/rawPDF 中")
-        if path.suffix.lower() not in {".pdf", ".docx", ".md", ".txt"}:
+        if path.suffix.lower() not in {".pdf", ".docx", ".md", ".txt", ".pptx"}:
             raise ValueError("不支持的规则原件类型")
         actual = resolve(paths.root, raw, document_id=source.get("source_document_id"), sha256=source.get("sha256"))
         if not actual.is_relative_to(data_root):
@@ -183,6 +261,12 @@ def _sources(paths, values):
         pages = source.get("pages", [])
         if not isinstance(pages, list) or any(type(p) is not int or p < 1 for p in pages):
             raise ValueError("物理页码必须为正整数")
+        if len(pages) != len(set(pages)):
+            raise ValueError("来源页码不能重复")
+        if path.suffix.lower() == ".pptx":
+            slides = _pptx_slides(actual)
+            if not pages or any(p > len(slides) for p in pages):
+                raise ValueError("PPT来源须提供有效的幻灯片编号")
         clause = _text(source.get("clause", ""), "source.clause", empty=True)
         if not pages and not clause:
             raise ValueError("规则来源须有物理页码或条款位置")
@@ -215,14 +299,20 @@ def _validate_entry(record):
         raise ValueError("试算规则须绑定已登记的计算方法")
     if record["kind"] != "deterministic" and (method or record["mode"] == "trial"):
         raise ValueError("定性或缺失条款不能伪装成已实现计算")
+    from .assessment_conditions import validate_project_method_output
+    validate_project_method_output(record)
+    if record.get("id") == "PROJECT-DEFORMATION-LOW-GAP" and record["kind"] != "incomplete":
+        if (record["kind"] != "qualitative" or record["mode"] not in {"candidate", "context", "disabled"}
+                or record["allowed_outputs"] not in ([], ["低风险—蠕变变形"])):
+            raise ValueError("低风险条款必须使用固定的定性条件核对，不能修改为其他算法或等级")
     for name in ("method_parameters", "context"):
         if not isinstance(record.get(name, {}), dict):
             raise ValueError(name + " must be an object")
     _canonical(record)  # reject NaN/Infinity and non-JSON objects
 
 
-def save_entry(paths, body):
-    """Append a full revision; editing never silently approves a source or a rule."""
+def _prepare_entry(paths, body, rows):
+    """Shared validation for single edits and atomic, version-checked batches."""
     if not isinstance(body, dict) or not isinstance(body.get("entry"), dict):
         raise ValueError("entry object required")
     actor = _text(body.get("actor"), "actor")
@@ -236,38 +326,62 @@ def save_entry(paths, body):
     rid = body.get("id") or "rule_" + uuid.uuid4().hex
     if not isinstance(rid, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,119}", rid):
         raise ValueError("invalid rule id")
-    with _WRITE_LOCK:
-        rows = _read_revisions(paths)
-        history = rows.get(rid, [])
-        latest = history[-1] if history else None
-        current = latest["revision"] if latest else 0
-        if expected != current:
-            raise VersionConflict("规则已被修改，请刷新后再保存")
-        record = deepcopy(latest) if latest else {
+    history = rows.get(rid, [])
+    latest = history[-1] if history else None
+    current = latest["revision"] if latest else 0
+    if expected != current or (body.get("expected_snapshot_hash") is not None
+                              and (not latest or _sha(latest) != body["expected_snapshot_hash"])):
+        raise VersionConflict("规则已被修改，请刷新后再保存")
+    record = deepcopy(latest) if latest else {
             "id": rid, "kind": "qualitative", "mode": "candidate", "branch": "macro",
             "title": "", "condition_text": "", "output_text": "", "output_kind": "observation",
             "method_id": None, "method_parameters": {}, "context": {},
-        }
-        proposed_sources = changes.pop("sources", None)
-        if proposed_sources is not None:
-            if latest and proposed_sources == latest.get("sources"):
-                pass
-            else:
-                if latest and not isinstance(body.get("source_change_reason"), str):
-                    raise ValueError("更换来源须另写source_change_reason，原修订仍保留")
-                if latest and not body["source_change_reason"].strip():
-                    raise ValueError("更换来源须说明理由")
-                record["sources"] = _sources(paths, proposed_sources)
-                record["source_change_reason"] = body.get("source_change_reason", "首次登记")
-        elif not latest:
-            raise ValueError("新规则须提供原件来源")
-        record.update(changes)
-        _validate_entry(record)
-        record.update(revision=current + 1, actor=actor, reason=reason,
+    }
+    for marker in ("update_package_id", "update_item_hash", "update_content_hash"):
+        record.pop(marker, None)
+    proposed_sources = changes.pop("sources", None)
+    if proposed_sources is not None:
+        if latest and proposed_sources == latest.get("sources"):
+            pass
+        else:
+            if latest and not isinstance(body.get("source_change_reason"), str):
+                raise ValueError("更换来源须另写source_change_reason，原修订仍保留")
+            if latest and not body["source_change_reason"].strip():
+                raise ValueError("更换来源须说明理由")
+            record["sources"] = _sources(paths, proposed_sources)
+            record["source_change_reason"] = body.get("source_change_reason", "首次登记")
+    elif not latest:
+        raise ValueError("新规则须提供原件来源")
+    record.update(changes)
+    _validate_entry(record)
+    record.update(revision=current + 1, actor=actor, reason=reason,
                       created_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
                       interpretation_status="edited_unreviewed", expert_approved=False,
                       adoption_status="not_confirmed", schema_version=SCHEMA_VERSION)
-        manual = read_json(_manual_file(paths), {"schema_version": SCHEMA_VERSION, "entries": {}})
-        manual["entries"][rid] = {"revisions": history + [record]}
+    return rid, history + [record]
+
+
+def _save_entries_locked(paths, bodies, *, update_metadata=None):
+    rows = _read_revisions(paths)
+    manual = read_json(_manual_file(paths), {"schema_version": SCHEMA_VERSION, "entries": {}})
+    ids = []
+    for body in bodies:
+        rid, revisions = _prepare_entry(paths, body, rows)
+        if rid in ids:
+            raise ValueError("一次更新不能重复修改同一规则")
+        if update_metadata and rid in update_metadata:
+            revisions[-1]["update_content_hash"] = _sha(revisions[-1])
+            revisions[-1].update(update_metadata[rid])
+        manual["entries"][rid] = {"revisions": revisions}
+        rows[rid] = revisions
+        ids.append(rid)
+    if ids:
         write_json(_manual_file(paths), manual)
+    return ids
+
+
+def save_entry(paths, body):
+    """Append one revision, preserving the same checks used for package updates."""
+    with _write_guard(paths):
+        rid = _save_entries_locked(paths, [body])[0]
     return get_entry(paths, rid)

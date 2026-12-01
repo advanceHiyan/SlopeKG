@@ -23,8 +23,9 @@
     const path = source.resolved_path || source.path || '';
     const safePath = path && !path.includes('..') && !/[:\\]/.test(path) && !path.startsWith('/');
     const pages = source.pages || [];
+    const pageName = source.source_kind === 'slides' || /\.pptx$/i.test(path) ? '幻灯片' : /\.pdf$/i.test(path) ? 'PDF 物理页' : '页';
     const url = safePath ? '/' + path.split('/').map(encodeURIComponent).join('/') : '';
-    return `<article class="ha-item"><strong>${esc(source.standard || path)}</strong><p>${esc(source.clause)}${pages.length ? ` · PDF 物理页 ${esc(pages.join('、'))}` : ''}</p>${source.quote ? `<blockquote>${esc(source.quote)}</blockquote>` : ''}<p>${url && source.status !== 'missing' ? `<a href="${esc(url)}${pages.length ? `#page=${pages[0]}` : ''}" target="_blank" rel="noopener">打开原始文件 ↗</a>` : '原始文件当前不可用'} · ${source.status === 'current' ? '文件哈希一致' : '文件需重新核对'}</p><details><summary>来源定位</summary><p>${esc(path)}</p><p>SHA-256：${esc(source.sha256)}</p><p>原文核对状态：${esc(source.source_check || '未记录')}</p></details></article>`;
+    return `<article class="ha-item"><strong>${esc(source.standard || path)}</strong><p>${esc(source.clause)}${pages.length ? ` · ${pageName} ${esc(pages.join('、'))}` : ''}</p>${source.quote ? `<blockquote>${esc(source.quote)}</blockquote>` : ''}<p>${url && source.status !== 'missing' ? `<a href="${esc(url)}${pages.length && pageName === 'PDF 物理页' ? `#page=${pages[0]}` : ''}" target="_blank" rel="noopener">打开原始文件 ↗</a>` : '原始文件当前不可用'} · ${source.status === 'current' ? '文件哈希一致' : '文件需重新核对'}</p><details><summary>来源定位</summary><p>${esc(path)}</p><p>SHA-256：${esc(source.sha256)}</p><p>原文核对状态：${esc(source.source_check || '未记录')}</p></details></article>`;
   }
   function renderList() {
     const search = ($('#arSearch').value || '').trim().toLowerCase();
@@ -37,7 +38,7 @@
     const e = state.selected;
     if (!e) { $('#arDetail').innerHTML = '<p>选择一条规则查看条件、输出、原文和版本。</p>'; return; }
     const historical = e.latest_revision && e.revision !== e.latest_revision;
-    $('#arDetail').innerHTML = `<div class="ha-toolbar"><h2>${esc(e.title)}</h2>${historical ? `<button type="button" class="button secondary" data-action="latest" data-busy>回到当前版本</button>` : `<button type="button" class="button secondary" data-action="edit" data-busy>编辑解释</button>${e.mode !== 'disabled' ? '<button type="button" class="button ghost" data-action="disable" data-busy>停用</button>' : ''}`}</div><p><span class="ha-tag">${esc(kinds[e.kind])}</span><span class="ha-tag">${esc(modes[e.mode])}</span><span class="ha-tag">第 ${esc(e.revision)} 版${historical ? ' · 历史版本' : ''}</span></p><h3>适用条件</h3><p>${esc(e.condition_text || '尚未整理')}</p><h3>可给出的判断</h3><p>${esc(e.output_text || '尚未整理')}</p>${bullet(e.allowed_outputs)}${e.input_requirements?.length ? `<h3>需要的输入</h3>${bullet(e.input_requirements)}` : ''}${e.limitations?.length ? `<h3>适用边界</h3>${bullet(e.limitations)}` : ''}${e.review_issues?.length ? `<h3>待核对</h3>${bullet(e.review_issues)}` : ''}${e.method_id ? `<p>计算方法：${esc(state.methods.find(m => m.id === e.method_id)?.title || e.method_id)} · ${e.executable ? '软件可执行' : '当前不执行'}</p>` : ''}<h3>原始来源</h3>${(e.sources || []).map(sourceView).join('')}<p class="ha-muted">规则解释可按版本维护。启用上下文或试算不代表专业签认，原始文件与摘录保留。</p><details><summary>版本记录</summary>${(e.history || []).map(r => `<p><button type="button" class="button small ghost" data-action="revision" data-revision="${esc(r.revision)}">第 ${esc(r.revision)} 版</button> ${esc(modes[r.mode])} · ${esc(r.actor || '初始整理')} · ${esc(r.created_at || '')}<br/>${esc(r.reason || '')}</p>`).join('')}</details><div id="arEditor"></div>`;
+    $('#arDetail').innerHTML = `<div class="ha-toolbar"><h2>${esc(e.title)}</h2>${historical ? `<button type="button" class="button secondary" data-action="latest" data-busy>回到当前版本</button>` : `<button type="button" class="button secondary" data-action="edit" data-busy>编辑解释</button><button type="button" class="button secondary" data-action="source" data-busy>更新来源</button>${e.mode !== 'disabled' ? '<button type="button" class="button ghost" data-action="disable" data-busy>停用</button>' : ''}`}</div><p><span class="ha-tag">${esc(kinds[e.kind])}</span><span class="ha-tag">${esc(modes[e.mode])}</span><span class="ha-tag">第 ${esc(e.revision)} 版${historical ? ' · 历史版本' : ''}</span></p><h3>适用条件</h3><p>${esc(e.condition_text || '尚未整理')}</p><h3>可给出的判断</h3><p>${esc(e.output_text || '尚未整理')}</p>${bullet(e.allowed_outputs)}${e.input_requirements?.length ? `<h3>需要的输入</h3>${bullet(e.input_requirements)}` : ''}${e.limitations?.length ? `<h3>适用边界</h3>${bullet(e.limitations)}` : ''}${e.review_issues?.length ? `<h3>待核对</h3>${bullet(e.review_issues)}` : ''}${e.method_id ? `<p>计算方法：${esc(state.methods.find(m => m.id === e.method_id)?.title || e.method_id)} · ${e.executable ? '软件可执行' : '当前不执行'}</p>` : ''}${e.evaluation_policy ? `<h3>逐项核对条件</h3><p class="ha-muted">以下条件由程序固定校验，编辑解释不会改变判定要求；中高风险规则自动纳入排查。</p>${bullet(e.evaluation_policy.conditions.map(c => c.title))}` : ''}<h3>原始来源</h3>${(e.sources || []).map(sourceView).join('')}<p class="ha-muted">规则解释可按版本维护。启用上下文或试算不代表专业签认，原始文件与摘录保留。</p><details><summary>版本记录</summary>${(e.history || []).map(r => `<p><button type="button" class="button small ghost" data-action="revision" data-revision="${esc(r.revision)}">第 ${esc(r.revision)} 版</button> ${esc(modes[r.mode])} · ${esc(r.actor || '初始整理')} · ${esc(r.created_at || '')}<br/>${esc(r.reason || '')}</p>`).join('')}</details><div id="arEditor"></div>`;
   }
   async function select(id, revision) {
     state.selected = await request(`/api/rules/entry?id=${encodeURIComponent(id)}${revision ? `&revision=${encodeURIComponent(revision)}` : ''}`);
@@ -48,9 +49,18 @@
     const isNew = action === 'new'; const e = isNew ? { kind: 'qualitative', mode: 'candidate', branch: 'macro', output_kind: 'observation', method_parameters: {}, context: {} } : state.selected;
     if (isNew) $('#arDetail').innerHTML = '<h2>新增规则</h2><div id="arEditor"></div>';
     const target = $('#arEditor');
+    if (action === 'source') {
+      target.innerHTML = `<form id="arForm" class="ha-editor" data-mode="source"><h3>更新原始来源</h3><p class="ha-muted">核对新文件及摘录后另存规则版本，历史版本仍指向原来源。多来源规则每次更换其中一项。</p><label>要更换的来源<select name="source_index">${(e.sources || []).map((s, i) => `<option value="${i}">${esc(s.standard || s.path)}</option>`).join('')}</select></label><label>项目内原件路径<input name="source_path" required/></label><label>资料名称<input name="source_standard"/></label><div class="ha-grid"><label>PDF 物理页 / 幻灯片（逗号分隔）<input name="source_pages"/></label><label>条款位置<input name="source_clause"/></label></div><label>原文摘录<textarea name="source_quote"></textarea></label><label>来源变更依据<textarea name="source_change_reason" required placeholder="说明新来件版本、替换关系及核对依据"></textarea></label><label>维护人<input name="actor" required/></label><label>规则变更原因<textarea name="reason" required></textarea></label><div class="ha-toolbar"><button type="submit" class="button" data-busy>保存来源新版本</button><button type="button" class="button ghost" data-action="cancel">取消编辑</button></div></form>`;
+      fillSource(0); target.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); return;
+    }
     if (action === 'disable') target.innerHTML = `<form id="arForm" class="ha-editor" data-mode="disable"><h3>记录停用原因</h3><p>保存为新版本，既有案例仍保留原版本。</p><label>操作人<input name="actor" required/></label><label>停用原因<textarea name="reason" required></textarea></label><button type="submit" class="button" data-busy>保存停用版本</button></form>`;
-    else target.innerHTML = `<form id="arForm" class="ha-editor" data-mode="${action}"><label>规则名称<input name="title" value="${esc(e.title || '')}" required/></label><div class="ha-grid"><label>类型<select name="kind">${options(kinds, e.kind)}</select></label><label>使用方式<select name="mode">${options(modes, e.mode)}</select></label><label>所属分支<select name="branch">${options(branches, e.branch)}</select></label><label>输出含义<input name="output_kind" value="${esc(e.output_kind || 'observation')}" required/></label></div><label>适用条件<textarea name="condition_text">${esc(e.condition_text || '')}</textarea></label><label>输出解释<textarea name="output_text">${esc(e.output_text || '')}</textarea></label><div class="ha-grid">${Object.entries(listFields).map(([key, title]) => `<label>${title}（每行一项）<textarea name="${key}">${esc((e[key] || []).join('\n'))}</textarea></label>`).join('')}</div><details ${e.method_id ? 'open' : ''}><summary>计算方法与高级参数</summary><label>绑定方法<select name="method_id"><option value="">不绑定计算方法</option>${state.methods.map(m => `<option value="${esc(m.id)}" ${m.id === e.method_id ? 'selected' : ''}>${esc(m.title)}</option>`).join('')}</select></label><p class="ha-muted">仅确定计算类可绑定方法。固定判据如评分区间写入方法参数，作为规则版本保留。</p><label>方法固定参数（JSON 对象）<textarea class="ha-json" name="method_parameters">${esc(JSON.stringify(e.method_parameters || {}, null, 2))}</textarea></label><label>补充上下文（JSON 对象）<textarea class="ha-json" name="context">${esc(JSON.stringify(e.context || {}, null, 2))}</textarea></label></details>${isNew ? `<fieldset><legend>登记原始来源</legend><p class="ha-muted">原件须已在项目目录内。登记后保留文件哈希与原始摘录；后续编辑解释不覆盖原文。</p><label>项目内原件路径<input name="source_path" placeholder="data/rawPDF/…/规范.pdf" required/></label><label>规范 / 资料名称<input name="source_standard"/></label><div class="ha-grid"><label>PDF 物理页码（逗号分隔）<input name="source_pages" placeholder="10,11"/></label><label>条款位置<input name="source_clause" placeholder="例如：表4"/></label></div><label>原文摘录<textarea name="source_quote"></textarea></label></fieldset>` : '<p class="ha-muted">本次只改解释和使用方式，原始来源与摘录保持原记录。</p>'}<label>维护人<input name="actor" required/></label><label>变更原因<textarea name="reason" required></textarea></label><div class="ha-toolbar"><button type="submit" class="button" data-busy>${isNew ? '登记新规则' : '保存为新版本'}</button><button type="button" class="button ghost" data-action="cancel">取消编辑</button></div></form>`;
+    else target.innerHTML = `<form id="arForm" class="ha-editor" data-mode="${action}"><label>规则名称<input name="title" value="${esc(e.title || '')}" required/></label><div class="ha-grid"><label>类型<select name="kind">${options(kinds, e.kind)}</select></label><label>使用方式<select name="mode">${options(modes, e.mode)}</select></label><label>所属分支<select name="branch">${options(branches, e.branch)}</select></label><label>输出含义<input name="output_kind" value="${esc(e.output_kind || 'observation')}" required/></label></div><label>适用条件<textarea name="condition_text">${esc(e.condition_text || '')}</textarea></label><label>输出解释<textarea name="output_text">${esc(e.output_text || '')}</textarea></label><div class="ha-grid">${Object.entries(listFields).map(([key, title]) => `<label>${title}（每行一项）<textarea name="${key}">${esc((e[key] || []).join('\n'))}</textarea></label>`).join('')}</div><details ${e.method_id ? 'open' : ''}><summary>计算方法与高级参数</summary><label>绑定方法<select name="method_id"><option value="">不绑定计算方法</option>${state.methods.map(m => `<option value="${esc(m.id)}" ${m.id === e.method_id ? 'selected' : ''}>${esc(m.title)}</option>`).join('')}</select></label><p class="ha-muted">仅确定计算类可绑定方法。固定判据如评分区间写入方法参数，作为规则版本保留。</p><label>方法固定参数（JSON 对象）<textarea class="ha-json" name="method_parameters">${esc(JSON.stringify(e.method_parameters || {}, null, 2))}</textarea></label><label>补充上下文（JSON 对象）<textarea class="ha-json" name="context">${esc(JSON.stringify(e.context || {}, null, 2))}</textarea></label></details>${isNew ? `<fieldset><legend>登记原始来源</legend><p class="ha-muted">原件须已在项目目录内。登记后保留文件哈希与原始摘录；后续编辑解释不覆盖原文。</p><label>项目内原件路径<input name="source_path" placeholder="data/rawPDF/…/规范.pdf" required/></label><label>规范 / 资料名称<input name="source_standard"/></label><div class="ha-grid"><label>PDF 物理页 / 幻灯片（逗号分隔）<input name="source_pages" placeholder="10,11"/></label><label>条款位置<input name="source_clause" placeholder="例如：表4"/></label></div><label>原文摘录<textarea name="source_quote"></textarea></label></fieldset>` : '<p class="ha-muted">本次只改解释和使用方式，原始来源与摘录保持原记录。</p>'}<label>维护人<input name="actor" required/></label><label>变更原因<textarea name="reason" required></textarea></label><div class="ha-toolbar"><button type="submit" class="button" data-busy>${isNew ? '登记新规则' : '保存为新版本'}</button><button type="button" class="button ghost" data-action="cancel">取消编辑</button></div></form>`;
     target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+  function fillSource(index) {
+    const source = state.selected.sources[index];
+    ['path', 'standard', 'clause', 'quote'].forEach(key => { $(`#arForm [name="source_${key}"]`).value = source[key] || ''; });
+    $('#arForm [name=source_pages]').value = (source.pages || []).join(',');
   }
   function parseObject(raw, name) { let value; try { value = JSON.parse(raw || '{}'); } catch (_) { throw new Error(`${name} 的 JSON 格式有误。`); } if (!value || Array.isArray(value) || typeof value !== 'object') throw new Error(`${name} 必须是 JSON 对象。`); return value; }
   async function save(form) {
@@ -58,6 +68,15 @@
     const f = new FormData(form), isNew = form.dataset.mode === 'new';
     let entry = {};
     if (form.dataset.mode === 'disable') entry.mode = 'disabled';
+    else if (form.dataset.mode === 'source') {
+      const rawPages = f.get('source_pages').trim(), pages = rawPages ? rawPages.split(/[,，、\s]+/).map(Number) : [];
+      if (pages.some(n => !Number.isInteger(n) || n < 1)) throw new Error('页码应为正整数，用逗号分隔。');
+      const keys = ['path', 'sha256', 'source_document_id', 'pages', 'clause', 'quote', 'standard'];
+      entry.sources = state.selected.sources.map(s => Object.fromEntries(keys.filter(k => s[k] !== undefined).map(k => [k, s[k]])));
+      const index = Number(f.get('source_index'));
+      if (!Number.isInteger(index) || !entry.sources[index]) throw new Error('请选择要更换的来源。');
+      entry.sources[index] = { path: f.get('source_path').trim(), pages, standard: f.get('source_standard').trim(), clause: f.get('source_clause').trim(), quote: f.get('source_quote').trim() };
+    }
     else {
       [...textFields, 'kind', 'mode', 'branch'].forEach(k => { entry[k] = f.get(k).trim(); });
       Object.keys(listFields).forEach(k => { entry[k] = f.get(k).split('\n').map(v => v.trim()).filter(Boolean); });
@@ -71,12 +90,13 @@
       }
     }
     const body = { ...(isNew ? {} : { id: state.selected.id }), expected_revision: isNew ? 0 : state.selected.revision, actor: f.get('actor').trim(), reason: f.get('reason').trim(), entry };
+    if (form.dataset.mode === 'source') body.source_change_reason = f.get('source_change_reason').trim();
     const saved = await request('/api/rules/entries', { method: 'POST', body });
     const catalog = await request('/api/rules/entries'); state.entries = catalog.entries; await select(saved.id);
     message(`已保存第 ${saved.revision} 版。原有版本和引用保留。`);
   }
   root.addEventListener('input', event => { if (event.target.id === 'arSearch') renderList(); });
-  root.addEventListener('change', event => { if (['arBranch', 'arMode'].includes(event.target.id)) renderList(); });
+  root.addEventListener('change', event => { if (['arBranch', 'arMode'].includes(event.target.id)) renderList(); if (event.target.name === 'source_index') fillSource(Number(event.target.value)); });
   root.addEventListener('click', event => {
     const el = event.target.closest('[data-action]'); if (!el) return;
     perform(async () => {
@@ -84,7 +104,7 @@
       if (action === 'select') await select(el.dataset.id);
       else if (action === 'revision') await select(state.selected.id, el.dataset.revision);
       else if (action === 'latest') await select(state.selected.id);
-      else if (['edit', 'new', 'disable'].includes(action)) renderEditor(action);
+      else if (['edit', 'new', 'disable', 'source'].includes(action)) renderEditor(action);
       else if (action === 'cancel') renderDetail();
     });
   });

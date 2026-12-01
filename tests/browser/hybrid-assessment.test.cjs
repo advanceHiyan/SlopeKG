@@ -279,3 +279,78 @@ test('新增规则登记原始来源和版本0，不允许定性规则伪装计�
   await waitFor(() => created);
   assert.equal(created.expected_revision, 0); assert.equal(Object.hasOwn(created, 'id'), false); assert.deepEqual(created.entry.sources[0].pages, [2, 3]);
 });
+
+test('条分表格支持增删与逐格填写，空动水压力不会默认为零', async t => {
+  const fields = Object.fromEntries(['g_kn_m', 'gb_kn_m', 'pw_kn_m', 'c_kpa', 'phi_deg', 'l_m', 'base_angle_deg'].map(k => [k, { type: 'number', title: k, unit: k.endsWith('kn_m') ? 'kN/m' : '1' }]));
+  const circle = { id: 'circular_project_20261127', title: '来件圆弧', input_schema: { required: ['scenario', 'slices'], properties: { scenario: { enum: ['normal', 'natural'] }, slices: { type: 'array', ui_hint: 'slice_table', maxItems: 10000, items: { properties: fields } } } } };
+  const ui = setup(t, 'slope-assessment.html', '', req => {
+    if (req.operation === 'methods') return { methods: [circle] };
+    if (req.operation === 'calculate') return { method_id: circle.id, status: 'missing_input', missing: ['slices[0].pw_kn_m'], value: null };
+  });
+  await waitFor(() => ui.find('#haTrialMethod')); ui.set('#haTrialMethod', circle.id);
+  assert.equal(ui.find('#haTrialInputs textarea'), null);
+  assert.ok([...ui.document.querySelectorAll('[data-slice-field]')].every(e => e.value === ''));
+  ui.click('[data-action=add-slice]'); await waitFor(() => ui.document.querySelectorAll('.ha-slice-editor tbody tr').length === 2);
+  ui.set('.ha-slice-editor tbody tr:nth-child(2) [data-slice-field=g_kn_m]', '200');
+  ui.click('.ha-slice-editor tbody tr:first-child [data-action=remove-slice]');
+  await waitFor(() => ui.document.querySelectorAll('.ha-slice-editor tbody tr').length === 1);
+  assert.equal(ui.find('[data-slice-field=g_kn_m]').getAttribute('aria-label'), '第 1 条 · g_kn_m (kN/m)');
+  ui.set('[data-prefix=trial][data-input=scenario]', 'normal'); ui.set('[data-slice-field=gb_kn_m]', '0'); ui.click('[data-action=trial]');
+  await waitFor(() => ui.requests.some(r => r.operation === 'calculate'));
+  const body = ui.requests.find(r => r.operation === 'calculate').body;
+  assert.deepEqual(body.inputs, { scenario: 'normal', slices: [{ g_kn_m: 200, gb_kn_m: 0 }] });
+  await waitFor(() => ui.find('#haTrialResult .ha-notes'));
+  assert.match(ui.find('#haTrialResult .ha-notes').textContent, /第 1 项.*pw_kn_m.*kN\/m/);
+});
+
+test('新计算回执直接展示条块和合计受力', async t => {
+  const ui = setup(t, 'slope-assessment.html', '', req => req.operation === 'calculate' ? { method_id: 'circular_project_20261127', status: 'ok', value: 1.2, unit: '1', intermediates: { slices: [{ n_kn_m: 100, t_kn_m: 50, r_kn_m: 60 }], totals: { n_kn_m: 100, t_kn_m: 50, r_kn_m: 60 } } } : undefined);
+  await waitFor(() => ui.find('#haTrialMethod')); ui.set('#haTrialMethod', method.id); ui.set('[data-input=fs]', '1'); ui.click('[data-action=trial]');
+  await waitFor(() => ui.find('#haTrialResult table'));
+  assert.match(ui.find('#haTrialResult table').textContent, /法向力 N.*下滑力 T.*抗滑力 R/s);
+  assert.match(ui.find('#haTrialResult table').textContent, /合计/);
+  assert.equal(ui.find('#haTrialResult tbody').rows.length, 2);
+});
+
+test('旧条分算法不误显示PPT受力单位和空表', async t => {
+  const ui = setup(t, 'slope-assessment.html', '', req => req.operation === 'calculate' ? { method_id: 'bishop_d30', status: 'ok', value: 1.23456, unit: '1', intermediates: { slices: [{ m_alpha: 1.1, resistance_term_kn: 60 }] } } : undefined);
+  await waitFor(() => ui.find('#haTrialMethod')); ui.set('#haTrialMethod', method.id); ui.set('[data-input=fs]', '1'); ui.click('[data-action=trial]');
+  await waitFor(() => ui.find('#haTrialResult article'));
+  assert.equal(ui.find('#haTrialResult table'), null);
+  assert.match(ui.find('#haTrialResult details pre').textContent, /resistance_term_kn/);
+});
+
+test('来源换版保留其他来源，提交新文件及依据并以幻灯片标注PPT', async t => {
+  const slide = { ...source, path: 'data/rawPDF/计算.pptx', resolved_path: 'data/rawPDF/计算.pptx', source_kind: 'slides', pages: [1] };
+  const ui = setup(t, 'rules.html', '?rule_id=r1', req => {
+    if (req.operation === 'entry') return { ...rule, sources: [slide, source] };
+    if (req.operation === 'entries' && req.method === 'POST') return { statusCode: 409, payload: { error: '测试保留表单' } };
+  });
+  await waitFor(() => ui.find('[data-action=source]'));
+  assert.match(ui.find('#arDetail article').textContent, /幻灯片 1/);
+  assert.doesNotMatch(ui.find('#arDetail article a').href, /#page/);
+  ui.click('[data-action=source]'); await waitFor(() => ui.find('#arForm'));
+  ui.set('[name=source_path]', 'data/rawPDF/新版.pptx'); ui.set('[name=source_pages]', '2'); ui.set('[name=source_quote]', '新版摘录');
+  ui.set('[name=source_change_reason]', '已核来件第二页'); ui.set('[name=actor]', '维护员'); ui.set('[name=reason]', '新来件换版'); ui.submit('#arForm');
+  await waitFor(() => ui.requests.some(r => r.method === 'POST'));
+  const body = ui.requests.find(r => r.method === 'POST').body;
+  assert.equal(body.expected_revision, 1); assert.equal(body.source_change_reason, '已核来件第二页');
+  assert.equal(body.entry.sources[0].path, 'data/rawPDF/新版.pptx'); assert.deepEqual(body.entry.sources[0].pages, [2]);
+  assert.equal(body.entry.sources[0].sha256, undefined); assert.equal(body.entry.sources[1].sha256, 'sourcehash');
+  assert.equal(body.entry.sources[1].resolved_path, undefined); assert.equal(body.entry.sources[1].status, undefined);
+});
+
+test('逐条件未命中显示证据和正确复核用语，不虚构缺项或安全结论', async t => {
+  const result = completed(); result.assessment = { decision: 'no_match', summary: '所选蠕变条件未命中', judgments: [], missing: [], rule_checks: [{ rule_id: 'r1', revision: 1, outcome: 'no_match', conditions: [{ title: '形变范围', status: 'not_met', reason: '原页记录反例', support: [{ evidence_id: 'e1', quote: evidence.quote, reason: '可回看原页' }] }] }] };
+  const data = caseData({ results: [result] }); data.case.packet.rules = [{ ...rule, auto_included: true }];
+  const ui = setup(t, 'slope-assessment.html', '?hybrid_case=c1', req => req.operation === 'hybrid-case' ? data : undefined);
+  await waitFor(() => ui.find('.ha-condition-checks'));
+  assert.equal(ui.find('.ha-result h2').textContent, '所核条件未命中');
+  assert.equal(ui.find('.ha-review-form [name=decision] option[value=agree]').textContent, '同意本次未命中');
+  assert.match(ui.find('.ha-condition-checks').textContent, /形变范围 · 不满足/);
+  assert.match(ui.find('.ha-condition-checks').textContent, /可回看原页/);
+  assert.equal(ui.find('.ha-condition-checks blockquote img'), null);
+  assert.doesNotMatch(ui.find('.ha-result').textContent, /本次还缺什么/);
+  assert.match(ui.find('.ha-result > .ha-muted').textContent, /不等于边坡安全/);
+  assert.match(ui.find('#haCase').textContent, /自动加入/);
+});

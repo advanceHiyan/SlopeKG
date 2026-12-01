@@ -25,7 +25,8 @@ class CalculationTests(unittest.TestCase):
     def test_all_schemas_examples_and_copy_isolation(self):
         metadata = methods()
         self.assertEqual({m["id"] for m in metadata}, {
-            "bishop_d30", "imbalance_d30", "thrust_3334", "stability_gb", "stability_3334", "interval_score"})
+            "bishop_d30", "imbalance_d30", "thrust_3334", "stability_gb", "stability_3334", "interval_score",
+            "circular_project_20261127", "planar_project_20261127"})
         for m in metadata:
             with self.subTest(method=m["id"]):
                 self.ok(m["id"], m["example"])

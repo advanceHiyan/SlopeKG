@@ -79,6 +79,34 @@ class HybridLifecycleTests(unittest.TestCase):
             self.api.evaluate({'case_id': case['case_id']})
         self.assertEqual(self.api.get(case['case_id'])['case']['packet']['rules'][0]['revision'], 1)
 
+    def test_low_rule_automatically_freezes_five_prerequisites_and_tracks_changes(self):
+        from slopekg.assessment_conditions import LOW_RULE_ID, LOW_LABEL, SOURCE_SHA256, SCREENING_RULE_IDS
+        low = {**self.rule, 'id': LOW_RULE_ID, 'revision': 2, 'allowed_outputs': [LOW_LABEL],
+               'sources': [{'sha256': SOURCE_SHA256}]}
+        current = {LOW_RULE_ID: low, **{rid: {**self.rule, 'id': rid, 'revision': 2,
+                   'snapshot_hash': 'frozen-' + rid} for rid in SCREENING_RULE_IDS}}
+        body = {**self.body, 'rule_refs': [{'id': LOW_RULE_ID, 'revision': 2}]}
+        with patch('slopekg.assessment_rule_library.get_entry', side_effect=lambda _, rid: deepcopy(current[rid])):
+            case = self.api.create(body)['case']
+            frozen = case['packet']['rules']
+            self.assertEqual([r['rule_id'] for r in frozen], [LOW_RULE_ID, *SCREENING_RULE_IDS])
+            self.assertTrue(all(r['auto_included'] for r in frozen[1:]))
+            self.assertEqual(frozen[0]['evaluation_policy']['policy_id'], 'project-creep-low/1')
+            self.assertEqual(self.api.staleness(case), [])
+            current[SCREENING_RULE_IDS[-1]]['revision'] = 3
+            self.assertIn('规则或其原件已更新，请新建评价版本', self.api.staleness(case))
+            self.assertEqual(frozen[-1]['revision'], 2)
+
+    def test_low_rule_cannot_freeze_unavailable_prerequisite(self):
+        from slopekg.assessment_conditions import LOW_RULE_ID, LOW_LABEL, SOURCE_SHA256, SCREENING_RULE_IDS
+        current = {LOW_RULE_ID: {**self.rule, 'id': LOW_RULE_ID, 'allowed_outputs': [LOW_LABEL],
+                                'sources': [{'sha256': SOURCE_SHA256}]},
+                   **{rid: {**self.rule, 'id': rid} for rid in SCREENING_RULE_IDS}}
+        current[SCREENING_RULE_IDS[-1]]['source_status'] = 'unavailable'
+        with patch('slopekg.assessment_rule_library.get_entry', side_effect=lambda _, rid: deepcopy(current[rid])):
+            with self.assertRaisesRegex(ValueError, '前置中高风险规则不可用'):
+                self.api.create({**self.body, 'rule_refs': [{'id': LOW_RULE_ID, 'revision': 1}]})
+
     def test_rejects_unreviewed_foreign_and_empty_evidence(self):
         for update in ({'evidence_reviewed': False}, {'evidence_ids': ['foreign']}, {'evidence_ids': []}):
             with self.subTest(update=update), self.assertRaises(ValueError):

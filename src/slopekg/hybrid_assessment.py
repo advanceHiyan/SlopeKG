@@ -81,6 +81,8 @@ class HybridAssessment:
     def create(self, body):
         from .assessment_rule_library import get_entry
         from .assessment_calculations import methods
+        from .assessment_conditions import get_policy, SCREENING_RULE_IDS
+        from .assessment_agent import validate_packet
         slope_id = _text(body.get("slope_id"), "边坡")
         actor, reason = _text(body.get("actor"), "核对人"), _text(body.get("reason"), "核对说明")
         if body.get("evidence_reviewed") is not True:
@@ -121,6 +123,21 @@ class HybridAssessment:
             rules.append({**rule, "rule_id": rule["id"]})
         if len({r["rule_id"] for r in rules}) != len(rules):
             raise ValueError("规则不能重复选择")
+        if any(get_policy(r) for r in rules):
+            selected_ids = {r["rule_id"] for r in rules}
+            for rid in SCREENING_RULE_IDS:
+                if rid in selected_ids:
+                    continue
+                rule = get_entry(self.paths, rid)
+                if (rule.get("mode") not in {"context", "trial"} or rule.get("kind") != "qualitative"
+                        or rule.get("source_status") == "unavailable" or rule.get("stale") or rule.get("source_stale")):
+                    raise ValueError("低风险前置中高风险规则不可用，请先核对：" + rule["title"])
+                rules.append({**rule, "rule_id": rule["id"], "auto_included": True,
+                              "auto_included_reason": "低风险条款要求先核查中高风险"})
+        for rule in rules:
+            policy = get_policy(rule)
+            if policy:
+                rule["evaluation_policy"] = policy
         requests = copy.deepcopy(body.get("calculation_requests", []))
         if not isinstance(requests, list):
             raise ValueError("计算参数应为列表")
@@ -152,6 +169,7 @@ class HybridAssessment:
                   "coverage": {"selected": len(evidence), "available": len(available),
                                "excluded_ids": sorted(set(available) - set(selected))},
                   "limits": "仅评价已选资料的对应时段；不进行实时监测和外力动态推演。"}
+        validate_packet(packet)
         case = {"case_id": case_id, "slope_id": slope_id, "slope_name": current["slope"]["name"],
                 "created_at": now(), "actor": actor, "reason": reason, "packet": packet,
                 "packet_hash": identity("packet_", packet), "previous_case_id": body.get("previous_case_id"),

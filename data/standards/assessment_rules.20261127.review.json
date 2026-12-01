@@ -1,0 +1,428 @@
+{
+  "schema_version": "slopekg.assessment-rule-update/1",
+  "package_id": "project-materials-20261127-v1",
+  "reason": "接入1127补件，保留历史并增加受限试算与固定低风险条件核对；专业采用未确认",
+  "items": [
+    {
+      "rule_id": "PROJECT-DEFORMATION-COLOR",
+      "expected_revision": 1,
+      "expected_snapshot_hash": "209cf9149a875966e887430357edec823e5bf29f53c68d4cf1b0abd72eb539e8",
+      "entry": {
+        "review_issues": [
+          "RV-078"
+        ],
+        "context": {},
+        "condition_text": "2.1.1 边坡变形量达到国标、行标、团体标准中规定的红、橙、黄三级风险阈值的，判定为高风险边坡。",
+        "input_requirements": [
+          "同一对象、评价时点、工况及可追溯原文证据"
+        ],
+        "method_id": null,
+        "output_kind": "risk",
+        "allowed_outputs": [
+          "高风险"
+        ],
+        "title": "既有红橙黄预警对应项目高风险",
+        "sources": [
+          {
+            "path": "data/rawPDF/02_规则来源/边坡变形风险分级与识别判定条文（20261127来件）.docx",
+            "sha256": "8b9b46a111e7b2ba97f8210a01ed1e845f783c2421aa96ffcab8da8621578261",
+            "pages": [],
+            "clause": "2.1.1",
+            "quote": "2.1.1 边坡变形量达到国标、行标、团体标准中规定的红、橙、黄三级风险阈值的，判定为高风险边坡。",
+            "standard": "项目变形条文（20261127来件）"
+          }
+        ],
+        "kind": "qualitative",
+        "limitations": [
+          "限处于变形阶段边坡，既有预警须有采用标准、日期和出处。",
+          "本轮不从监测时序计算预警色；历史颜色不能当当前实时状态。"
+        ],
+        "hazard_types": [
+          "边坡"
+        ],
+        "output_text": "保留原条输出层次，结合支持、反证与缺项形成候选。",
+        "method_parameters": {},
+        "branch": "macro",
+        "mode": "context"
+      },
+      "source_change_reason": "2026-11-27接收新版原件，保留旧来源及修订；原文核对不代表专业采用",
+      "depends_on": []
+    },
+    {
+      "rule_id": "PROJECT-DEFORMATION-LARGE",
+      "expected_revision": 1,
+      "expected_snapshot_hash": "78de8fc04899c8e2fbf169c870c65b677803cacc1e54e24f7cd5283f9aa63492",
+      "entry": {
+        "review_issues": [
+          "RV-077"
+        ],
+        "context": {},
+        "condition_text": "2.1.2 存在下列情形的，可判定具有大变形可能：\n（1）坡体后缘发育拉张变形迹象。\n（2）坡体后缘发育下错变形，表现为沉降、错台、陡坎等形态，变形方向与坡体运动方向一致。\n（3）坡体前缘发育挤压变形，表现为鼓胀、隆起等迹象。\n（4）坡体侧壁发育剪切变形，表现为错移、擦痕等迹象。\n（5）坡脚位置出现剪出变形，可见新生滑面、土体挤出、局部坍塌等现象。\n（6）边坡影响范围内的地物出现形变，包括树木、房屋等建（构）筑物变形迹象。\n2.3 复核要求\n判定为大变形可能的边坡，应进一步核实变形发展状态，可采用以下技术手段：\n（1）现场监测；\n（2）解析计算、数值模拟计算；\n（3）专项现场调查。",
+        "input_requirements": [
+          "同一对象、评价时点、工况及可追溯原文证据"
+        ],
+        "method_id": null,
+        "output_kind": "deformation_possible",
+        "allowed_outputs": [
+          "大变形可能"
+        ],
+        "title": "坡体大变形可能迹象",
+        "sources": [
+          {
+            "path": "data/rawPDF/02_规则来源/边坡变形风险分级与识别判定条文（20261127来件）.docx",
+            "sha256": "8b9b46a111e7b2ba97f8210a01ed1e845f783c2421aa96ffcab8da8621578261",
+            "pages": [],
+            "clause": "2.1.2及2.3",
+            "quote": "2.1.2 存在下列情形的，可判定具有大变形可能：\n（1）坡体后缘发育拉张变形迹象。\n（2）坡体后缘发育下错变形，表现为沉降、错台、陡坎等形态，变形方向与坡体运动方向一致。\n（3）坡体前缘发育挤压变形，表现为鼓胀、隆起等迹象。\n（4）坡体侧壁发育剪切变形，表现为错移、擦痕等迹象。\n（5）坡脚位置出现剪出变形，可见新生滑面、土体挤出、局部坍塌等现象。\n（6）边坡影响范围内的地物出现形变，包括树木、房屋等建（构）筑物变形迹象。\n2.3 复核要求\n判定为大变形可能的边坡，应进一步核实变形发展状态，可采用以下技术手段：\n（1）现场监测；\n（2）解析计算、数值模拟计算；\n（3）专项现场调查。",
+            "standard": "项目变形条文（20261127来件）"
+          }
+        ],
+        "kind": "qualitative",
+        "limitations": [
+          "分项之间的组合与高、中重叠处理待确认。",
+          "2.3要求进一步核实发展状态；单个迹象不直接输出最终高风险。"
+        ],
+        "hazard_types": [
+          "边坡"
+        ],
+        "output_text": "保留原条输出层次，结合支持、反证与缺项形成候选。",
+        "method_parameters": {},
+        "branch": "macro",
+        "mode": "context"
+      },
+      "source_change_reason": "2026-11-27接收新版原件，保留旧来源及修订；原文核对不代表专业采用",
+      "depends_on": []
+    },
+    {
+      "rule_id": "PROJECT-STRUCTURE-LARGE",
+      "expected_revision": 1,
+      "expected_snapshot_hash": "e4aa57bf2c96fc3962a6fc727127261c1a361619699885e07ab9cff953b6a706",
+      "entry": {
+        "review_issues": [
+          "RV-077"
+        ],
+        "context": {},
+        "condition_text": "2.2 工程结构大变形判定\n（1）边坡防护工程出现结构破坏、功能失效，或因坡体大变形引发防护结构产生显著开裂变形。\n（2）（支挡结构类）抗滑桩、抗滑挡墙出现明显大变形：\n①抗滑桩桩顶位移，桩身裂缝、露筋、倾斜、滑动、剪断等。\n②桩间挡板（墙）裂缝、露筋、倾斜、剪切、鼓胀、渗水等。\n（3）（锚固结构类）锚索、锚杆出现明显大变形：\n①框架裂缝、架空、下沉等。\n②锚头锈蚀、变形开裂、松动或脱落，锚垫板锈蚀等。\n③锚索锚杆断裂破坏，钢筋锈蚀等。\n（坡面防护类）格构、浆砌块石护坡、喷浆、挂网等坡面防护设施出现明显大变形：\n①喷面裂缝、鼓胀、坡面渗水等。\n②护面墙或格架等防护裂缝、倾斜、鼓胀、滑动、下沉等；坡面渗水、漏水；基础冲刷或下沉等。\n③防护网破损、锈蚀；防护网内落石兜集；被动防护网的锚头松动或锈蚀；被动防护网的支柱松动或破坏。\n（5）截排水系统出现明显大变形、排水功能失效：淤积、堵塞、破裂、变形漏水、冲刷损毁。",
+        "input_requirements": [
+          "同一对象、评价时点、工况及可追溯原文证据"
+        ],
+        "method_id": null,
+        "output_kind": "structural_condition",
+        "allowed_outputs": [
+          "结构大变形线索",
+          "功能失效线索"
+        ],
+        "title": "工程结构大变形与功能失效",
+        "sources": [
+          {
+            "path": "data/rawPDF/02_规则来源/边坡变形风险分级与识别判定条文（20261127来件）.docx",
+            "sha256": "8b9b46a111e7b2ba97f8210a01ed1e845f783c2421aa96ffcab8da8621578261",
+            "pages": [],
+            "clause": "2.2",
+            "quote": "2.2 工程结构大变形判定\n（1）边坡防护工程出现结构破坏、功能失效，或因坡体大变形引发防护结构产生显著开裂变形。\n（2）（支挡结构类）抗滑桩、抗滑挡墙出现明显大变形：\n①抗滑桩桩顶位移，桩身裂缝、露筋、倾斜、滑动、剪断等。\n②桩间挡板（墙）裂缝、露筋、倾斜、剪切、鼓胀、渗水等。\n（3）（锚固结构类）锚索、锚杆出现明显大变形：\n①框架裂缝、架空、下沉等。\n②锚头锈蚀、变形开裂、松动或脱落，锚垫板锈蚀等。\n③锚索锚杆断裂破坏，钢筋锈蚀等。\n（坡面防护类）格构、浆砌块石护坡、喷浆、挂网等坡面防护设施出现明显大变形：\n①喷面裂缝、鼓胀、坡面渗水等。\n②护面墙或格架等防护裂缝、倾斜、鼓胀、滑动、下沉等；坡面渗水、漏水；基础冲刷或下沉等。\n③防护网破损、锈蚀；防护网内落石兜集；被动防护网的锚头松动或锈蚀；被动防护网的支柱松动或破坏。\n（5）截排水系统出现明显大变形、排水功能失效：淤积、堵塞、破裂、变形漏水、冲刷损毁。",
+            "standard": "项目变形条文（20261127来件）"
+          }
+        ],
+        "kind": "qualitative",
+        "limitations": [
+          "保留明显大变形、因坡体变形、功能失效等限定。",
+          "锈蚀、渗水、网内落石等单项不独立证明整体失效。"
+        ],
+        "hazard_types": [
+          "边坡"
+        ],
+        "output_text": "保留原条输出层次，结合支持、反证与缺项形成候选。",
+        "method_parameters": {},
+        "branch": "macro",
+        "mode": "context"
+      },
+      "source_change_reason": "2026-11-27接收新版原件，保留旧来源及修订；原文核对不代表专业采用",
+      "depends_on": []
+    },
+    {
+      "rule_id": "PROJECT-DEFORMATION-MEDIUM",
+      "expected_revision": 1,
+      "expected_snapshot_hash": "5970d7bf64d8c26eef7f97e069b15a6fa5e4ec4ac7718c8f925f1d72fc1f70b4",
+      "entry": {
+        "review_issues": [
+          "RV-077"
+        ],
+        "context": {},
+        "condition_text": "3.1.1 存在下列情形的，可判定具有中变形可能：\n（1）坡体后缘拉张变形单独发育，无多部位联动，未形成贯通的整体变形体系。\n（2）坡体后缘下错变形单独发育，无其他配套变形迹象。\n（3）坡体前缘挤压变形单独发育，坡脚仅浅层剪出，变形规模与深度较局限。\n（4）坡体侧壁剪切变形单独发育，无其他配套变形迹象。\n（5）坡脚出现浅层剪出变形，且该变形迹象单独存在。\n（6）边坡影响范围内地物形变迹象单独出现，仅单点或局部出现。\n（7）坡体表面出现溜塌现象，无整体滑移迹象。\n3.3.1 考虑为中变形可能的边坡，应进一步核实变形发展状态，可采用以下技术手段：（1）现场调查；（2）变形监测；（3）计算分析。",
+        "input_requirements": [
+          "同一对象、评价时点、工况及可追溯原文证据"
+        ],
+        "method_id": null,
+        "output_kind": "deformation_possible",
+        "allowed_outputs": [
+          "中变形可能"
+        ],
+        "title": "坡体中变形可能条件",
+        "sources": [
+          {
+            "path": "data/rawPDF/02_规则来源/边坡变形风险分级与识别判定条文（20261127来件）.docx",
+            "sha256": "8b9b46a111e7b2ba97f8210a01ed1e845f783c2421aa96ffcab8da8621578261",
+            "pages": [],
+            "clause": "3.1.1及3.3",
+            "quote": "3.1.1 存在下列情形的，可判定具有中变形可能：\n（1）坡体后缘拉张变形单独发育，无多部位联动，未形成贯通的整体变形体系。\n（2）坡体后缘下错变形单独发育，无其他配套变形迹象。\n（3）坡体前缘挤压变形单独发育，坡脚仅浅层剪出，变形规模与深度较局限。\n（4）坡体侧壁剪切变形单独发育，无其他配套变形迹象。\n（5）坡脚出现浅层剪出变形，且该变形迹象单独存在。\n（6）边坡影响范围内地物形变迹象单独出现，仅单点或局部出现。\n（7）坡体表面出现溜塌现象，无整体滑移迹象。\n3.3.1 考虑为中变形可能的边坡，应进一步核实变形发展状态，可采用以下技术手段：（1）现场调查；（2）变形监测；（3）计算分析。",
+            "standard": "项目变形条文（20261127来件）"
+          }
+        ],
+        "kind": "qualitative",
+        "limitations": [
+          "单独、无联动、无整体滑移等需要明确调查证据，未写不等于否定。",
+          "第（3）项中的前缘挤压与浅层坡脚剪出同时保留，不擅改为任选一个。",
+          "3.3要求进一步复核发展状态。"
+        ],
+        "hazard_types": [
+          "边坡"
+        ],
+        "output_text": "保留原条输出层次，结合支持、反证与缺项形成候选。",
+        "method_parameters": {},
+        "branch": "macro",
+        "mode": "context"
+      },
+      "source_change_reason": "2026-11-27接收新版原件，保留旧来源及修订；原文核对不代表专业采用",
+      "depends_on": []
+    },
+    {
+      "rule_id": "PROJECT-STRUCTURE-MEDIUM",
+      "expected_revision": 1,
+      "expected_snapshot_hash": "1b46da4c36e352479f498b65f6f5da5a48ea9e53f98a91d2c8b337c7ef63dd4d",
+      "entry": {
+        "review_issues": [
+          "RV-077"
+        ],
+        "context": {},
+        "condition_text": "3.2 工程结构中变形判定\n3.2.1 边坡防护工程出现中等程度变形，未达到结构破坏、功能失效的程度。\n3.2.2 支挡结构类：抗滑桩、抗滑挡墙出现中等局部变形，功能尚好。\n3.2.3 锚固结构类：锚索、锚杆出现中等局部变形，功能尚好。\n3.2.4 坡面防护类：格构、浆砌块石护坡、喷浆、挂网等坡面防护设施出现中等局部变形，功能尚好。\n3.2.5 截排水系统出现中等局部变形，功能尚好。",
+        "input_requirements": [
+          "同一对象、评价时点、工况及可追溯原文证据"
+        ],
+        "method_id": null,
+        "output_kind": "structural_condition",
+        "allowed_outputs": [
+          "中等局部变形、功能尚好"
+        ],
+        "title": "工程结构中等局部变形且功能尚好",
+        "sources": [
+          {
+            "path": "data/rawPDF/02_规则来源/边坡变形风险分级与识别判定条文（20261127来件）.docx",
+            "sha256": "8b9b46a111e7b2ba97f8210a01ed1e845f783c2421aa96ffcab8da8621578261",
+            "pages": [],
+            "clause": "3.2",
+            "quote": "3.2 工程结构中变形判定\n3.2.1 边坡防护工程出现中等程度变形，未达到结构破坏、功能失效的程度。\n3.2.2 支挡结构类：抗滑桩、抗滑挡墙出现中等局部变形，功能尚好。\n3.2.3 锚固结构类：锚索、锚杆出现中等局部变形，功能尚好。\n3.2.4 坡面防护类：格构、浆砌块石护坡、喷浆、挂网等坡面防护设施出现中等局部变形，功能尚好。\n3.2.5 截排水系统出现中等局部变形，功能尚好。",
+            "standard": "项目变形条文（20261127来件）"
+          }
+        ],
+        "kind": "qualitative",
+        "limitations": [
+          "中等、局部、功能尚好的尺度和专业依据待确认。",
+          "同一构件的结论不扩大为全坡结论。"
+        ],
+        "hazard_types": [
+          "边坡"
+        ],
+        "output_text": "保留原条输出层次，结合支持、反证与缺项形成候选。",
+        "method_parameters": {},
+        "branch": "macro",
+        "mode": "context"
+      },
+      "source_change_reason": "2026-11-27接收新版原件，保留旧来源及修订；原文核对不代表专业采用",
+      "depends_on": []
+    },
+    {
+      "rule_id": "PROJECT-DEFORMATION-LOW-GAP",
+      "expected_revision": 1,
+      "expected_snapshot_hash": "5b66a3891e4c2537c30930365edf6d531cfc3c9fa40805c6b483b8689be0aa1e",
+      "entry": {
+        "review_issues": [
+          "RV-076",
+          "RV-078"
+        ],
+        "context": {},
+        "condition_text": "4 低风险-蠕变变形判定\n4.1.1 应先核查中、高风险判据。有适用定量判据时，应按规定的指标和统计时段比较量测结果。满足中、高风险判据时，应按符合的最高等级判定。经调查和趋势分析确认存在蠕变，且同时符合表4.4.1所列条件的，可判定为低风险—蠕变变形。\n表4.4.1  低风险—蠕变变形评价条件\n评价项目\n低风险判定条件\n坡体变形\n变形轻微且局部，可见少量、不贯通的浅表裂缝或轻微位移。后缘、前缘、侧缘和坡脚未见明显错动、挤压鼓胀、剪出或联动变形迹象。\n发展趋势\n多期量测表明存在缓慢累积变形，速率总体平稳或减小，未见突变、持续加速或变形范围明显扩展。\n防护与排水\n既有支挡、锚固、坡面防护和截排水设施功能正常。局部轻微缺损未影响结构安全和排水能力。\n影响后果\n结合变形方向、可能扩展范围及主要诱发因素，预计对公路通行、路基路面及周边人员和建（构）筑物的影响较小。\n4.1.2  判定条件所需资料不足、调查与量测结果不一致，或有疑似中、高风险迹象时，应列为待复核。未设置相应防护或截排水设施时，应核查坡体稳定条件和自然排水状况，并在评价记录中注明。",
+        "input_requirements": [
+          "蠕变及评价对象、部位、时段依据",
+          "中高风险核查及必要的定量依据",
+          "坡体变形、发展趋势、防护排水、影响后果四组条件的逐项支持与反证",
+          "无相应设施时的稳定条件和自然排水核查"
+        ],
+        "method_id": null,
+        "output_kind": "risk",
+        "allowed_outputs": [
+          "低风险—蠕变变形"
+        ],
+        "title": "低风险—蠕变变形条件",
+        "sources": [
+          {
+            "path": "data/rawPDF/02_规则来源/边坡变形风险分级与识别判定条文（20261127来件）.docx",
+            "sha256": "8b9b46a111e7b2ba97f8210a01ed1e845f783c2421aa96ffcab8da8621578261",
+            "pages": [],
+            "clause": "4.1.1、4.1.2、表4.4.1",
+            "quote": "4 低风险-蠕变变形判定\n4.1.1 应先核查中、高风险判据。有适用定量判据时，应按规定的指标和统计时段比较量测结果。满足中、高风险判据时，应按符合的最高等级判定。经调查和趋势分析确认存在蠕变，且同时符合表4.4.1所列条件的，可判定为低风险—蠕变变形。\n表4.4.1  低风险—蠕变变形评价条件\n评价项目\n低风险判定条件\n坡体变形\n变形轻微且局部，可见少量、不贯通的浅表裂缝或轻微位移。后缘、前缘、侧缘和坡脚未见明显错动、挤压鼓胀、剪出或联动变形迹象。\n发展趋势\n多期量测表明存在缓慢累积变形，速率总体平稳或减小，未见突变、持续加速或变形范围明显扩展。\n防护与排水\n既有支挡、锚固、坡面防护和截排水设施功能正常。局部轻微缺损未影响结构安全和排水能力。\n影响后果\n结合变形方向、可能扩展范围及主要诱发因素，预计对公路通行、路基路面及周边人员和建（构）筑物的影响较小。\n4.1.2  判定条件所需资料不足、调查与量测结果不一致，或有疑似中、高风险迹象时，应列为待复核。未设置相应防护或截排水设施时，应核查坡体稳定条件和自然排水状况，并在评价记录中注明。",
+            "standard": "项目变形条文（20261127来件）"
+          }
+        ],
+        "kind": "qualitative",
+        "limitations": [
+          "逐条件校验由后端固定政策约束，编辑文字或标签不能解除。",
+          "蓝色记录、局部否定或未记载不能单独支持低风险。",
+          "定性解释与专业采用仍待复核；不发布正式等级。"
+        ],
+        "hazard_types": [
+          "边坡"
+        ],
+        "output_text": "先核查中高风险和蠕变适用性，逐项证据满足后只形成待复核候选；不足或冲突待复核，不满足不推成其他风险等级。",
+        "method_parameters": {},
+        "branch": "macro",
+        "mode": "context"
+      },
+      "source_change_reason": "2026-11-27接收新版原件，保留旧来源及修订；原文核对不代表专业采用",
+      "depends_on": [
+        "PROJECT-DEFORMATION-COLOR",
+        "PROJECT-DEFORMATION-LARGE",
+        "PROJECT-STRUCTURE-LARGE",
+        "PROJECT-DEFORMATION-MEDIUM",
+        "PROJECT-STRUCTURE-MEDIUM"
+      ]
+    },
+    {
+      "rule_id": "EXTERNAL-DEFERRED",
+      "expected_revision": 1,
+      "expected_snapshot_hash": "6efc306d30fa9b6d2d0f87da70a0c11fd160d6daaff096467f383036d56df0fe",
+      "entry": {
+        "review_issues": [],
+        "context": {},
+        "condition_text": "新版第5、6节动态评价、管控及复评条款已收到。本轮仅登记来源；不接时序接口，不处理CSV，不执行外力动态推演、调级或管控。",
+        "input_requirements": [
+          "同一对象、评价时点、工况及可追溯原文证据"
+        ],
+        "method_id": null,
+        "output_kind": "missing_rule",
+        "allowed_outputs": [],
+        "title": "外力动态分析：本轮暂缓",
+        "sources": [
+          {
+            "path": "data/rawPDF/02_规则来源/边坡变形风险分级与识别判定条文（20261127来件）.docx",
+            "sha256": "8b9b46a111e7b2ba97f8210a01ed1e845f783c2421aa96ffcab8da8621578261",
+            "pages": [],
+            "clause": "第5、6节",
+            "quote": "5 动态风险评价\n5.1.2 动态评价应识别外部水体、降雨、地震及人类扰动，分析外部作用及坡体响应，判定失稳危险性和可能后果，综合确定高、中、低风险等级，并根据监测和复核结果更新。\n6 分级管控与动态复评",
+            "standard": "项目变形条文（20261127来件）"
+          }
+        ],
+        "kind": "incomplete",
+        "limitations": [],
+        "hazard_types": [
+          "边坡"
+        ],
+        "output_text": "已有报告事实可按时点引用。",
+        "method_parameters": {},
+        "branch": "external",
+        "mode": "disabled"
+      },
+      "source_change_reason": "2026-11-27接收新版原件，保留旧来源及修订；原文核对不代表专业采用",
+      "depends_on": []
+    },
+    {
+      "rule_id": "CALC-CIRCULAR-PROJECT-20261127",
+      "expected_revision": 0,
+      "expected_snapshot_hash": null,
+      "entry": {
+        "title": "来件PPT圆弧滑动法",
+        "kind": "deterministic",
+        "mode": "trial",
+        "branch": "calculation",
+        "hazard_types": [
+          "边坡"
+        ],
+        "condition_text": "按PPT独立公式作受限静力试算：正常/天然工况，单位宽度输入，动水压力明确为0；仅评价所给滑面，不搜索最危险滑面。",
+        "output_text": "输出计算稳定性系数Ks与N、T、R中间量；与设计稳定安全系数分开，不自动给风险等级。",
+        "output_kind": "stability_factor",
+        "allowed_outputs": [
+          "计算稳定性系数Ks"
+        ],
+        "input_requirements": [
+          "G、Gb、Pw单位kN/m，c单位kPa，l单位m，角度单位deg；每项绑定取值依据",
+          "Pw须明确填写0；缺少水作用资料不能默认为0",
+          "法向力和总下滑力须在首版支持范围；含水工程采用及完整对照算例待核"
+        ],
+        "method_id": "circular_project_20261127",
+        "method_parameters": {},
+        "context": {},
+        "sources": [
+          {
+            "path": "data/rawPDF/02_规则来源/解析计算方法.pptx",
+            "sha256": "ca8566c0906989742b365436e3aeb20560a6325c6f4ba7a7c20fadecc851c195",
+            "pages": [
+              1
+            ],
+            "clause": "第1页 圆弧滑动法",
+            "quote": "Ks = ΣRi / ΣTi；N = (G + Gb) cosθ + Pw sin(α − θ)；T = (G + Gb) sinθ + Pw cos(α − θ)；R = N tanφ + c l",
+            "standard": "解析计算方法（20261127来件）"
+          }
+        ],
+        "limitations": [
+          "与Bishop方法独立，不能因同为圆弧滑动就替换。",
+          "仅开放明确零动水压力的受限试算；非零水作用、异常受力返回不适用。",
+          "未完成工程算例验证，不将计算系数自动映射风险等级。"
+        ],
+        "review_issues": [
+          "RV-087"
+        ]
+      },
+      "source_change_reason": "2026-11-27接收新版原件，保留旧来源及修订；原文核对不代表专业采用",
+      "depends_on": []
+    },
+    {
+      "rule_id": "CALC-PLANAR-PROJECT-20261127",
+      "expected_revision": 0,
+      "expected_snapshot_hash": null,
+      "entry": {
+        "title": "来件PPT平面滑动法",
+        "kind": "deterministic",
+        "mode": "trial",
+        "branch": "calculation",
+        "hazard_types": [
+          "边坡"
+        ],
+        "condition_text": "按PPT独立公式作受限静力试算：正常/天然工况，单位宽度输入，动水压力明确为0；仅评价所给滑面，不搜索最危险滑面。",
+        "output_text": "输出计算稳定性系数Ks与N、T、R中间量；与设计稳定安全系数分开，不自动给风险等级。",
+        "output_kind": "stability_factor",
+        "allowed_outputs": [
+          "计算稳定性系数Ks"
+        ],
+        "input_requirements": [
+          "G、Gb、Pw单位kN/m，c单位kPa，l单位m，角度单位deg；每项绑定取值依据",
+          "Pw须明确填写0；缺少水作用资料不能默认为0",
+          "法向力和总下滑力须在首版支持范围；含水工程采用及完整对照算例待核"
+        ],
+        "method_id": "planar_project_20261127",
+        "method_parameters": {},
+        "context": {},
+        "sources": [
+          {
+            "path": "data/rawPDF/02_规则来源/解析计算方法.pptx",
+            "sha256": "ca8566c0906989742b365436e3aeb20560a6325c6f4ba7a7c20fadecc851c195",
+            "pages": [
+              2
+            ],
+            "clause": "第2页 平面滑动法",
+            "quote": "Ks = R / T；N = (G + Gb) cosθ + Pw sin(α − θ)；T = (G + Gb) sinθ + Pw cos(α − θ)；R = N tanφ + c l",
+            "standard": "解析计算方法（20261127来件）"
+          }
+        ],
+        "limitations": [
+          "与不平衡推力法等既有方法独立，不作为互相替代公式。",
+          "仅开放明确零动水压力的受限试算；非零水作用、异常受力返回不适用。",
+          "未完成工程算例验证，不将计算系数自动映射风险等级。"
+        ],
+        "review_issues": [
+          "RV-087"
+        ]
+      },
+      "source_change_reason": "2026-11-27接收新版原件，保留旧来源及修订；原文核对不代表专业采用",
+      "depends_on": []
+    }
+  ]
+}

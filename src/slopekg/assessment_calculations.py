@@ -14,6 +14,8 @@ from typing import Any
 
 
 VERSION = "1.0.0-trial"
+PROJECT_VERSION = "1.0.0-project-20261127-dry-trial"
+PROJECT_METHODS = {"circular_project_20261127", "planar_project_20261127"}
 NORMAL_SCENARIOS = {"normal", "natural"}
 
 
@@ -21,6 +23,10 @@ class _Missing(ValueError):
     def __init__(self, *paths: str):
         self.paths = list(paths)
         super().__init__("缺少输入：" + "、".join(paths))
+
+
+class _NotApplicable(ValueError):
+    """An explicit input lies outside a method's supported trial scope."""
 
 
 def _number(obj: dict, key: str, path: str = "", *, minimum=None,
@@ -338,14 +344,91 @@ def _interval(data: dict) -> dict:
     return _ok(matches[0]["score"], "score", detail, "按显式区间得到分项分值；未自动加权或分总等级")
 
 
+_PROJECT_FIELDS = ("g_kn_m", "gb_kn_m", "pw_kn_m", "c_kpa", "phi_deg", "l_m", "base_angle_deg")
+
+
+def _project_forces(row: dict, prefix: str, index: int) -> dict:
+    """The supplied PPT's N/T/R at explicitly zero hydrodynamic force.
+
+    G, Gb and Pw are forces per metre, and c*l is already kN/m. The
+    absent water angle has no mathematical role when Pw is explicitly zero.
+    This intentionally does not infer a water force or reproduce Bishop.
+    """
+    g = _number(row, "g_kn_m", prefix, positive=True)
+    gb = _number(row, "gb_kn_m", prefix, minimum=0)
+    pw = _number(row, "pw_kn_m", prefix)
+    cohesion = _number(row, "c_kpa", prefix, minimum=0)
+    phi = _number(row, "phi_deg", prefix, minimum=0)
+    length = _number(row, "l_m", prefix, positive=True)
+    base_angle = _number(row, "base_angle_deg", prefix)
+    if phi >= 90 or not -90 < base_angle < 90:
+        raise ValueError(prefix + "底面倾角应在(-90,90)°，摩擦角应在[0,90)°")
+    if pw != 0:
+        raise _NotApplicable(prefix + "非零动水压力的采用口径待核；本版只支持有依据的显式P_w=0")
+    weight = _finite(g + gb)
+    angle = math.radians(base_angle)
+    normal = _finite(weight * math.cos(angle))
+    driving = _finite(weight * math.sin(angle))
+    if normal <= 0:
+        raise _NotApplicable(prefix + "法向力非正，超出本版试算范围，需核对受力及适用条件")
+    resistance = _finite(normal * math.tan(math.radians(phi)) + cohesion * length)
+    return {"slice": index + 1, "n_kn_m": normal, "t_kn_m": driving, "r_kn_m": resistance}
+
+
+def _project_calculation(data: dict, *, circular: bool) -> dict:
+    if circular:
+        _keys(data, {"scenario", "slices"})
+        if "slices" not in data or data["slices"] is None:
+            raise _Missing("slices")
+        raw = data["slices"]
+        if not isinstance(raw, list) or not raw or len(raw) > 10000:
+            raise ValueError("slices 必须为非空条块数组，最多10000条")
+    else:
+        _keys(data, {"scenario", *_PROJECT_FIELDS})
+        raw = [{k: v for k, v in data.items() if k != "scenario"}]
+    missing = []
+    for i, row in enumerate(raw):
+        prefix = f"slices[{i}]." if circular else ""
+        if not isinstance(row, dict):
+            raise ValueError(prefix + "条块参数必须为对象")
+        _keys(row, set(_PROJECT_FIELDS), prefix)
+        missing.extend(prefix + key for key in _PROJECT_FIELDS if key not in row or row[key] is None)
+    if missing:
+        raise _Missing(*missing)
+    rows = [_project_forces(row, f"slices[{i}]." if circular else "", i)
+            for i, row in enumerate(raw)]
+    totals = {key: _finite(math.fsum(row[key] for row in rows))
+              for key in ("n_kn_m", "t_kn_m", "r_kn_m")}
+    detail = {"slices": rows, "totals": totals, "force_unit": "kN/m",
+              "source_symbol": "K_s", "scope": "explicit_zero_hydrodynamic_force",
+              "aggregation": "sum_resistance_over_sum_driving" if circular else "resistance_over_driving"}
+    if totals["t_kn_m"] <= 0:
+        return {"status": "not_applicable", "value": None, "unit": "1",
+                "intermediates": detail, "missing": [],
+                "message": "总下滑力非正，超出本版试算范围；不能返回无穷大或稳定结论"}
+    factor = _finite(totals["r_kn_m"] / totals["t_kn_m"])
+    return _ok(factor, "1", detail,
+               "按来件PPT和显式零动水压力计算稳定性系数K_s；非设计安全系数，未分风险等级或搜索滑面")
+
+
+def _project_circular(data: dict) -> dict:
+    return _project_calculation(data, circular=True)
+
+
+def _project_planar(data: dict) -> dict:
+    return _project_calculation(data, circular=False)
+
+
 _FUNCTIONS = {"bishop_d30": _bishop, "imbalance_d30": _imbalance, "thrust_3334": _thrust,
-              "stability_gb": _stability_gb, "stability_3334": _stability_3334, "interval_score": _interval}
+              "stability_gb": _stability_gb, "stability_3334": _stability_3334, "interval_score": _interval,
+              "circular_project_20261127": _project_circular, "planar_project_20261127": _project_planar}
 
 
 def calculate(method_id: str, inputs: dict) -> dict:
     """Return a JSON-safe trial receipt, never raise for invalid user input."""
     result = {"method_id": method_id if isinstance(method_id, str) else None,
-              "method_version": VERSION, "status": "invalid_input", "value": None,
+              "method_version": PROJECT_VERSION if isinstance(method_id, str) and method_id in PROJECT_METHODS else VERSION,
+              "status": "invalid_input", "value": None,
               "unit": None, "intermediates": {}, "missing": [], "message": "",
               "engineering_validation": "not_established"}
     try:
@@ -353,17 +436,19 @@ def calculate(method_id: str, inputs: dict) -> dict:
             raise ValueError("未注册的计算方法")
         if not isinstance(inputs, dict):
             raise ValueError("inputs必须为对象")
-        if method_id in {"bishop_d30", "imbalance_d30", "thrust_3334", "stability_3334"}:
+        if method_id in {"bishop_d30", "imbalance_d30", "thrust_3334", "stability_3334"} | PROJECT_METHODS:
             _scenario(inputs)
             if inputs["scenario"] not in NORMAL_SCENARIOS:
                 return {**result, "status": "not_applicable", "message": "本方法仅支持明确的正常/天然工况，不补造水或地震作用"}
         result.update(_FUNCTIONS[method_id](inputs))
     except _Missing as exc:
         result.update(status="missing_input", missing=exc.paths, message=str(exc))
+    except _NotApplicable as exc:
+        result.update(status="not_applicable", message=str(exc))
     except (ValueError, TypeError) as exc:
         result["message"] = str(exc)
     except ArithmeticError as exc:
-        result.update(status="nonconvergent", message=str(exc))
+        result.update(status="invalid_input" if method_id in PROJECT_METHODS else "nonconvergent", message=str(exc))
     return result
 
 
@@ -435,6 +520,30 @@ def methods() -> list[dict]:
                 "score": {"type": "number"}, "label": {"type": "string", "minLength": 1}},
                 ["lower", "upper", "lower_inclusive", "upper_inclusive", "score", "label"])}}, ["x", "unit", "bands"])},
     ]
+    project_fields = {
+        "g_kn_m": _num("滑体自重G（单位宽度）", "kN/m", exclusiveMinimum=0),
+        "gb_kn_m": _num("建筑物自重Gb（无荷载也须有依据填0）", "kN/m", minimum=0),
+        "pw_kn_m": _num("动水压力Pw（本版须明确为0）", "kN/m", const=0),
+        "c_kpa": _num("滑面黏结强度c", "kPa", minimum=0),
+        "phi_deg": _num("滑面内摩擦角φ", "deg", minimum=0, exclusiveMaximum=90),
+        "l_m": _num("滑动面长度l（非条宽）", "m", exclusiveMinimum=0),
+        "base_angle_deg": _num("底面倾角θ", "deg", exclusiveMinimum=-90, exclusiveMaximum=90),
+    }
+    project_limitations = ["仅正常/天然工况且动水压力明确为0的受限试算；缺值不补0。",
+                           "参数以单位宽度力计；未确认工程适用性，不自动给稳定状态或风险等级。"]
+    entries += [
+        {"id": "circular_project_20261127", "title": "来件PPT圆弧滑动法",
+         "source": "解析计算方法.pptx 幻灯片第1页（2026-11-27来件）", "source_type": "pptx", "slide_pages": [1],
+         "limitations": project_limitations,
+         "input_schema": _object({"scenario": _SCENARIO,
+                                  "slices": {"type": "array", "title": "条块参数", "ui_hint": "slice_table",
+                                             "minItems": 1, "maxItems": 10000,
+                                             "items": _object(project_fields, list(_PROJECT_FIELDS))}}, ["scenario", "slices"])},
+        {"id": "planar_project_20261127", "title": "来件PPT平面滑动法",
+         "source": "解析计算方法.pptx 幻灯片第2页（2026-11-27来件）", "source_type": "pptx", "slide_pages": [2],
+         "limitations": project_limitations,
+         "input_schema": _object({"scenario": _SCENARIO, **project_fields}, ["scenario", *_PROJECT_FIELDS])},
+    ]
     examples = {
         "bishop_d30": {"scenario": "normal", "width_m": 1, "slices": [{"b_m": 2, "c_kpa": 5, "phi_deg": 30, "alpha_deg": 20, "w_kn": 100, "q_kn": 10}]},
         "imbalance_d30": {"scenario": "normal", "width_m": 1, "e0_kn": 0, "bracket": [0.5, 4], "slices": [{"l_m": 2, "c_kpa": 5, "phi_deg": 30, "alpha_deg": 20, "wq_kn": 110}]},
@@ -442,9 +551,14 @@ def methods() -> list[dict]:
         "stability_gb": {"fs": 1, "fst": 1.2},
         "stability_3334": {"scenario": "normal", "fs": 1, "ks": 1.2},
         "interval_score": {"x": 20, "unit": "deg", "bands": [{"lower": 0, "upper": 30, "lower_inclusive": True, "upper_inclusive": False, "score": 85, "label": "示例区间"}]},
+        "circular_project_20261127": {"scenario": "normal", "slices": [
+            {"g_kn_m": 100, "gb_kn_m": 10, "pw_kn_m": 0, "c_kpa": 5, "phi_deg": 25, "l_m": 2, "base_angle_deg": 15},
+            {"g_kn_m": 150, "gb_kn_m": 0, "pw_kn_m": 0, "c_kpa": 8, "phi_deg": 30, "l_m": 3, "base_angle_deg": 40}]},
+        "planar_project_20261127": {"scenario": "normal", "g_kn_m": 100, "gb_kn_m": 0, "pw_kn_m": 0,
+                                  "c_kpa": 0, "phi_deg": 45, "l_m": 2, "base_angle_deg": 45},
     }
     for row in entries:
-        row["method_version"] = VERSION
+        row["method_version"] = PROJECT_VERSION if row["id"] in PROJECT_METHODS else VERSION
         row["example"] = examples[row["id"]]
         row["example_status"] = "synthetic_software_example"
         row["engineering_validation"] = "not_established"

@@ -10,6 +10,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
+from zipfile import ZipFile
 
 from slopekg.config import PATHS
 from slopekg.assessment_rule_library import catalog, get_entry, save_entry, SCHEMA_VERSION
@@ -160,6 +161,69 @@ class AssessmentRuleLibraryTests(unittest.TestCase):
         with self.assertRaises(ValueError): save_entry(self.paths, {**self.request(title="x"), "expected_revision": True})
         with self.assertRaises(ValueError): save_entry(self.paths, self.request(method_parameters={"x": float("nan")}))
         with self.assertRaises(ValueError): get_entry(self.paths, "QUAL-A", True)
+
+    def write_pptx(self, *, second_target="slides/slide3.xml", external=False, missing=False):
+        source = self.source.with_name("synthetic.pptx")
+        with ZipFile(source, "w") as archive:
+            archive.writestr("ppt/presentation.xml", '''
+                <p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+                 xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+                 <p:sldIdLst><p:sldId id="256" r:id="rId9"/><p:sldId id="257" r:id="rId3"/></p:sldIdLst>
+                </p:presentation>''')
+            extra = ' TargetMode="External"' if external else ""
+            second = "" if missing else ('<Relationship Id="rId3" '
+                      'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" '
+                      f'Target="{second_target}"{extra}/>')
+            archive.writestr("ppt/_rels/presentation.xml.rels", '''
+                <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                <Relationship Id="rId9" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide"
+                Target="slides/slide9.xml"/>''' + second + "</Relationships>")
+            for number in (3, 9, 100):  # A stray member is deliberately not a logical slide.
+                archive.writestr(f"ppt/slides/slide{number}.xml",
+                                 '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"/>')
+        return source
+
+    def test_ppt_source_uses_presentation_order_and_preserves_previous_source(self):
+        source = self.write_pptx()
+        reference = register(self.paths.root, source)
+        request = self.request(sources=[{"path": "data/rawPDF/synthetic.pptx", "pages": [2],
+                                        "source_document_id": reference["source_document_id"], "quote": "合成示例"}])
+        request["source_change_reason"] = "接收演示文稿"
+        revised = save_entry(self.paths, request)
+        self.assertEqual(revised["sources"][0]["slide_count"], 2)
+        self.assertEqual(revised["sources"][0]["source_kind"], "slides")
+        self.assertEqual(revised["sources"][0]["sha256"], hashlib.sha256(source.read_bytes()).hexdigest())
+        self.assertEqual(get_entry(self.paths, "QUAL-A", 1)["sources"][0]["path"], "data/rawPDF/standard.txt")
+        from slopekg.assessment_rule_library import _pptx_slides
+        self.assertEqual(_pptx_slides(source), ["ppt/slides/slide9.xml", "ppt/slides/slide3.xml"])
+
+    def test_ppt_page_boundaries_do_not_count_unreferenced_members(self):
+        self.write_pptx()
+        for pages in ([], [3], [9], [True], [1, 1]):
+            request = self.request(sources=[{"path": "data/rawPDF/synthetic.pptx", "pages": pages, "clause": "示例"}])
+            request["source_change_reason"] = "测试拒绝"
+            with self.subTest(pages=pages), self.assertRaises(ValueError):
+                save_entry(self.paths, request)
+        self.assertEqual(get_entry(self.paths, "QUAL-A")["revision"], 1)
+
+    def test_ppt_broken_external_and_duplicate_relationships_are_rejected(self):
+        for options in ({"missing": True}, {"external": True}, {"second_target": "slides/slide9.xml"},
+                        {"second_target": "slides/missing.xml"}, {"second_target": "../../outside.xml"}):
+            self.write_pptx(**options)
+            request = self.request(sources=[{"path": "data/rawPDF/synthetic.pptx", "pages": [1]}])
+            request["source_change_reason"] = "测试拒绝"
+            with self.subTest(options=options), self.assertRaises(ValueError):
+                save_entry(self.paths, request)
+
+    def test_low_rule_rejects_method_and_label_substitution(self):
+        record = deepcopy(self.record)
+        record["id"] = "PROJECT-DEFORMATION-LOW-GAP"
+        record.update(kind="incomplete", mode="disabled", allowed_outputs=[])
+        self.write_seed([record])
+        for change in ({"kind": "qualitative", "mode": "context", "allowed_outputs": ["低风险"]},
+                       {"kind": "deterministic", "mode": "trial", "method_id": "stability_gb"}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                save_entry(self.paths, {**self.request(**change), "id": record["id"]})
 
 
 if __name__ == "__main__":
