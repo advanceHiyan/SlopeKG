@@ -13,6 +13,7 @@ class HttpRouteTests(unittest.TestCase):
     def handler(self, path):
         handler = object.__new__(SlopeKGHandler)
         handler.path = path
+        handler.command = "GET"
         handler.pipeline = Mock()
         handler.write_json = Mock()
         handler.read_json_body = Mock(return_value={})
@@ -58,6 +59,7 @@ class HttpRouteTests(unittest.TestCase):
     def test_foreign_origin_rejected_before_reading_mutation_body(self):
         handler = self.handler("/api/pipeline/jobs")
         handler.request_origin_allowed.return_value = False
+        handler.command = "POST"
         handler.do_POST()
         handler.read_json_body.assert_not_called()
         handler.write_json.assert_called_once_with({"error": "cross-origin request denied"}, status=HTTPStatus.FORBIDDEN)
@@ -67,11 +69,13 @@ class HttpRouteTests(unittest.TestCase):
             with self.subTest(created=created), patch("slopekg.server.JOB_MANAGER") as manager:
                 manager.start.return_value = ({"id": "job"}, created)
                 handler = self.handler("/api/pipeline/jobs")
+                handler.command = "POST"
                 handler.do_POST()
                 handler.write_json.assert_called_once_with({"id": "job"}, status=status)
 
     def test_unknown_post_does_not_execute_pipeline(self):
         handler = self.handler("/api/unknown")
+        handler.command = "POST"
         handler.do_POST()
         handler.pipeline.run.assert_not_called()
         handler.write_json.assert_called_once_with({"error": "not found"}, status=HTTPStatus.NOT_FOUND)

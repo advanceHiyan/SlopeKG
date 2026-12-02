@@ -593,8 +593,12 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
                 body = self.read_json_body()
                 if not isinstance(body, dict) or body.get("operation") not in ("link", "adopt"):
                     raise ValueError("请选择关联资料或写入档案")
-                action = dossier_recognition.link if body["operation"] == "link" else dossier_recognition.adopt
-                payload = action(PATHS, body)
+                if body["operation"] == "adopt":
+                    self.write_json({"error": "属性核对已统一到资料库，旧候选保留读取。请先保存来源并在通用属性记录中核对。",
+                                     "url": "/web/slope-library.html?slope_id=" + quote(str(body.get("slope_id", ""))) + "#attributes"},
+                                    status=HTTPStatus.GONE)
+                    return True
+                payload = dossier_recognition.link(PATHS, body)
             self.write_json(payload)
         except KeyError as exc:
             self.write_json({"error": str(exc)}, status=HTTPStatus.NOT_FOUND)
@@ -720,20 +724,10 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
             if not find_slope(slope_id):
                 self.write_json({"error": f"unknown slope: {slope_id}"}, status=HTTPStatus.NOT_FOUND)
                 return True
-            try:
-                record = save_slope_override(slope_id, self.read_json_body())
-            except (TypeError, ValueError) as exc:
-                self.write_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
-                return True
-            assessment = next(
-                (row for row in current_risk_screening().get("assessments", []) if row.get("slope_id") == slope_id),
-                None,
-            )
-            report = next(
-                (row for row in current_completeness().get("reports", []) if row.get("slope_id") == slope_id),
-                None,
-            )
-            self.write_json({"status": "saved", "record": record, "assessment": assessment, "completeness": report}, status=HTTPStatus.CREATED)
+            self.read_json_body()
+            self.write_json({"error": "属性补录已统一到资料库；旧记录保持可读，请新增带来源的属性版本并核对采用。",
+                             "url": "/web/slope-library.html?slope_id=" + quote(slope_id) + "#attributes"},
+                            status=HTTPStatus.GONE)
             return True
         if parsed.path == "/api/manual/rules":
             try:
@@ -900,8 +894,9 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
         parsed = urlparse(self.path)
         if parsed.path.startswith("/api/manual/slopes/"):
             slope_id = parsed.path.rsplit("/", 1)[-1]
-            deleted = delete_slope_override(slope_id)
-            self.write_json({"status": "deleted" if deleted else "not_found", "slope_id": slope_id}, status=HTTPStatus.OK if deleted else HTTPStatus.NOT_FOUND)
+            self.write_json({"error": "旧人工记录保留历史。请在资料库修订属性并明确核对采用状态。",
+                             "url": "/web/slope-library.html?slope_id=" + quote(slope_id) + "#attributes"},
+                            status=HTTPStatus.GONE)
             return
         if parsed.path.startswith("/api/manual/rules/"):
             rule_id = parsed.path.rsplit("/", 1)[-1]

@@ -164,18 +164,30 @@ class HybridLifecycleTests(unittest.TestCase):
         row = case['packet']['evidence'][0]
         revised = self.api.supplement({'case_id': case['case_id'], 'evidence_id': row['evidence_id'],
             'source_hash': row['source_hash'], 'page': 1, 'quote': 'rear tension crack without linkage.',
-            'field': 'crack', 'value': 'without linkage', 'scope_note': 'same object and observation period',
+            'field_code': 'cracks.exists', 'raw_value': True, 'scope_note': 'same object and observation period',
             'actor': 'tester', 'reason': 'read the complete original sentence', 'source_reviewed': True})['case']
         self.assertEqual(self.api.get(case['case_id'])['case'], original)
         self.assertEqual(revised['previous_case_id'], case['case_id'])
         self.assertEqual(revised['packet']['calculation_requests'], [])
         self.assertNotEqual(revised['packet_hash'], case['packet_hash'])
         self.assertEqual(revised['packet']['evidence'][0]['supersedes_evidence_id'], row['evidence_id'])
+        from slopekg import slope_attributes
+        record = slope_attributes.view(self.paths, self.slope['id'])['records'][0]
+        self.assertEqual(record['status'], 'adopted')
+        self.assertEqual(revised['packet']['evidence'][0]['attribute_record_id'], record['record_id'])
+        adopted_row = revised['packet']['evidence'][0]
+        next_case = self.api.supplement({'case_id': revised['case_id'], 'evidence_id': adopted_row['evidence_id'],
+            'source_hash': adopted_row['source_hash'], 'page': 1, 'quote': 'rear tension crack',
+            'field_code': 'cracks.exists', 'raw_value': True, 'actor': 'tester',
+            'reason': 'recheck the exact attribute revision', 'source_reviewed': True})['case']
+        self.assertEqual(next_case['packet']['evidence'][0]['attribute_revision'], 2)
+        self.assertEqual(next_case['packet']['evidence'][0]['attribute_record_id'], record['record_id'])
+        self.assertEqual(self.api.get(revised['case_id'])['case'], revised)
 
     def test_supplement_cannot_invent_a_quote_or_use_a_foreign_source(self):
         case = self.create()
         body = {'case_id': case['case_id'], 'source_hash': case['packet']['evidence'][0]['source_hash'],
-            'page': 1, 'quote': 'There is no crack.', 'field': 'crack', 'value': 'none',
+            'page': 1, 'quote': 'There is no crack.', 'field_code': 'cracks.exists', 'raw_value': False,
             'scope_note': 'same period', 'actor': 'tester', 'reason': 'test', 'source_reviewed': True}
         with self.assertRaisesRegex(ValueError, '原页文字'):
             self.api.supplement(body)
@@ -211,6 +223,109 @@ class HybridLifecycleTests(unittest.TestCase):
             'evidence_ids': self.body['evidence_ids'], 'parameter_basis': 'synthetic counterexample'}]}
         with self.assertRaisesRegex(ValueError, '工况不一致'):
             self.api.create(body)
+
+    def test_case_window_never_becomes_observation_date(self):
+        from slopekg.evidence_contract import PROTOCOL_VERSION, normalize_fact_scope
+        case = self.create()
+        evidence = case['packet']['evidence'][0]
+        self.assertEqual(case['packet']['protocol_version'], PROTOCOL_VERSION)
+        self.assertNotIn('scope', evidence)
+        self.assertEqual(evidence['fact_scope']['observation_time']['precision'], 'unknown')
+        original = deepcopy(evidence['reported_scope'])
+        scope = normalize_fact_scope({'subject': {'part_raw': '后缘'},
+            'report_time': {'raw': '2021年4月报告', 'precision': 'month', 'start': '2021-04'}},
+            object_id=self.slope['id'])
+        annotated = self.api.create({**self.body, 'evidence_annotations': {
+            evidence['evidence_id']: {'confirmed': True, 'fact_scope': scope}}})['case']['packet']['evidence'][0]
+        self.assertIsNone(annotated['fact_scope']['observation_time']['start'])
+        self.assertEqual(annotated['fact_scope']['report_time']['start'], '2021-04')
+        self.assertEqual(annotated['reported_scope'], original)
+        with self.assertRaisesRegex(ValueError, '逐条明确核对'):
+            self.api.create({**self.body, 'evidence_annotations': {
+                evidence['evidence_id']: {'confirmed': False, 'fact_scope': scope}}})
+
+    def test_adopted_field_observation_enters_case_without_pdf(self):
+        from slopekg import slope_attributes
+        from slopekg.evidence_contract import normalize_fact_scope
+        current = slope_attributes.view(self.paths, self.slope['id'])
+        saved = slope_attributes.append_record(self.paths, {
+            'slope_id': self.slope['id'], 'version': current['version'],
+            'field_code': 'cracks.exists', 'raw_value': True, 'actor': 'recorder', 'reason': 'field observation',
+            'source': {'kind': 'field_observation', 'observer': 'observer', 'observed_at': '2020-01-01',
+                       'original_description': '后缘可见浅表裂缝'},
+            'fact_scope': normalize_fact_scope({'subject': {'part_raw': '后缘'}}, object_id=self.slope['id'])})
+        self.assertFalse(any(e.get('attribute_record_id') for e in self.api.sources(self.slope['id'])['evidence']))
+        adopted = slope_attributes.review_record(self.paths, {'slope_id': self.slope['id'], 'version': saved['version'],
+            'record_id': saved['record']['record_id'], 'record_revision': 1, 'decision': 'adopt',
+            'confirmed': True, 'actor': 'reviewer', 'reason': 'checked observer and location'})
+        selection = self.api.sources(self.slope['id'])
+        evidence = next(e for e in selection['evidence'] if e.get('attribute_record_id'))
+        case = self.api.create({**self.body, 'selection_version': selection['selection_version'],
+                               'evidence_ids': [evidence['evidence_id']]})['case']
+        frozen = case['packet']['evidence'][0]
+        self.assertEqual(frozen['source_kind'], 'field_observation')
+        self.assertNotIn('page', frozen)
+        self.assertEqual(frozen['fact_scope']['observation_time']['start'], '2020-01-01')
+        self.assertEqual(self.api.staleness(case), [])
+        with self.assertRaisesRegex(ValueError, '资料库修订'):
+            wrong_scope = deepcopy(frozen['fact_scope']); wrong_scope['subject']['part_raw'] = '全坡'
+            self.api.create({**self.body, 'selection_version': selection['selection_version'],
+                'evidence_ids': [evidence['evidence_id']], 'evidence_annotations': {
+                    evidence['evidence_id']: {'confirmed': True, 'fact_scope': wrong_scope}}})
+        pending = slope_attributes.append_record(self.paths, {
+            'slope_id': self.slope['id'], 'version': adopted['version'],
+            'field_code': 'cracks.exists', 'raw_value': False, 'actor': 'recorder', 'reason': 'correction awaiting review',
+            'supersedes_record_id': saved['record']['record_id'],
+            'record_revision': saved['record']['revision'],
+            'source': {'kind': 'field_observation', 'observer': 'observer', 'observed_at': '2020-01-01',
+                       'original_description': '更正记录：后缘未见裂缝'}, 'fact_scope': deepcopy(frozen['fact_scope'])})
+        self.assertEqual(self.api.staleness(case), [])
+        self.assertEqual(next(e for e in self.api.sources(self.slope['id'])['evidence']
+                              if e.get('attribute_record_id'))['attribute_revision'], 1)
+        slope_attributes.review_record(self.paths, {'slope_id': self.slope['id'], 'version': pending['version'],
+            'record_id': saved['record']['record_id'], 'record_revision': 2, 'decision': 'adopt',
+            'confirmed': True, 'actor': 'reviewer', 'reason': 'checked corrected observation'})
+        self.assertTrue(self.api.staleness(case))
+        self.assertEqual(self.api.get(case['case_id'])['case'], case)
+
+    def test_overall_agreement_requires_item_review_and_keeps_result_frozen(self):
+        case = self.create()
+        self.api.runner = lambda *a, **k: {'status': 'completed', 'assessment': {
+            'decision': 'propose', 'summary': '待核对候选', 'support': [], 'counterevidence': [],
+            'judgments': [{'rule_id': 'R1', 'revision': 1, 'label': '中变形可能',
+                           'basis_kind': 'interpretation', 'reason': 'synthetic explanation'}],
+            'missing': [{'rule_id': 'R1', 'item': '运动方向依据', 'reason': '仅为合成测试'}]}}
+        result = self.api.evaluate({'case_id': case['case_id']})
+        targets = [i['item_id'] for i in result['review_items']]
+        body = {'result_id': result['result_id'], 'decision': 'agree', 'actor': 'reviewer', 'reason': 'checked'}
+        with self.assertRaisesRegex(ValueError, '逐项核对'):
+            self.api.review(body)
+        self.api.review({**body, 'decision': 'needs_evidence', 'items': [
+            {'item_id': targets[0], 'decision': 'accept', 'reason': '只采用候选解释'}]})
+        with self.assertRaisesRegex(ValueError, '逐项核对'):
+            self.api.review(body)
+        self.api.review({**body, 'items': [
+            {'item_id': targets[1], 'decision': 'accept', 'reason': '同意本次资料的缺项范围'}]})
+        self.assertEqual(self.api.get(case['case_id'])['results'][0], result)
+        with self.assertRaisesRegex(ValueError, '逐项核对'):
+            self.api.review({**body, 'items': [
+                {'item_id': targets[0], 'decision': 'reject', 'reason': '更正意见'}]})
+
+    def test_legacy_case_is_read_only_and_retains_original_packet(self):
+        case = self.create()
+        old = deepcopy(case)
+        old.update(case_id='hybrid_legacy', packet_hash='legacy')
+        old['packet'].pop('protocol_version')
+        old['packet']['case_id'] = old['case_id']
+        with self.api.store.transaction() as db:
+            self.api.store.put('hybrid_case', old, db)
+        loaded = self.api.get(old['case_id'])
+        self.assertTrue(loaded['read_only'])
+        self.assertEqual(loaded['case'], old)
+        with self.assertRaisesRegex(VersionConflict, '旧评价只读'):
+            self.api.evaluate({'case_id': old['case_id']})
+        with self.assertRaisesRegex(VersionConflict, '旧评价只读'):
+            self.api.supplement({'case_id': old['case_id']})
 
 
 if __name__ == '__main__':

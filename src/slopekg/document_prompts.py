@@ -31,6 +31,7 @@ ZONE_REVIEW = '''审核输入中的proposed_plan，结合完整恢复内容检�
 
 EXTRACT = '''在输入的完整资料组上下文中提取原文陈述。groups表示候选组织，不是强制事实归属。
 输出 {"claims":[{"subject":"原文主体称呼，未知可为空","kind":"fact|relation","field":"属性或关系",
+"field_code":"与该条原文含义匹配的完整字典code；无匹配填空字符串","item_key":"同一列表记录的局部关联标识；非列表填空字符串",
 "value":"原文值，区间及约数必须完整保留","unit":"原文单位，无则空","unit_basis":"支持单位的原文子串，无则空",
 "scope":"原文作用范围","time":"原文日期或时期，无则空","condition":"原文工况条件，无则空",
 "role":"observation|calculation|requirement|design|forecast|history|reference|unknown","target":"关系目标，无则空",
@@ -67,3 +68,17 @@ SYSTEM += INSTRUCTION
 RECONSTRUCT += INSTRUCTION + '\nfigure块仅保留图题或“图片归档”，不转录图内内容；图内原生行记入excluded_sources，原因写“图片仅归档”。'
 EXTRACT += INSTRUCTION
 RECONCILE += INSTRUCTION
+
+ATTRIBUTE_FIELDS = '''
+输入attribute_dictionary是本次冻结的完整属性字典，只帮助组织候选，不能据此补造调查答案。
+每条claims按上述JSON写出field_code和item_key；这两个字段允许空字符串，field仍保留自然语言属性称呼。
+含义匹配时field_code用字典完整code，不匹配或不确定填空字符串；未匹配的原文、关系与限制仍提取，不丢自由field。
+data_type/enum是后续规范化提示，不要求把原值改为目标类型。范围、约数、未知、否定和冲突原样保留；
+待分类/待格式不妨碍采集，不造等级、枚举或频率，也不把局部设施损伤当作边坡总体判断。
+同一列表记录的多个字段共用item_key；不同对象、记录、部位、时点须分别保存，不能后值覆盖前值。
+有原文记录编号时优先沿用，无编号可用本次任务内局部标识；它不是原件编号。scope/time/condition保留原文，不补造日期。
+对selectable=false按collection_kind分流附件/外部引用，不启动接口或解译图件病害。
+同一段出现多个独立值时分别提取，避免把多个不连续原值拼成一个value；对象、时间和解释放各自字段及证据。
+'''
+EXTRACT += ATTRIBUTE_FIELDS
+RECONCILE += ATTRIBUTE_FIELDS + '\n有原文与字典依据时，correction也可纠正field_code或item_key；不修改原始值。'

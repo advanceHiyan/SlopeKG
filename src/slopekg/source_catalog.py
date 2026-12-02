@@ -113,6 +113,7 @@ def resolve(root, value=None, *, document_id=None, sha256=None, must_exist=True)
         sha256 = sha256 or version or None
         value = None
     candidates = []
+    registered_alias = False
     if catalog_path(root).is_file():
         with closing(_connect(root)) as db:
             if document_id:
@@ -124,10 +125,18 @@ def resolve(root, value=None, *, document_id=None, sha256=None, must_exist=True)
                 except ValueError:
                     pass
                 for alias in aliases:
-                    candidates.extend(db.execute('SELECT DISTINCT v.* FROM versions v JOIN aliases a ON v.document_id=a.document_id WHERE a.alias=?', (alias,)).fetchall())
+                    registered_alias |= db.execute('SELECT 1 FROM aliases WHERE alias=?', (alias,)).fetchone() is not None
+                    if sha256:
+                        candidates.extend(db.execute('''SELECT DISTINCT v.* FROM versions v JOIN aliases a
+                            ON v.document_id=a.document_id AND v.sha256=a.sha256
+                            WHERE a.alias=? AND a.sha256=?''', (alias, sha256)).fetchall())
+                    else:
+                        candidates.extend(db.execute('SELECT DISTINCT v.* FROM versions v JOIN aliases a ON v.document_id=a.document_id WHERE a.alias=?', (alias,)).fetchall())
     candidates = {(r['document_id'], r['sha256']): dict(r) for r in candidates
                   if not sha256 or r['sha256'] == sha256}
     if len(candidates) > 1 and not document_id and not sha256:
+        if len({identity[0] for identity in candidates}) > 1:
+            raise ValueError('资料别名对应多个原件，必须指定资料编号及内容指纹')
         # A plain path is a request for current bytes. Evidence IDs always need
         # their version; never select a historical version by recency.
         current = {}
@@ -146,6 +155,8 @@ def resolve(root, value=None, *, document_id=None, sha256=None, must_exist=True)
         return path
     if document_id:
         raise ValueError('未登记的资料编号或版本')
+    if registered_alias and sha256:
+        raise ValueError('资料别名未登记所请求的内容版本')
     if not value:
         raise ValueError('缺少资料定位信息')
     path = safe_path(root, value)

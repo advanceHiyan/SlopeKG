@@ -34,7 +34,7 @@ def fits(instruction,context,settings):
         and len(prompts.SYSTEM)+len(instruction)+len('\n输入：')+len(json.dumps(context,ensure_ascii=False,separators=(',',':'))) <= settings.max_prompt_chars)
 
 
-def extraction_batches(groups,blocks,settings,links=()):
+def extraction_batches(groups,blocks,settings,links=(),attribute_dictionary=None):
     """Prefer whole overlapping groups, deduplicate sources in each request.
 
     Only transport overflow divides a dossier, at existing block boundaries.
@@ -44,7 +44,8 @@ def extraction_batches(groups,blocks,settings,links=()):
     def context(batch):
         ids={i for g in batch for i in g['source_block_ids']}
         return {'groups':batch,'blocks':[wire_block(b) for b in blocks if b['id'] in ids],
-                'links':[link for link in links if link['from'] in ids and link['to'] in ids]}
+                'links':[link for link in links if link['from'] in ids and link['to'] in ids],
+                **({'attribute_dictionary': attribute_dictionary} if attribute_dictionary else {})}
     pieces=[]
     for group in groups:
         if fits(prompts.EXTRACT,context([group]),settings):pieces.append(group);continue
@@ -71,6 +72,10 @@ class DocumentPipeline:
         self.project_root=project_root
         self.model=model;self.review_model=review_model or model;self.output_dir=Path(output_dir).resolve()
         self.settings=settings or DocumentSettings();self.progress_callback=progress_callback
+        from .attribute_contract import recognition_contract, recognition_prompt
+        self.attribute_contract = recognition_contract()
+        self.attribute_dictionary = {k: self.attribute_contract[k] for k in ('version', 'dictionary_version', 'fingerprint')}
+        self.attribute_dictionary['instructions'] = recognition_prompt(self.attribute_contract)
         self.runtime=VisualRuntime(model,self.review_model,self.output_dir,self.settings,version=VERSION,
             system=prompts.SYSTEM,review_stages=('document_zone_review','document_reconcile','document_cross_audit'),recover_invalid_answers=True)
 
@@ -79,7 +84,12 @@ class DocumentPipeline:
 
     def _save(self,result):
         from .recognition_scope import IMAGE_POLICY
+        from .attribute_contract import recognition_metadata
         result['image_policy'] = IMAGE_POLICY
+        result['attribute_contract'] = {k: self.attribute_contract[k] for k in ('version', 'dictionary_version', 'fingerprint')}
+        for document in result['documents']:
+            for fact in document['claims'] + document['facts']:
+                fact.update(recognition_metadata(fact, self.attribute_contract))
         result['receipts']=list(self.runtime.receipts)
         result['environment_variables_used']=sorted({v for r in result['receipts'] for v in r.get('environment_variables_used',[])})
         docs=result['documents'];facts=[f for d in docs for f in d['facts']]
@@ -122,6 +132,7 @@ class DocumentPipeline:
         if page_selections is not None and set(selections)!={str(p) for p in sources}:raise ValueError('Selections must cover exactly the input PDFs')
         self.output_dir.mkdir(parents=True,exist_ok=True)
         with pipeline_run_guard(self.output_dir/'.document.lock'):
+            write_json(self.output_dir/'attribute-contract.json', self.attribute_contract)
             self.runtime.reset()
             previous=read_json(self.output_dir/'run.json',{})
             if previous:write_json(self.output_dir/'history'/(content_hash(previous)+'.json'),previous)
@@ -223,7 +234,7 @@ class DocumentPipeline:
         doc['groups']=proposed['groups'];doc['structure_links']=proposed['links'];doc['coverage']=proposed['coverage']
         self._save(result)
         planning=replace(self.settings,max_prompt_chars=max(12000,min(self.settings.dossier_chars,self.settings.max_prompt_chars)))
-        batches=list(extraction_batches(doc['groups'],blocks,planning,doc['structure_links']))
+        batches=list(extraction_batches(doc['groups'],blocks,planning,doc['structure_links'],self.attribute_dictionary))
         doc['dossier_plan']={'batches':len(batches),'minimum_remaining_calls':2*len(batches)+1,
             'note':'Each extraction is followed by source review; actual review overflow is split with full context.'}
         doc['dossier_reviews']=[];doc['completed_batches']=[]

@@ -54,54 +54,20 @@ async function workbench(t, name='risk', options={}) {
   return {page,state,requests};
 }
 
-test('manual entry has a compact toggle, grouped fields and accessible collapse',async t=>{
-  const {page}=await workbench(t);
-  const toggle=page.locator('.manual-edit-toggle');
-  assert.equal(await toggle.getAttribute('aria-expanded'),'false');
-  assert.equal(await toggle.locator('svg').count(),1);
-  await toggle.click();await page.locator('.manual-slope-form').waitFor();
-  assert.equal(await toggle.getAttribute('aria-expanded'),'true');
-  assert.equal(await page.locator('.manual-form-section legend').count(),2);
-  assert.equal(await page.locator('[name=slope_height_m]').inputValue(),'7');
-  assert.equal(await page.locator('[name=note]').inputValue(),'<b>原始记录</b>');
-  assert.equal(await page.locator('.manual-editor b').count(),0);
-  await toggle.click();assert.equal(await page.locator('.manual-editor').isHidden(),true);
-  await toggle.click();assert.equal(await page.locator('[name=slope_height_m]').inputValue(),'7');
-});
-
-test('unread saved records cannot become an empty overwrite and can be retried',async t=>{
-  const {page,state,requests}=await workbench(t,'risk',{failRead:true});
-  await page.locator('.manual-edit-toggle').click();await page.locator('.retry-manual').waitFor();
-  assert.equal(await page.locator('.manual-slope-form').count(),0);assert.equal(requests.length,0);
-  state.failRead=false;await page.locator('.retry-manual').click();
-  await page.locator('.manual-slope-form').waitFor();assert.equal(await page.locator('[name=slope_height_m]').inputValue(),'7');
-});
-
-test('slope save preserves zero, freezes duplicate submits and retains entered values on error',async t=>{
-  const {page,state,requests}=await workbench(t,'risk',{holdWrite:true,failWrite:true});
-  await page.locator('.manual-edit-toggle').click();await page.locator('[name=slope_height_m]').fill('0');
-  await page.locator('.manual-slope-form [type=submit]').click();
-  await page.waitForFunction(()=>document.querySelector('.manual-slope-form').dataset.busy==='true');
-  assert.equal(await page.locator('.reset-manual').isDisabled(),true);
-  await page.locator('.manual-slope-form').evaluate(form=>form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));
-  assert.equal(requests.length,1);assert.equal(requests[0].body.fields.slope_height_m,0);
-  state.release();await page.waitForFunction(()=>document.querySelector('.manual-save-status').dataset.state==='error');
-  assert.equal(await page.locator('[name=slope_height_m]').inputValue(),'0');
-  assert.equal(await page.locator('.manual-save-status b').count(),0);
-  assert.equal(await page.locator('.manual-slope-form [type=submit]').isEnabled(),true);
-});
-
-test('slope success refreshes results without a page reload or losing search',async t=>{
+test('legacy risk entry goes to the same permanent slope attribute service without old writes',async t=>{
   const {page,requests}=await workbench(t);
-  let navigation=0;page.on('framenavigated',()=>navigation++);
-  await page.locator('#riskSearch').fill('G111');await page.locator('.manual-edit-toggle').click();
-  await page.locator('[name=rainfall]').fill('未见积水');
-  assert.equal(await page.locator('[name=observed_at]').getAttribute('required'),'');
-  await page.locator('[name=observed_at]').fill('2026-10-20');
-  await page.locator('.manual-slope-form [type=submit]').click();
-  await page.waitForFunction(()=>document.querySelector('.manual-editor').hidden);
-  assert.equal(requests[0].body.observed_at,'2026-10-20');
-  assert.equal(await page.locator('#riskSearch').inputValue(),'G111');assert.equal(navigation,0);
+  const link=page.locator('a.manual-edit-toggle');
+  assert.match(await link.textContent(),/录入 \/ 核对属性/);
+  assert.equal(await link.getAttribute('href'),'./slope-library.html?slope_id=s1#attributes');
+  assert.equal(await page.locator('.manual-slope-form').count(),0);
+  assert.deepEqual(requests,[]);
+});
+
+test('legacy manual read failures cannot create an empty overwrite form',async t=>{
+  const {page,requests}=await workbench(t,'risk',{failRead:true});
+  assert.equal(await page.locator('a.manual-edit-toggle').count(),1);
+  assert.equal(await page.locator('.manual-slope-form').count(),0);
+  assert.deepEqual(requests,[]);
 });
 
 test('archived manual rules remain readable without edit or delete actions',async t=>{
@@ -117,10 +83,9 @@ test('archived manual rules remain readable without edit or delete actions',asyn
   assert.deepEqual(requests,[]);
 });
 
-test('expanded slope editor fits mobile screens',async t=>{
+test('unified attribute entry fits mobile screens',async t=>{
   const {page}=await workbench(t);
-  await page.locator('.manual-edit-toggle').click();
-  await page.locator('.manual-slope-form').waitFor();
+  await page.locator('a.manual-edit-toggle').waitFor();
   if(process.env.SLOPEKG_MANUAL_SCREENSHOTS) await page.screenshot({path:path.join(process.env.SLOPEKG_MANUAL_SCREENSHOTS,'risk-desktop.png'),fullPage:true});
   await page.setViewportSize({width:390,height:844});
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);

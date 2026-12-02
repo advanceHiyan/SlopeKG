@@ -67,6 +67,8 @@ def database(paths):
             db.execute("ALTER TABLE bindings ADD COLUMN group_id TEXT NOT NULL DEFAULT ''")
         from .slope_identity import schema
         schema(db)
+        from .slope_attributes import schema as attribute_schema
+        attribute_schema(db)
         with db:
             yield db
     finally:
@@ -141,6 +143,8 @@ def _evidence(fact):
 def normalize_objects(doc):
     """Route adapters preserve original values and ownership; no field inference."""
     from .schema import SLOPE_FIELDS
+    from .attribute_contract import contract, recognition_metadata
+    attribute_fields = contract()
     field_labels = {f['code']: f['label_zh'] for f in SLOPE_FIELDS}
     groups = {}
     for obj in doc.get('objects', doc.get('entities', [])):
@@ -172,7 +176,9 @@ def normalize_objects(doc):
         if fact.get('status') == 'rejected' or fact.get('model_status', fact.get('status')) in {'conflict','unclear','inferred'}:
             issues.append('识别记录已有冲突、疑点或推断标记')
         field = fact.get('field')
+        attribute = recognition_metadata(fact, attribute_fields)
         group['facts'].append({'raw': fact, 'field_label': field_labels.get(field, field) if isinstance(field, str) else '',
+                               **attribute,
                                'evidence': evidence, 'issues': sorted(set(issues)),
                                'admission': 'withheld' if issues else 'candidate'})
     return list(groups.values())
@@ -425,7 +431,7 @@ def detail(paths, *, slope_id='', binding_id=''):
         for binding in bindings:
             records = db.execute('''SELECT r.*,s.route,s.run_id,s.source_hash,s.created_at,s.payload AS snapshot
                 FROM records r JOIN snapshots s ON r.snapshot_id=s.id WHERE binding_id=?
-                ORDER BY s.created_at DESC,r.id''', (binding['id'],)).fetchall()
+                ORDER BY s.created_at DESC,r.rowid DESC''', (binding['id'],)).fetchall()
             versions = []
             for row in records:
                 snap = json.loads(row['snapshot']);obj = json.loads(row['payload'])

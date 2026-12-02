@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import copy
 
+from .evidence_contract import check_reference_scope, is_v2, validate_basis
+
 LOW_RULE_ID = "PROJECT-DEFORMATION-LOW-GAP"
 LOW_LABEL = "低风险—蠕变变形"
 POLICY_ID = "project-creep-low/1"
@@ -111,7 +113,7 @@ def _text(value, field):
         raise ValueError(f"{field} requires nonempty text")
 
 
-def _references(refs, evidence, scope):
+def _references(refs, evidence, packet):
     if not isinstance(refs, list):
         raise ValueError("condition evidence must be a list")
     for ref in refs:
@@ -122,8 +124,10 @@ def _references(refs, evidence, scope):
         row = evidence[ref["evidence_id"]]
         if "".join(ref["quote"].split()) not in "".join(row["quote"].split()):
             raise ValueError("condition quote is not a continuous source excerpt")
-        if row["scope"] != scope:
-            raise ValueError("condition evidence must match case object, time and scenario")
+        try:
+            check_reference_scope(row, packet)
+        except ValueError as exc:
+            raise ValueError("condition evidence: " + str(exc)) from exc
 
 
 def validate_rule_checks(answer, packet, used, *, question=False):
@@ -174,15 +178,18 @@ def validate_rule_checks(answer, packet, used, *, question=False):
             if status not in {"met", "not_met", "unknown", "conflict"}:
                 raise ValueError("invalid condition status")
             _text(row.get("reason"), "condition reason")
-            _references(row.get("support"), evidence, packet["scope"])
-            _references(row.get("counterevidence"), evidence, packet["scope"])
+            _references(row.get("support"), evidence, packet)
+            _references(row.get("counterevidence"), evidence, packet)
+            if is_v2(packet):
+                validate_basis(row, condition=True, calculation_ids=answer.get("calculation_refs", []))
             if status in {"met", "not_met"} and not (row["support"] or row["counterevidence"]):
                 raise ValueError("满足或不满足都必须有原文依据，不能用缺证据作否定")
             if status == "met" and (not row["support"] or row["counterevidence"]):
                 raise ValueError("满足条件必须有支持原文；存在未决反证须标记conflict或not_met")
             if status == "conflict" and not (row["support"] and row["counterevidence"]):
                 raise ValueError("conflict requires both supporting and contrary evidence")
-            verified.append({**copy.deepcopy(row), "title": definition["title"], "group": definition["group"]})
+            verified.append({**copy.deepcopy(row), "title": definition["title"], "group": definition["group"],
+                             **({"semantic_review": "pending"} if is_v2(packet) else {})})
         states = {r["condition_id"]: r["status"] for r in verified}
         if mode == "unknown" and states["facilities_inventory"] not in {"unknown", "conflict"}:
             raise ValueError("设施存在情况未查清时，facilities_inventory必须明确为unknown或conflict")

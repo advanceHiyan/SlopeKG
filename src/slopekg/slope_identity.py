@@ -289,3 +289,26 @@ def update(paths, body):
         db.execute('BEGIN IMMEDIATE')
         lib._seed_legacy(db, paths)
         return save_profile(db, body.get('slope_id'), body)
+
+
+def create(paths, body):
+    """Create a reviewed master without inventing a PDF source or binding."""
+    import uuid
+    from . import slope_library as lib
+    actor, reason = reviewer(body)
+    attrs = validate_attributes(body.get('attributes', {}))
+    name = body.get('name')
+    if not isinstance(name, str) or not name.strip() or len(name) > 250:
+        raise ValueError('请填写有效边坡名称')
+    with lib.database(paths) as db:
+        db.execute('BEGIN IMMEDIATE')
+        lib._seed_legacy(db, paths)
+        candidates = proposals(db, {'label': name.strip(), 'attributes': attrs})
+        if any(c['rank'] >= 70 and not c['conflicts'] for c in candidates):
+            if body.get('distinct_confirmed') is not True or not str(body.get('distinct_reason', '')).strip():
+                raise IdentityConflict('可能已有同一边坡，请先查找已有身份；确为不同边坡时填写区分依据')
+        slope_id = 'slope-' + uuid.uuid4().hex
+        db.execute('INSERT INTO slopes VALUES(?,?,?,?)', (slope_id, name.strip(), 'pending', lib.now()))
+        result = save_profile(db, slope_id, {**body, 'revision': 0, 'attributes': attrs,
+                                           'actor': actor, 'reason': reason})
+    return result

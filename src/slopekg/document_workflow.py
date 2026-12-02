@@ -5,7 +5,7 @@ from .document_contract import normalized
 
 
 def wire_claim(c):
-    fields=('id','subject','parent_subject','scope','kind','field','value','unit','unit_basis',
+    fields=('id','subject','parent_subject','scope','kind','field','field_code','item_key','value','unit','unit_basis',
             'time','condition','role','target','group_ids','quality_issues')
     out={k:c[k] for k in fields if k in c}
     for key in ('evidence','parent_evidence'):
@@ -60,7 +60,7 @@ def apply_review(claims,review):
 
 
 def audit_index(claims,groups,links):
-    fields=('id','subject','parent_subject','scope','field','value','unit','role','condition','time','target','group_ids')
+    fields=('id','subject','parent_subject','scope','field','field_code','item_key','value','unit','role','condition','time','target','group_ids')
     return {'groups':[{'id':g['id'],'name':g['name'],'kind':g['kind']} for g in groups],
         'links':links,'claim_index':[{**{k:c[k] for k in fields if c.get(k) not in (None,'',[])},
             'source_blocks':list(dict.fromkeys(e['block_id'] for e in c['evidence']))} for c in claims]}

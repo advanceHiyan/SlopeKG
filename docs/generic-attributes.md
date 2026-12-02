@@ -1,0 +1,71 @@
+# Generic attributes and evidence versions
+
+The daily entry is `/web/slope-library.html`. Existing graph slopes retain their
+permanent identity; new slopes can be created without a PDF. The old manual
+overwrite form links to this entry. Its write endpoints return HTTP 410, while
+historical reads remain available.
+
+## Collection contract
+
+`GET /api/attribute-dictionary` returns the original dictionary and
+`compiled_contract`. Leaf codes drive both extraction and manual selection.
+Definition/taxonomy status does not prohibit collecting literal wording.
+Unknown booleans stay unknown; frequencies and damage descriptions are not
+automatically converted into annual rates or risk grades.
+
+File references and URIs are identified by their dictionary data types. They
+are registered as references, not engineering facts. Existing archived figures
+can be referenced; URI registration does not fetch URLs. Neither is exported
+as assessment evidence.
+
+## Storage and review
+
+`GET/POST /api/slope-library/attributes` uses the library SQLite database.
+Additive tables `attribute_versions` and `attribute_reviews` retain all original
+versions and review events. No automatic migration or bulk adoption of old
+extraction results is performed.
+
+Append requests carry a view `version`, field code, original value, repeat-item
+key, source, factual scope, recorder and reason. Corrections also carry
+`supersedes_record_id` and the exact `record_revision`. A correction starts
+pending and leaves the previously adopted revision effective. Once a newer
+revision is adopted, rejecting or invalidating it never revives an ancestor.
+Restoration requires another explicit revision and review.
+
+Source kinds are `document_excerpt` (archived identity/hash/page/quote),
+`field_observation` (observer/date/original description), and
+`reference_registration` (registrant/date/basis). Their metadata cannot be
+interchanged to bypass source validation. Multiple parts, times and repeat
+items remain separate. Conflicting effective values in the same scope are
+excluded from assessment until resolved.
+
+`adopted_records` is the effective archive projection. `adopted_evidence`
+exports only admissible engineering attributes. Archive counts, evidence
+selection and source-version validation use this projection. Legacy graph
+completeness remains separately labelled historical statistics; it is not a
+projection of this store.
+
+## Assessment compatibility
+
+New packets use `slopekg.hybrid-evidence/2`. Observation date, report date,
+subject/part and scenario are stored separately. Unknown dates are not replaced
+by case-window bounds. Attribute revisions retain their adopted scope.
+
+Each judgment/condition declares a basis kind and its own supporting and
+opposing evidence. Missing evidence has structured identifiers. Critical review
+items require explicit item-level opinions before whole-result agreement.
+Legacy packets remain readable and immutable; new evidence creates a new case.
+
+Structural validation does not prove semantic entailment. Model explanations
+remain visibly unverified and must not be presented as professional sign-off.
+Dictionary coverage likewise does not establish extraction accuracy or full
+automatic handoff. Partial model runs retain their failure state.
+
+## Verification
+
+Backend tests cover generic fields, repeated items, source identity, unknowns,
+conflicts, revisions, restoration, HTTP persistence and frozen assessments.
+Browser tests cover entry points, draft preservation, source-kind separation,
+item reviews and legacy read-only handling. Real model regressions and manual
+browser observations are separate evidence from these mechanism tests; their
+private artifacts and any unresolved findings are not committed.

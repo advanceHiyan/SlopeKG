@@ -142,6 +142,9 @@ def _extract_claims(answer,blocks,groups,document_id):
     for raw in object_rows(answer,'claims'):
         for key in ('subject','kind','field','value','unit','unit_basis','scope','time','condition','role','target'):
             if not isinstance(raw.get(key),str):raise ContractError('Invalid claim field: '+key)
+        for key in ('field_code', 'item_key'):
+            if key in raw and not isinstance(raw[key], str):
+                raise ContractError('Invalid optional claim field: ' + key)
         if raw['kind'] not in {'fact','relation'} or not raw['field'].strip() or not raw['value'].strip():
             raise ContractError('Invalid statement')
         if raw['role'] not in {'observation','calculation','requirement','design','forecast','history','reference','unknown'}:
@@ -204,7 +207,7 @@ def reconcile(answer,claims,blocks,groups,document_id):
             updated=_extract_claims({'claims':[{**old,'evidence':old['evidence']+additional}]},blocks,groups,document_id)['claims'][0]
             r['rechecked_evidence']={k:updated[k] for k in ('evidence','quote','quality_issues')}
         correction=r.get('correction',{})
-        allowed={'subject','parent_subject','parent_evidence','scope','role','condition','time','unit_basis'}
+        allowed={'subject','parent_subject','parent_evidence','scope','role','condition','time','unit_basis','field_code','item_key'}
         if not isinstance(correction,dict) or set(correction)-allowed:raise ContractError('Invalid review correction fields')
         if correction:
             old=original[r['claim_id']]
@@ -212,7 +215,7 @@ def reconcile(answer,claims,blocks,groups,document_id):
             if 'subject' in correction and not any(normalized(updated['subject']) in normalized(e['quote']) for e in updated['evidence']+updated['parent_evidence']):
                 updated['quality_issues'].append('corrected_subject_not_in_evidence')
             updated['object']=updated['subject']
-            r['rechecked_claim']={k:updated[k] for k in (*allowed,'object','subject_key','evidence','quote','quality_issues')}
+            r['rechecked_claim']={k:updated[k] for k in (*allowed,'object','subject_key','evidence','quote','quality_issues') if k in updated}
     additions=extract_claims({'claims':object_rows(answer,'additions'),'unresolved':[]},blocks,groups,document_id)
     return {'reviews':reviews,'additions':additions['claims'],'invalid_additions':additions['invalid_claims'],
         'issues':answer.get('issues',[]),'repair_requests':answer.get('repair_requests',[])}
@@ -221,7 +224,7 @@ def reconcile(answer,claims,blocks,groups,document_id):
 def consolidate(claims):
     result=[]; seen={}
     for raw in claims:
-        key=tuple(normalized(raw.get(k,'')) for k in ('subject_key','subject','kind','field','value','unit','scope','time','condition','role','target'))
+        key=tuple(normalized(raw.get(k,'')) for k in ('subject_key','subject','kind','field','field_code','item_key','value','unit','scope','time','condition','role','target'))
         if key in seen:
             old=seen[key]; old['duplicate_claim_ids'].append(raw['id'])
             old['origin_groups']=list(dict.fromkeys(old['origin_groups']+raw['origin_groups']))
@@ -235,7 +238,7 @@ def consolidate(claims):
         seen[key]=item;result.append(item)
     buckets=defaultdict(list)
     for row in result:
-        buckets[tuple(normalized(row.get(k,'')) for k in ('subject_key','subject','kind','field','unit','scope','time','condition','role','target'))].append(row)
+        buckets[tuple(normalized(row.get(k,'')) for k in ('subject_key','subject','kind','field','field_code','item_key','unit','scope','time','condition','role','target'))].append(row)
     for rows in buckets.values():
         if len({normalized(r['value']) for r in rows})>1:
             for row in rows:

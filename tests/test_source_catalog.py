@@ -4,7 +4,7 @@ import shutil
 import tempfile
 import unittest
 
-from slopekg.source_catalog import register, relocate, resolve
+from slopekg.source_catalog import add_alias, register, relocate, resolve
 
 
 class SourceCatalogTests(unittest.TestCase):
@@ -48,8 +48,9 @@ class SourceCatalogTests(unittest.TestCase):
         with patch.object(pipeline, '_recognize', return_value={}) as recognize:
             pipeline.run(recognizer='agent', input_pdfs=[old], source_references=[token], prepare_only=True,
                          page_selections={old: [1]})
-            self.assertEqual(recognize.call_args.kwargs['input_pdfs'], [str(new)])
-            self.assertEqual(recognize.call_args.kwargs['page_selections'], {str(new): [1]})
+            self.assertEqual([Path(p) for p in recognize.call_args.kwargs['input_pdfs']], [new])
+            self.assertEqual({Path(p): pages for p, pages in recognize.call_args.kwargs['page_selections'].items()},
+                             {new: [1]})
             new.write_bytes(b'wrong version')
             with self.assertRaises(OSError):
                 pipeline.run(recognizer='agent', input_pdfs=[old], source_references=[token], prepare_only=True)
@@ -103,3 +104,43 @@ class SourceCatalogTests(unittest.TestCase):
             resolve(self.root, ref['source_document_id'] + '@' + '0' * 64)
         with self.assertRaises(ValueError):
             resolve(self.root, 'src_missing')
+
+    def test_shared_alias_requires_version_and_keeps_both_identities(self):
+        old = register(self.root, self.path)
+        second = self.path.with_name('new.pdf')
+        second.write_bytes(b'new source')
+        new = register(self.root, second)
+        alias = 'data/rawPDF/shared.pdf'
+        add_alias(self.root, old, alias)
+        add_alias(self.root, new, alias)
+        self.assertEqual(resolve(self.root, alias, sha256=old['source_sha256']), self.path)
+        self.assertEqual(resolve(self.root, alias, sha256=new['source_sha256']), second)
+        with self.assertRaises(ValueError):
+            resolve(self.root, alias)
+        self.path.unlink()
+        with self.assertRaises(ValueError):
+            resolve(self.root, alias)
+        with self.assertRaises(OSError):
+            resolve(self.root, alias, sha256=old['source_sha256'])
+        with self.assertRaises(ValueError):
+            resolve(self.root, alias, sha256='0' * 64)
+        self.assertEqual(resolve(self.root, new), second)
+
+    def test_versioned_alias_does_not_expand_to_other_versions_of_same_identity(self):
+        old = register(self.root, self.path)
+        alias = 'data/rawPDF/historical.pdf'
+        add_alias(self.root, old, alias)
+        self.path.write_bytes(b'new source')
+        new = register(self.root, self.path)
+        with self.assertRaises(ValueError):
+            resolve(self.root, alias, sha256=new['source_sha256'], must_exist=False)
+        self.assertEqual(resolve(self.root, alias), self.path)
+
+    def test_registered_alias_wrong_version_cannot_fall_back_to_physical_file(self):
+        registered = register(self.root, self.path)
+        self.path.write_bytes(b'unregistered replacement')
+        from slopekg.source_catalog import digest_file
+        with self.assertRaises(ValueError):
+            resolve(self.root, self.path, sha256=digest_file(self.path))
+        with self.assertRaises(OSError):
+            resolve(self.root, registered)

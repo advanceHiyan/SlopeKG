@@ -88,7 +88,7 @@
         const adopted = Object.values(state.adopted).filter(value => value.source_id === source.id).length;
         return `<details class="detail-block"><summary>${e(source.document)} · ${e(source.object)}</summary>
           <p>${facts.length} 条识别候选，${adopted} 项已写入档案。</p>
-          <button type="button" class="button secondary small" data-review-source="${e(source.id)}">核对并写入档案</button>
+          <a class="button secondary small" href="./slope-library.html?slope_id=${encodeURIComponent(slope.id)}&route=agent&run=${encodeURIComponent(source.run_id)}#attributes">在资料库核对属性</a>
           <details class="detail-block"><summary>查看全部候选和原页</summary>
             ${facts.map(fact => `<div class="detail-row"><strong>${e(fact.label)} · ${e(detected(fact))}</strong>
               ${fact.condition ? `<small>${e(fact.condition)}</small>` : ""}${sourceEvidence(fact)}</div>`).join("")}
@@ -152,36 +152,6 @@
       } finally {
         link.disabled = false;
       }
-    });
-
-    sources.addEventListener("click", event => {
-      const button = event.target.closest("[data-review-source]");
-      if (!button) return;
-      const source = state.sources.find(item => item.id === button.dataset.reviewSource);
-      const facts = Object.values(source.facts).filter(fact => fact.patch);
-      show("核对并写入档案", `<p><strong>${e(label)}</strong> · ${e(source.document)}</p>
-        <p>按原页逐条勾选。同一字段只选一条。选择与现值不同的候选会更新档案，旧值留在历史记录里。</p>
-        ${facts.length ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>采用</th><th>字段</th><th>原档案值</th><th>识别值</th><th>原页证据</th></tr></thead>
-          <tbody>${facts.map(fact => {
-            const manual = state.manual_fields.includes(fact.field);
-            const adopted = state.adopted[fact.field];
-            const current = adopted?.source_id === source.id && adopted.fact_id === fact.id;
-            return `<tr><td>${manual ? "已有人工值" : current ? "已写入" :
-              `<input type="checkbox" name="fact_id" value="${e(fact.id)}" aria-label="采用 ${e(fact.label)} ${e(detected(fact))}">`}</td>
-              <td>${e(fact.label)}</td><td>${e(formatted(state.current[fact.field], fact.field))}</td>
-              <td>${e(detected(fact))}${fact.condition ? `<br><small>${e(fact.condition)}</small>` : ""}</td><td>${sourceEvidence(fact)}</td></tr>`;
-          }).join("")}</tbody></table></div>
-          <label>核对人<input name="actor" required maxlength="100" autocomplete="off"></label>
-          <label>采用依据<textarea name="reason" required maxlength="500"></textarea></label>
-          <label><input type="checkbox" name="source_reviewed" required> 我已核对原页、数值及适用范围</label>` :
-          "<p>这组候选暂无可写入的静态字段，可返回查看全部候选和原页。</p>"}`, "确认写入选中字段");
-      submit.disabled = !form.querySelector("[name=fact_id]");
-      submission(data => request("adopt", { source_id: source.id, revision: state.revision,
-        actor: data.get("actor"), reason: data.get("reason"), source_reviewed: data.get("source_reviewed") === "on", fact_ids: data.getAll("fact_id") }),
-      async result => {
-        try { await refresh(`已写入 ${result.updated} 项，档案已更新。`); }
-        catch (err) { message.textContent = `已保存。刷新档案失败，请重新打开。 ${err.message}`; }
-      });
     });
 
     requestJson(`${endpoint}?${new URLSearchParams({ slope_id: slope.id })}`).then(result => {

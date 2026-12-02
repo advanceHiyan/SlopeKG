@@ -220,7 +220,7 @@ async function dataStatusPage() {
   const rows = interfaces.interfaces || [];
   document.querySelector("#statusMetrics").innerHTML = [
     metric(summary.slopes || 0, "候选边坡"),
-    metric(percent(summary.average_risk_data_completeness), "平均完整度"),
+    metric(percent(summary.average_risk_data_completeness), "历史图谱平均完整度"),
     metric(rows.filter((row) => row.status.startsWith("implemented")).length, "已实现/样例接口"),
     metric(rows.filter((row) => !row.status.startsWith("implemented")).length, "待接入/待确认接口"),
   ].join("");

@@ -168,6 +168,8 @@ INTERFACES: list[dict[str, Any]] = [
     {"path": "/api/slopes", "method": "GET", "status": "implemented", "domain": "slope", "description": "边坡列表及当前基础档案"},
     {"path": "/api/slopes/{slope_id}", "method": "GET", "status": "implemented", "domain": "slope", "description": "单边坡、邻接节点、关系和证据"},
     {"path": "/api/slope-library", "method": "GET/POST", "status": "implemented", "domain": "slope", "description": "识别来源入库、边坡资料归属核对、原件与候选版本查询"},
+    {"path": "/api/slope-library/identity", "method": "GET/POST", "status": "implemented", "domain": "slope", "description": "维护永久边坡身份；支持无 PDF 的现场边坡建档"},
+    {"path": "/api/slope-library/attributes", "method": "GET/POST", "status": "implemented", "domain": "slope", "description": "字典驱动属性候选、原文和现场补录、独立版本与人工核对；采用投影供新研判引用"},
     {"path": "/api/dossier-recognition", "method": "GET/POST", "status": "implemented", "domain": "slope", "description": "查询、关联智能识别资料，核对原页后写入所选静态字段"},
     {"path": "/api/manual/schema", "method": "GET", "status": "implemented", "domain": "manual", "description": "人工补录字段、规则字段及可执行运算符白名单"},
     {"path": "/api/manual/slopes/{slope_id}", "method": "GET/POST/DELETE", "status": "implemented", "domain": "manual", "description": "查询、保存或撤销单边坡人工补录；人工层独立于PDF自动结果"},
@@ -225,7 +227,9 @@ def schema_payload() -> dict[str, Any]:
 
 
 def attribute_dictionary_payload() -> dict[str, Any]:
-    return json.loads(ATTRIBUTE_DICTIONARY_FILE.read_text(encoding="utf-8"))
+    from .attribute_contract import compile_dictionary
+    dictionary = json.loads(ATTRIBUTE_DICTIONARY_FILE.read_text(encoding="utf-8"))
+    return {**dictionary, "compiled_contract": compile_dictionary(dictionary)}
 
 
 def interface_payload() -> dict[str, Any]:

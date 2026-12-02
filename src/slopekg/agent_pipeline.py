@@ -49,6 +49,20 @@ def validate_outputs(workspace, manifest, tool_calls=()):
     ids = [o.get('id') for o in objects if isinstance(o, dict)]
     fact_ids = [f.get('id') for f in facts if isinstance(f, dict)]
     library_workflow = manifest.get('workflow') == 'recognition_to_library'
+    attribute_contract = None
+    contract_path = workspace / 'attribute-contract.json'
+    if contract_path.is_file():
+        try:
+            attribute_contract = load(contract_path)
+            if manifest.get('attribute_contract_sha256') != sha(contract_path):
+                raise ValueError('Attribute contract fingerprint mismatch')
+            if (not isinstance(attribute_contract, dict) or not isinstance(attribute_contract.get('fields'), list)
+                    or any(not isinstance(f, dict) or not isinstance(f.get('code'), str)
+                           or type(f.get('selectable')) is not bool for f in attribute_contract['fields'])):
+                raise ValueError('Invalid attribute field descriptions')
+        except (OSError, ValueError, TypeError) as exc:
+            attribute_contract = None
+            errors.append('Invalid attribute contract: ' + str(exc))
     if (not objects and not library_workflow) or len(ids) != len(objects) or any(not isinstance(i, str) or not i for i in ids) or len(set(ids)) != len(ids):
         errors.append('Missing or duplicate object IDs')
     if (not facts and not library_workflow) or len(fact_ids) != len(facts) or any(not isinstance(i, str) or not i for i in fact_ids) or len(set(fact_ids)) != len(fact_ids):
@@ -72,6 +86,9 @@ def validate_outputs(workspace, manifest, tool_calls=()):
             if not valid_ref(target): errors.append('Invalid relation target: '+str(obj.get('id')))
     for f in facts:
         if not isinstance(f, dict): continue
+        if attribute_contract is not None:
+            from .attribute_contract import recognition_metadata
+            f.update(recognition_metadata(f, attribute_contract))
         if required-set(f): errors.append('Missing fact fields: '+str(f.get('id')))
         if not valid_ref(f.get('object')) or (f.get('parent_object') and not valid_ref(f['parent_object'])):
             errors.append('Unknown fact object: '+str(f.get('id')))
@@ -187,7 +204,12 @@ class AgentPipeline:
         if len({d['document_id'] for d in manifest['documents']}) != len(manifest['documents']):
             raise ValueError('Duplicate input document')
         from .recognition_scope import IMAGE_POLICY
+        from .attribute_contract import recognition_contract
+        attributes = recognition_contract(self.paths)
+        dump(workspace/'attribute-contract.json', attributes)
         manifest.update(workflow='recognition_to_library', image_policy=IMAGE_POLICY)
+        manifest['attribute_contract_sha256'] = sha(workspace/'attribute-contract.json')
+        manifest['attribute_contract'] = {k: attributes[k] for k in ('version', 'dictionary_version', 'fingerprint')}
         dump(workspace/'manifest.json',manifest)
         for name in ('outputs','scratch'): (workspace/name).mkdir(exist_ok=True)
         return manifest
@@ -251,6 +273,8 @@ class AgentPipeline:
                 'path':d.get('source_path'), 'source_document_id':d.get('source_document_id'),
                 'selection':{'selected_pages':d['selected_physical_pages'],'source_pages':d['original_page_count']},
                 'source_sha256':d['original_source_sha256'],'status':'prepared','facts':[],'objects':[]} for d in manifest['documents']]
+            if manifest.get('attribute_contract'):
+                result['attribute_contract'] = manifest['attribute_contract']
             result['summary']={'documents':len(manifest['documents']),'pages':sum(len(d['selected_physical_pages']) for d in manifest['documents']),
                                'facts':0,'objects':0,'calls':0,'pending':0}
             dump(control/'protocol.json',{'version':VERSION,'system_prompt':SYSTEM,'task_prompt':task_prompt,

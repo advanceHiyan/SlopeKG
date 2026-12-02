@@ -49,6 +49,7 @@ function setup(t, page, suffix = '', custom = () => undefined, storage = {}) {
   };
   window.eval(read('api.js'));
   window.eval(read('rule-reading.js'));
+  window.eval(read('evidence-scope.js'));
   window.eval(read(page === 'rules.html' ? 'assessment-rules.js' : 'assessment-hybrid.js'));
   const find = selector => document.querySelector(selector);
   const set = (selector, value) => { const el = find(selector); assert.ok(el, selector); if (el.type === 'checkbox') el.checked = value; else el.value = value; el.dispatchEvent(new window.Event('change', { bubbles: true })); };
@@ -128,7 +129,7 @@ test('选定证据与规则冻结后运行，显示引用并将追问绑定到�
   assert.equal(runs, 1); assert.equal(polls, 1);
   assert.equal(ui.find('#haResults script'), null);
   assert.match(ui.find('.ha-result-summary').textContent, /<script>/);
-  assert.equal(ui.find('.ha-judgment > strong').textContent, '待核查迹象');
+  assert.equal(ui.find('.ha-judgment > strong').textContent, '待核查迹象 · 模型候选，待核对');
   assert.equal(ui.find('.ha-judgment > details').open, false);
   assert.match(ui.find('.ha-judgment > details').textContent, /有后缘裂缝记录/);
   assert.equal(ui.find('.ha-support').open, false);
@@ -354,7 +355,7 @@ test('逐条件未命中显示证据和正确复核用语，不虚构缺项或�
   await waitFor(() => ui.find('.ha-condition-checks'));
   assert.equal(ui.find('.ha-result h2').textContent, '所核条件未命中');
   assert.equal(ui.find('.ha-review-form [name=decision] option[value=agree]').textContent, '同意本次未命中');
-  assert.match(ui.find('.ha-condition-checks').textContent, /形变范围 · 不满足/);
+  assert.match(ui.find('.ha-condition-checks').textContent, /形变范围 · 模型建议：不满足/);
   assert.match(ui.find('.ha-condition-checks').textContent, /可回看原页/);
   assert.equal(ui.find('.ha-condition-checks blockquote img'), null);
   assert.doesNotMatch(ui.find('.ha-result').textContent, /本次还缺什么/);
@@ -566,4 +567,63 @@ test('编辑中的规则阅读链接保留当前边坡、评价和返回编辑�
   assert.equal(back.searchParams.get('slope_id'), 's1');
   assert.equal(back.searchParams.get('hybrid_case'), 'c1');
   assert.equal(back.searchParams.get('editing'), '1');
+});
+
+
+test('v2 原文范围按月保留，评价日期不能替代观测日期，刷新草稿需重新核对', async t => {
+  const ui=setup(t,'slope-assessment.html','?slope_id=s1',req=>req.operation==='hybrid-create'?caseData():undefined);
+  await waitFor(()=>ui.find('#haCreateForm'));fillScope(ui);
+  ui.set('[name=haEvidence][value=e1]',true);ui.set('[name=haRule][value=r1]',true);
+  const range='[data-range-evidence=e1]';
+  ui.set(range+' [name="evidence_0.report_time.precision"]','month');
+  ui.set(range+' [name="evidence_0.report_time.start"]','2021-04');
+  ui.set(range+' [name="evidence_0.report_time.raw"]','2021年4月');
+  ui.set(range+' [data-scope-confirmed]',true);ui.set('#haCreateForm [name=reviewed]',true);
+  ui.click('[data-action=create-only]');await waitFor(()=>ui.requests.some(r=>r.operation==='hybrid-create'));
+  const body=ui.requests.find(r=>r.operation==='hybrid-create').body;
+  assert.equal(body.evidence_annotations.e1.fact_scope.report_time.start,'2021-04');
+  assert.equal(body.evidence_annotations.e1.fact_scope.observation_time.precision,'unknown');
+  assert.equal(body.evidence_annotations.e1.fact_scope.observation_time.start,null);
+  assert.equal(body.time.start,'2026-11-01');
+});
+
+test('v2 现场证据显示真实来源，不渲染伪造 PDF 页，采用范围需回档案修改', async t => {
+  const e={...evidence,evidence_id:'field1',source_kind:'field_observation',attribute_record_id:'ar1',attribute_revision:2,
+    source:{kind:'field_observation',observer:'现场员',observed_at:'2026-11-20',recorded_by:'录入员'},
+    quote:'模拟现场原始描述',fact_scope:{subject:{part_raw:'坡脚'},observation_time:{raw:'2026-11-20',start:'2026-11-20',precision:'day'}}};
+  for(const k of ['source_hash','page','pdf_url','image_url','document','label'])delete e[k];
+  const ui=setup(t,'slope-assessment.html','?slope_id=s1',req=>req.operation==='library-sources'?{...sources,evidence:[e]}:undefined);
+  await waitFor(()=>ui.find('#haCreateForm'));
+  const card=ui.find('[data-evidence-index="0"]');
+  assert.match(card.textContent,/人工现场记录/);assert.match(card.textContent,/现场员/);assert.match(card.textContent,/录入员/);
+  assert.doesNotMatch(card.textContent,/第 .* 页|undefined/);assert.equal(card.querySelector('[data-range-evidence]'),null);
+  assert.ok(card.querySelector('a[href$="#attributes"]'));
+});
+
+test('v2 逐项复核提交独立意见，缺项只表述本次证据范围', async t => {
+  const result=completed();result.assessment.judgments[0].basis_kind='interpretation';
+  result.assessment.missing=[{rule_id:'r1',item:'多期观测日期',reason:'当前选证不足'}];
+  result.review_items=[{item_id:'judgment:0',kind:'judgment',title:'待核查迹象',basis_kind:'interpretation',reason:'待核对',support:result.assessment.support},
+    {item_id:'missing:0',kind:'missing',title:'本次选定证据未提供：多期观测日期'}];
+  const data=caseData({results:[result]});data.case.packet.protocol_version='slopekg.hybrid-evidence/2';
+  const ui=setup(t,'slope-assessment.html','?hybrid_case=c1',req=>req.operation==='hybrid-case'?data:req.operation==='hybrid-review'?{saved:true}:undefined);
+  await waitFor(()=>ui.find('[data-review-item="judgment:0"]'));
+  assert.match(ui.find('#haResults').textContent,/本次选定证据未提供：多期观测日期/);
+  assert.doesNotMatch(ui.find('#haResults').textContent,/\{"rule_id"/);
+  ui.set('.ha-review-form [name=decision]','disagree');ui.set('.ha-review-form [name=actor]','核对员');ui.set('.ha-review-form [name=reason]','逐项核对');
+  ui.set('[data-review-item="judgment:0"] [data-item-decision]','reject');ui.set('[data-review-item="judgment:0"] [data-item-reason]','原文不足以支持解释');
+  ui.submit('.ha-review-form');await waitFor(()=>ui.requests.some(r=>r.operation==='hybrid-review'));
+  assert.deepEqual(ui.requests.find(r=>r.operation==='hybrid-review').body.items,[{item_id:'judgment:0',decision:'reject',reason:'原文不足以支持解释'}]);
+  assert.ok(ui.find('a[href$="#attributes"]'));
+});
+
+test('历史协议只读不冒充来源变化，保留原结果且可重新选证', async t => {
+  const data=caseData({results:[completed()],read_only:true,read_only_reason:'历史证据协议，原结果保留'});
+  const ui=setup(t,'slope-assessment.html','?hybrid_case=c1',req=>req.operation==='hybrid-case'?data:undefined);
+  await waitFor(()=>ui.find('[data-action=run]'));
+  assert.equal(ui.find('[data-action=run]').disabled,true);assert.equal(ui.find('.ha-review-form'),null);
+  assert.match(ui.find('#haCase').textContent,/历史评价只读/);
+  assert.doesNotMatch(ui.find('#haCase').textContent,/本次快照已有变化/);
+  ui.click('[data-action=new-version]');await waitFor(()=>ui.find('#haCreateForm')&&!ui.find('#haCreateForm').closest('section').hidden);
+  assert.equal(ui.requests.some(r=>r.operation==='hybrid-run'),false);
 });

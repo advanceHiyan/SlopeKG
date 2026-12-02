@@ -21,6 +21,8 @@ test('source dossiers preserve candidate scope, confirm related objects, and sur
   const detail=()=>({slope:slope(),sources:[source('b1'),source('b2')]});
   await page.route('**/*',async route=>{
     const req=route.request(),url=new URL(req.url());
+    if(url.pathname==='/api/attribute-dictionary')return route.fulfill({json:{compiled_contract:{version:'test',fields:[]}}});
+    if(url.pathname==='/api/slope-library/attributes')return route.fulfill({json:{version:'v1',records:[],candidates:[],legacy:[],sources:[]}});
     if(url.pathname==='/api/slope-library/identity')return route.fulfill({json:{
       binding:source('b1'),source:{attributes:{},conflicts:[],label:'示例边坡'},related:[source('b1'),source('b2')],
       candidates:[{slope_id:'s1',name:'示例边坡',revision:0,attributes:{},reasons:['名称一致'],conflicts:[]}]}});
@@ -57,6 +59,8 @@ test('unassigned material is saved before review and a master is created only af
   const detail=()=>({slope:created?slope():null,sources:[source()],identity:created?{slope_id:'permanent-id',attributes,revision:1,reviewed:true,history:[]}:null});
   await page.route('**/*',async route=>{
     const req=route.request(),url=new URL(req.url());
+    if(url.pathname==='/api/attribute-dictionary')return route.fulfill({json:{compiled_contract:{version:'test',fields:[]}}});
+    if(url.pathname==='/api/slope-library/attributes')return route.fulfill({json:{version:'v1',records:[],candidates:[],legacy:[],sources:[]}});
     if(url.pathname==='/api/slope-library/identity')return route.fulfill({json:{binding:source(),source:{attributes:{route_code:'G209',side:'左侧',start_station_m:1000,end_station_m:1100},conflicts:[]},related:[source()],candidates:[]}});
     if(url.pathname==='/api/slope-library'){
       if(req.method()==='POST'){
