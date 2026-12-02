@@ -18,7 +18,7 @@ OUT = ROOT / "output" / "demo"
 
 SURVEY_PDF = RAW / "G209-2388.976-2435.900-其他文件-185255.pdf"
 DESIGN_PDF = RAW / "G209-2388.976-2435.900-施工图设计文件-185203.pdf"
-STANDARD_PDF = RAW / "2021地质灾害评估规范.pdf"
+STANDARD_PDF = RAW / "02_规则来源" / "地质灾害危险性评估规范-国标.pdf"
 
 
 def normalize_stake(value: str) -> str:

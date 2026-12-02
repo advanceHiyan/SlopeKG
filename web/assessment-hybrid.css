@@ -15,3 +15,22 @@
 .ha-result+.ha-result{margin-top:1rem}.ha-source{font-size:.9rem}.ha-editor{border-top:2px solid #7eabc9;padding-top:1rem}.assessment-legacy{margin-top:2rem;border-top:1px solid #ccd7e0;padding-top:1rem}.assessment-legacy>summary{cursor:pointer;margin-bottom:1rem;color:#52667b}.ha-notes{padding-left:1.3rem;line-height:1.8}.ha-review{border-top:1px solid var(--ha-border);padding-top:.8rem}.assessment-app button:disabled{opacity:.55;cursor:wait}.assessment-app .ha-count{font-weight:400;color:var(--ha-muted)}
 @media(max-width:850px){.ha-grid,.ha-rules-layout{grid-template-columns:1fr}.ha-card{padding:.9rem}.ha-list{max-height:23rem}}
 .ha-slice-editor{grid-column:1/-1;min-width:0;border:1px solid var(--ha-border);border-radius:8px;padding:.8rem}.ha-table-scroll{max-width:100%;overflow-x:auto;margin:.8rem 0}.ha-table-scroll table{border-collapse:collapse;width:100%;font-size:.9rem}.ha-table-scroll th,.ha-table-scroll td{border:1px solid var(--ha-border);padding:.5rem;text-align:left}.ha-table-scroll th{background:#f1f5f8}.ha-table-scroll th small{display:block;font-weight:400}.ha-slice-editor input{min-width:7rem!important}.ha-slice-editor th{min-width:7rem}.ha-condition-status{font-weight:600}.ha-condition-checks{border-top:1px solid var(--ha-border);margin-top:1rem}.ha-condition-checks article{padding:.6rem 0}.ha-condition-checks h4{margin:.35rem 0}
+.ha-steps{display:flex;flex-wrap:wrap;gap:.6rem;padding:.8rem 0;border-bottom:1px solid var(--ha-border)}
+.ha-steps a{padding:.55rem .85rem;border-radius:8px;background:#edf5fa;text-decoration:none;font-weight:600}
+.ha-step{padding:1rem 0;border-bottom:1px solid var(--ha-border);scroll-margin-top:1rem}
+.ha-step>h3{font-size:1.18rem}.ha-filter-grid{display:grid;grid-template-columns:2fr 1fr 1fr;gap:.8rem;align-items:end}
+.ha-warning{padding:.8rem 1rem;background:#fff8e9;border-left:3px solid #b38328;border-radius:4px;line-height:1.7}
+.ha-evidence-list{max-height:38rem;overflow:auto;overscroll-behavior:contain;border:1px solid var(--ha-border);border-radius:8px;padding:0 .8rem}
+.ha-evidence-list .ha-item{padding:1rem .3rem}.ha-rule-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.8rem;max-height:42rem;overflow:auto;padding:.3rem;align-items:start}
+.ha-rule-cards>.ha-item{border:1px solid var(--ha-border);border-radius:8px;padding:1rem;min-width:0}.ha-rule-cards>.ha-item:has(input:checked){border-color:#2779b2;background:#f4f9fd}
+.ha-rule-output{color:#42586e;font-size:.94rem}.ha-selection-footer{position:sticky;bottom:0;background:#fff;border-top:2px solid #94b7d0;padding:1rem .2rem;z-index:2;box-shadow:0 -5px 16px #2033480a}
+.ha-selection-footer .ha-toolbar{margin:.65rem 0 0}.ha-selection-footer strong{display:block}.ha-preserve{white-space:pre-wrap}
+.ha-case-overview{background:#edf5fa;border-radius:8px;padding:1rem 1.2rem;margin-bottom:1.2rem}.ha-case-overview h3{margin:.3rem 0;font-size:1.3rem}
+.ha-eyebrow{font-size:.85rem;font-weight:600;color:#52667b;margin:0}.ha-job-progress{position:sticky;top:.5rem;z-index:3;border:1px solid #94b7d0;margin-bottom:1rem;box-shadow:0 3px 12px #20334818}
+.ha-judgment{background:#edf5fa;padding:1rem;border-radius:8px;margin:.75rem 0}.ha-judgment>strong{font-size:1.4rem;color:#214e6f}
+.ha-next-actions{padding:1rem;background:#fff8e9;border-radius:8px;margin:1rem 0}.ha-next-actions .button{margin:.3rem .3rem .3rem 0}
+.ha-rule-clauses{list-style:none;padding:0;margin:.7rem 0;line-height:1.85}.ha-rule-clauses li{padding:.65rem .8rem;background:#f5f8fb;border-radius:6px;margin:.5rem 0;overflow-wrap:anywhere}
+.ha-rule-note{background:#f1f5f8;padding:.8rem 1rem;border-radius:6px}.ha-rule-table table{min-width:480px}.ha-rule-table td{vertical-align:top;line-height:1.8;min-width:8rem}.ha-rule-table th{vertical-align:top}.ha-rule-table caption{font-weight:600;text-align:left;padding:.5rem 0}
+.ha-rule-maintenance{border-top:1px solid var(--ha-border);padding-top:.8rem;margin-top:1.4rem!important}.ha-rule-sources{border-top:1px solid var(--ha-border);padding-top:.8rem}
+.assessment-app :focus-visible{outline:3px solid #3a82b8;outline-offset:3px}.assessment-app button:disabled{cursor:not-allowed}
+@media(max-width:850px){.ha-rule-cards{grid-template-columns:1fr}.ha-filter-grid{grid-template-columns:1fr 1fr}.ha-filter-grid>label:first-child{grid-column:1/-1}.ha-selection-footer{padding:.8rem .1rem}.ha-selection-footer .button{white-space:normal}.ha-steps a{font-size:.9rem}.ha-rule-table table{font-size:.85rem}.ha-evidence-list{max-height:30rem}}

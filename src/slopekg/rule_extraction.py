@@ -36,12 +36,12 @@ RULE_SOURCE_PROFILES: list[dict[str, Any]] = [
     {
         "pattern": "地质灾害危险性评估规范-国标.pdf",
         "code": "GB/T 40112-2021",
-        "title": "地质灾害危险性评估规范（辅助文本版本）",
+        "title": "地质灾害危险性评估规范",
         "authority": "国家标准",
-        "source_type": "duplicate_reference",
-        "priority": "supporting",
-        "target_pages": [],
-        "topics": ["重复版本核对"],
+        "source_type": "official_standard",
+        "priority": "primary",
+        "target_pages": [*range(8, 13), *range(27, 33)],
+        "topics": ["发育程度", "危害程度", "易发性", "危险性分级矩阵"],
     },
     {
         "pattern": "公路滑坡防治设计规范",
