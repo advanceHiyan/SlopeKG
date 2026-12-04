@@ -163,6 +163,15 @@ def normalize_objects(doc):
             'kind': '', 'parent': fact.get('parent_subject', fact.get('parent_object', '')),
             'object': {}, 'facts': [], 'issues': []})
         issues = []
+        issue_labels = {'repeat_identity_requires_review': '重复记录的关联关系待核对',
+                        'possible_conflict': '同一指标存在不同值，需核对范围与来源',
+                        'attribute_mapping_conflict': '字段分类存在分歧，需核对原文含义',
+                        'self_parent': '对象不能属于自身', 'parent_cycle': '对象的上下级关系存在循环'}
+        issues.extend(issue_labels.get(str(issue), str(issue)) for issue in fact.get('quality_issues', []) if issue)
+        if fact.get('review_disposition') == 'deferred':
+            issues.append('人工核对后暂不采用；原文和核对记录保留')
+        if fact.get('validation_status') == 'quarantined':
+            issues.extend(fact.get('validation_errors') or ['候选结构未通过核验'])
         if fact.get('document_id', doc['id']) != doc['id']:
             issues.append('候选标记的来源文件与当前文件不同')
         evidence = _evidence(fact)
@@ -313,7 +322,8 @@ def _ingest_document(paths, run, doc, route, run_id):
                 if type(page) is not int or page not in selected or not 1 <= page <= page_count:
                     fact['issues'].append('证据页码不在本次识别范围内')
             fact_id = fact['raw'].get('id')
-            if fact_id and any(str(error).endswith(': '+str(fact_id)) for error in run.get('errors', [])):
+            effective_errors = run.get('candidate_review', {}).get('validation', {}).get('errors', run.get('errors', []))
+            if fact_id and any(str(error).endswith(': '+str(fact_id)) for error in effective_errors):
                 fact['issues'].append('原任务已记录这条候选的交付校验错误')
             if fact['raw'].get('role') == 'figure':
                 fact['issues'].append('图内信息仅归档，不作为识别事实采用')
@@ -325,7 +335,8 @@ def _ingest_document(paths, run, doc, route, run_id):
         'selection': doc.get('selection', {}), 'selected_pages': doc.get('selected_pages', []),
         'errors': [*run.get('errors', []), *doc.get('errors', [])], 'coverage': doc.get('coverage', {}),
         'objects': objects, 'figures': assets,
-        'image_policy': run.get('image_policy', 'historical_unspecified')}
+        'image_policy': run.get('image_policy', 'historical_unspecified'),
+        'candidate_review': run.get('candidate_review')}
     snapshot_id = digest(payload)
     target = folder(paths) / 'sources' / (sha+'.pdf')
     target.parent.mkdir(parents=True, exist_ok=True)

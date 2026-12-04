@@ -62,11 +62,59 @@
       .replace(/^Fact\/evidence document mismatch:/, '原文引用属于另一份 PDF：')
       .replace(/^Unknown fact role:/, '事实类别未通过校验：');
   }
+  function reviewPanel() {
+    if (!current.run_id || active(current.processing_status)) return '';
+    const review=current.candidate_review, check=review?.validation;
+    return `<section class="assessment-handoff"><h3>候选归属核对${review?.revision ? ` · 版本 ${review.revision}` : ''}</h3>
+      <p>${check ? check.valid ? `本地校验通过；${check.deferred||0} 条暂不采用。原识别状态和记录保持不变。` : '更正已保存，仍有校验问题需要处理。' : '可逐条核对原页、更正所属对象；无法确认的记录可标为暂不采用。'}</p>
+      ${current.handoff_ready ? '<button data-intake>继续交接已核对版本（不重新识别）</button>' : ''}
+      ${check&&!check.valid?`<p>${ownershipIds(check.errors).map(id=>`<button data-review-fact="${esc(id)}">定位并处理 ${esc(id)}</button>`).join(' ')}</p>`:''}
+      ${review?.revision ? `<details><summary>核对记录与原始问题</summary>${review.history.map(h=>`<p>版本 ${h.revision} · ${esc(h.reviewer)} · ${esc(h.reason)}</p>`).join('')}
+      <p>${(review.original_errors||[]).map(errorLabel).map(esc).join('<br>')}</p></details>` : ''}</section>`;
+  }
+  async function reviewFact(id) {
+    clearTimeout(timer);
+    const ownerRun=runId;
+    try {
+      const [review, rows] = await Promise.all([
+        getJson('/api/agent-recognition/corrections?'+new URLSearchParams({run:ownerRun})), conflictRows(ownerRun,[id])]);
+      const row=rows[0];if(!row)throw Error('候选已变化，请刷新后重试');
+      const fact=row.record, spans=Array.isArray(fact.evidence)?fact.evidence:[fact.evidence];
+      const groups=[];
+      spans.forEach((span,index)=>{if(!span)return;const doc=span.document_id||row.document_id;
+        let group=groups.find(g=>g.doc===doc);if(!group){group={doc,indices:[]};groups.push(group);}group.indices.push(index);});
+      $('detailTitle').textContent='核对归属 · '+id;
+      $('detailBody').innerHTML=`<form id="candidateReviewForm"><p>原文引句和页码保持原样；保存后进行本地校验，不调用模型。</p>
+        <label class="field-label">处理方式<select name="action"><option value="assign">更正所属对象${groups.length>1?'，按原件拆分':''}</option><option value="defer">暂不能确认，保留但不采用</option></select></label>
+        ${groups.map((group,index)=>{const doc=review.documents.find(d=>d.id===group.doc),objects=review.objects.filter(o=>o.document_id===group.doc);
+          return `<fieldset data-review-part="${index}"><legend>${esc(doc?.name||group.doc)}</legend>
+            ${group.indices.map(i=>`<blockquote>${esc(spans[i].quote)}</blockquote><p>物理第 ${esc(spans[i].physical_page)} 页 · ${esc(spans[i].locator)}</p>`).join('')}
+            <label class="field-label">所属对象<select name="object-${index}"><option value="">请选择原件中的对象</option>${objects.map(o=>`<option value="${esc(o.id)}" ${o.id===fact.object?'selected':''}>${esc(o.name||o.id)}</option>`).join('')}</select></label>
+            ${groups.length>1?`<label class="field-label">本份原件支持的指标<input name="field-${index}" value="${esc(fact.field)}"></label><label class="field-label">本份原件支持的值<textarea name="value-${index}" rows="2">${esc(fact.value)}</textarea></label>`:''}</fieldset>`;}).join('')}
+        <label class="field-label">核对人<input name="reviewer" required></label>
+        <label class="field-label">更正依据 / 暂不采用的原因<textarea name="reason" required rows="2"></textarea></label>
+        <p role="status" id="candidateReviewStatus"></p><button type="submit" class="primary">保存更正并校验</button></form>`;
+      if(!$('detailDialog').open)$('detailDialog').showModal();
+      const form=$('candidateReviewForm');
+      form.elements.action.onchange=()=>form.querySelectorAll('fieldset').forEach(f=>f.disabled=form.elements.action.value==='defer');
+      form.onsubmit=async event=>{event.preventDefault();const button=form.querySelector('[type=submit]');button.disabled=true;
+        try {const action=form.elements.action.value;
+          const change={fact_id:id,action};
+          if(action==='assign')change.parts=groups.map((g,i)=>({evidence_indices:g.indices,object:form.elements['object-'+i].value,parent_object:'',
+            ...(groups.length>1?{field:form.elements['field-'+i].value,value:form.elements['value-'+i].value}:{})}));
+          const saved=await requestJson('/api/agent-recognition/corrections',{method:'POST',body:{run_id:ownerRun,
+            expected_revision:review.revision,reviewer:form.elements.reviewer.value,reason:form.elements.reason.value,changes:[change]}});
+          $('detailBody').innerHTML=`<p role="status">已保存核对版本 ${saved.revision}。${saved.validation.valid?'本地校验通过，可以继续交接。':'仍有问题需处理，原始记录已保留。'}</p>
+            ${saved.validation.errors.length?`<ul>${saved.validation.errors.map(e=>`<li>${esc(errorLabel(e))}</li>`).join('')}</ul>`:''}<button data-close-review>返回候选列表</button>`;
+          $('detailBody').querySelector('[data-close-review]').onclick=()=>$('detailDialog').close();
+          await refresh();
+        }catch(e){$('candidateReviewStatus').textContent=e.message;button.disabled=false;}};
+    }catch(e){error(e.message);refresh();}
+  }
   function libraryHTML(){return `<section class="assessment-handoff"><h3>识别结果 → 边坡资料库</h3><p>识别完成后先保存原件、候选事实和图片，再按实际边坡核对归属。</p>${dossierLink()}<p class="small muted">资料库保留不同来源和识别版本。字段值仍待核对，图片仅归档；扫描表的文字、勾选项和数值继续识别。</p>${recoveryAction()}</section>`;}
   function ownershipIds(errors) {
-    const prefix = 'Fact/object document mismatch: ';
-    return [...new Set(errors.filter(item => typeof item === 'string' && item.startsWith(prefix))
-      .map(item => item.slice(prefix.length)))];
+    return [...new Set(errors.filter(item => typeof item === 'string')
+      .map(item => /^(?:Fact\/object document mismatch|Fact\/evidence document mismatch|Unknown fact object|Invalid evidence): (.+)$/.exec(item)?.[1]).filter(Boolean))];
   }
 
   async function conflictRows(run, ids) {
@@ -91,11 +139,17 @@
         return `<blockquote>${esc(span.quote)}</blockquote>${page ? `<button data-source="${esc(page.path)}" data-quote="${esc(span.quote)}">核对原页 · ${esc(page.name)} 第 ${esc(page.page)} 页</button>` : '原页定位待核对'}`;
       }).join('');
       return `<article class="record-card"><strong>${esc(record.field)} · ${esc(record.id)}</strong>
-        <p>当前归到：${esc(record.object_name || record.object)}</p>${evidence}</article>`;
+        <p>当前归到：${esc(record.object_name || record.object)}</p>${evidence}<p><button data-review-fact="${esc(record.id)}">更正归属 / 暂不采用</button></p></article>`;
     }).join('');
   }
 
   function assessmentHTML(){
+    if(current.handoff_ready && current.workflow!=='recognition_to_library') {
+      const cases=current.assessment?.cases||[];
+      return `<section class="assessment-handoff"><h3>${cases.length?'已有待复核预评估':current.assessment?.error?'未形成评估：评估输入需重新核对':'候选归属已核对，等待评估交接'}</h3>
+        ${cases.map(c=>`<p><a href="${esc(assessmentUrl(c.url))}">${esc(c.label)} · 查看预评估</a></p>`).join('')}
+        ${current.assessment?.error?`<p>${esc(current.assessment.error)}</p><p>识别事实已保留；打开资料库核对评估所需的对象与证据。</p>`:''}${dossierLink()}</section>`;
+    }
     if(current.workflow==='recognition_to_library') {
       const running = active(current.processing_status);
       return `<section class="assessment-handoff"><h3>${running ? '正在识别，尚无研判结果' : '按边坡查看研判结果'}</h3>
@@ -180,7 +234,12 @@
           (v.document_id||document_id)===page.document_id).map(v=>v.quote).filter(Boolean).join('\n');
         return `<button data-source="${esc(p)}" data-quote="${esc(excerpts)}">核对原文 · ${esc(page.name)} 第 ${esc(page.page)} 页</button>`;
       }).join('');
-      return `<article class="record-card"><h3>${esc(title)}</h3><p class="muted">${esc(r.condition||r.error||'')} ${r.status==='pending'?'· 待核候选':''}</p>${quote?`<blockquote class="fact-quote">${esc(quote)}</blockquote>`:''}<details><summary>完整字段、归属与证据</summary><pre>${esc(JSON.stringify(r,null,2))}</pre></details><div class="record-links">${sourceButtons}</div></article>`;
+      return `<article class="record-card"><h3>${esc(title)}</h3><p class="muted">${esc(r.condition||r.error||'')} ${r.status==='pending'?'· 待核候选':''}</p>
+        ${r.review_disposition==='deferred'?'<p>人工核对后暂不采用，原文保留。</p>':''}
+        ${r.attribute_mapping_review?`<p>字典对应${r.attribute_mapping_review==='conflict'?'有分歧':'待核对'}；合法编码不代表含义已确认。</p>`:''}
+        ${r.validation_errors?.length?`<p>${r.validation_errors.map(errorLabel).map(esc).join('<br>')}</p>`:''}
+        ${quote?`<blockquote class="fact-quote">${esc(quote)}</blockquote>`:''}<details><summary>完整字段、归属与证据</summary><pre>${esc(JSON.stringify(r,null,2))}</pre></details><div class="record-links">${sourceButtons}
+        ${tab==='results'&&resultStage==='facts'&&r.id&&!active(current.processing_status)?`<button data-review-fact="${esc(r.id)}">更正归属 / 暂不采用</button>`:''}</div></article>`;
     }).join('')||'<p class="muted">当前没有记录。运行中的产物可以先在右侧生成文件查看。</p>';
     return controls+(tab==='results'?dossierLink():'')+records+`<div class="pagination"><button data-page="${Math.max(0,offset-30)}" ${offset===0?'disabled':''}>上一页</button><span>${current.count?offset+1:0}–${Math.min(offset+30,current.count||0)} / ${current.count||0}</span><button data-page="${offset+30}" ${offset+30>=(current.count||0)?'disabled':''}>下一页</button></div>`;
   }
@@ -189,7 +248,7 @@
     $('runStatus').textContent=draft?'新任务':stateNames[current.processing_status]||'新任务';$('runStatus').className='status '+(current.processing_status||'');
     document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab));document.querySelector('.task-more>summary').textContent=tab==='trace'?'执行轨迹 ▾':tab==='calls'?'模型调用 ▾':'过程详情';
     const recovery=tab!=='assessment'&&current.can_resume?`<section class="assessment-handoff"><h3>识别待处理</h3>${recoveryAction()}</section>`:'';
-    const html=draft||!current.run_id?welcome():summary()+recovery+(tab==='library'?libraryHTML():tab==='assessment'?assessmentHTML():tab==='chat'||tab==='trace'?traceHTML():resultsHTML());
+    const html=draft||!current.run_id?welcome():summary()+reviewPanel()+recovery+(tab==='library'?libraryHTML():tab==='assessment'?assessmentHTML():tab==='chat'||tab==='trace'?traceHTML():resultsHTML());
     if(signature!==html){const feed=$('feed'),wasBottom=feed.scrollHeight-feed.scrollTop-feed.clientHeight<70,oldTop=feed.scrollTop;const open=[...feed.querySelectorAll('details[open]')].map((d)=>d.parentElement?.querySelector('h3')?.textContent);feed.innerHTML=html;signature=html;for(const d of feed.querySelectorAll('details'))if(open.includes(d.parentElement?.querySelector('h3')?.textContent)&&d.parentElement?.querySelector('h3'))d.open=true;feed.scrollTop=active(current.processing_status)&&wasBottom?feed.scrollHeight:oldTop;}
     const u=current.usage||{};$('usage').textContent=current.run_id&&!draft?`输入 ${number(u.prompt_tokens)} · 输出 ${number(u.completion_tokens)}`:'过程与结果自动保存';$('usage').title=`缓存命中 ${number(u.prompt_cache_hit_tokens)} · 新输入 ${number(u.prompt_cache_miss_tokens)}`;
     $('activity').textContent=globalJob.stage==='agent_repair'?'Agent 正在修正交接问题':workspace.active?`正在执行第 ${workspace.active.step} 步 · 已请求 ${current.summary?.calls||0} 次`:`Agent 自主处理中 · 已请求 ${current.summary?.calls||0} 次`;
@@ -224,7 +283,7 @@
     if(!draft&&runId){const query=new URLSearchParams({run:runId,stage:tab==='calls'?'calls':resultStage,document:documentId,offset:String(offset),limit:'30'});const [data,trace]=await Promise.all([getJson('/api/agent-recognition?'+query),getJson('/api/agent-recognition/workspace?'+new URLSearchParams({run:runId,offset:String(traceOffset),limit:'40'}))]);if(seq!==revision)return;
       const conflicts = ownershipIds(trace.errors || []);
       if(tab === 'assessment' && conflicts.length) {
-        const key = JSON.stringify([runId, conflicts, data.finished_at, data.summary?.facts]);
+        const key = JSON.stringify([runId, conflicts, data.finished_at, data.summary?.facts, data.candidate_review?.revision]);
         if(key === current.conflictKey) data.conflictRows = current.conflictRows;
         else data.conflictRows = await conflictRows(runId, conflicts);
         data.conflictKey = key;
@@ -261,7 +320,8 @@
   async function detail(title,loader){const seq=++detailRevision;$('detailTitle').textContent=title;$('detailBody').textContent='正在读取…';if(!$('detailDialog').open)$('detailDialog').showModal();try{const html=await loader();if(seq===detailRevision)$('detailBody').innerHTML=html;}catch(e){if(seq===detailRevision)$('detailBody').textContent='读取失败：'+e.message;}}
   function previewFile(path){const id=runId,url=artifact(path,id);detail(label(path),async()=>{if(/\.(png|jpg|jpeg|webp)$/i.test(path))return `<img src="${url}" alt="${esc(label(path))}">`;const response=await fetch(url);if(!response.ok)throw Error('HTTP '+response.status);const size=Number(response.headers.get('Content-Length'));if(size>2*1024*1024){await response.body?.cancel();return `<p>完整文件 ${(size/1024/1024).toFixed(1)} MB，包含全部原始内容。</p><p><a href="${url}" target="_blank" rel="noopener" download>下载完整文件</a> · <a href="${url}" target="_blank" rel="noopener">在新页打开完整内容</a></p>`;}const text=await response.text();return `<p><a href="${url}" target="_blank" rel="noopener" download>下载完整文件</a></p>${path.endsWith('.md')?`<div class="message-body">${rich(text)}</div>`:`<pre>${esc(text)}</pre>`}`;});}
   document.addEventListener('click',e=>{const b=e.target.closest('button,a,img');if(!b)return;if(b.dataset.run)pickRun(b.dataset.run);if(b.hasAttribute('data-choose'))choose();if(b.hasAttribute('data-new-task'))$('newTask').click();if(b.dataset.tab){saveScroll();tab=b.dataset.tab;restoreScroll=false;document.querySelector('.task-more').open=false;offset=0;signature='';$('feed').scrollTop=0;refresh();}if(b.hasAttribute('data-earlier')){traceOffset=Number(b.dataset.earlier);signature='';refresh();}if(b.hasAttribute('data-page')){offset=Number(b.dataset.page);signature='';$('feed').scrollTop=0;refresh();}if(b.dataset.file)previewFile(b.dataset.file);if(b.dataset.event){const id=runId;detail('Agent 工具操作 · 完整输入与返回',async()=>`<pre>${esc(JSON.stringify((await getJson('/api/agent-recognition/workspace?'+new URLSearchParams({run:id,event:b.dataset.event}))).event,null,2))}</pre>`);}if(b.dataset.source){$('pageSelect').value=b.dataset.source;$('sourceQuote').textContent=b.dataset.quote||'';$('sourceQuote').hidden=!b.dataset.quote;showSide(false);document.querySelector('.workspace').classList.remove('evidence-hidden');document.querySelector('.workspace').classList.add('show-evidence');image();remember();}});
-  $('feed').addEventListener('click',async e=>{const b=e.target.closest('[data-intake]');if(!b)return;b.disabled=true;try{await requestJson('/api/agent-recognition/assessment',{method:'POST',body:{run_id:runId}});await refresh();}catch(err){error(err.message);}finally{b.disabled=false;}});
+  $('feed').addEventListener('click',async e=>{const b=e.target.closest('[data-intake]');if(!b)return;b.disabled=true;try{await requestJson('/api/agent-recognition/assessment',{method:'POST',body:{run_id:runId,candidate_revision:current.candidate_review?.revision||0}});await refresh();}catch(err){error(err.message);}finally{b.disabled=false;}});
+  $('feed').addEventListener('click',e=>{const b=e.target.closest('[data-review-fact]');if(b)reviewFact(b.dataset.reviewFact);});
   $('feed').addEventListener('click',e=>{if(e.target.closest('[data-resume]'))resume();});
   $('feed').addEventListener('change',e=>{if(e.target.id==='resultStage'){resultStage=e.target.value;offset=0;refresh();}if(e.target.id==='resultDocument'){documentId=e.target.value;offset=0;refresh();}});
   $('files').addEventListener('change',e=>{if(e.target.type==='checkbox'){if(e.target.checked)selected.add(e.target.value);else selected.delete(e.target.value);$('allow').checked=false;updateActions();}});
@@ -272,7 +332,7 @@
   $('pageSelect').onchange=()=>{$('sourceQuote').hidden=true;image();remember();};$('pagePrev').onclick=()=>{$('pageSelect').selectedIndex--;$('sourceQuote').hidden=true;image();remember();};$('pageNext').onclick=()=>{$('pageSelect').selectedIndex++;$('sourceQuote').hidden=true;image();remember();};
   function showSide(outputs){$('sourcePanel').hidden=outputs;$('outputPanel').hidden=!outputs;$('showSources').classList.toggle('active',!outputs);$('showOutputs').classList.toggle('active',outputs);}
   $('showSources').onclick=()=>showSide(false);$('showOutputs').onclick=()=>showSide(true);$('toggleEvidence').onclick=()=>{const w=document.querySelector('.workspace');if(innerWidth<=1100)w.classList.toggle('show-evidence');else w.classList.toggle('evidence-hidden');};
-  $('detailDialog').addEventListener('close',()=>{detailRevision++;});
+  $('detailDialog').addEventListener('close',()=>{detailRevision++;refresh();});
   $('toggleTasks').onclick=()=>document.querySelector('.workspace').classList.toggle('show-tasks');
   $('closeEvidence').onclick=()=>{const w=document.querySelector('.workspace');w.classList.remove('show-evidence');w.classList.add('evidence-hidden');remember();};
   $('upload').onclick=()=>$('uploadInput').click();$('uploadInput').onchange=async()=>{const chosen=[...$('uploadInput').files];if(!chosen.length)return;const data=new FormData();chosen.forEach(f=>data.append('files',f,f.name));$('upload').disabled=true;$('uploadStatus').textContent='正在上传并建立本地资料索引…';try{const response=await fetch('/api/documents/upload',{method:'POST',body:data}),result=await response.json();if(!response.ok)throw Error(result.error||response.status);await catalog();for(const f of result.files||[])selected.add(f.source_document_id&&f.source_sha256?f.source_document_id+'@'+f.source_sha256:files.find(x=>x.name===f.file_name)?.source_ref||f.file_name);$('allow').checked=false;renderFiles();$('uploadStatus').textContent=result.message;refresh();}catch(e){$('uploadStatus').textContent=e.message;}finally{$('upload').disabled=false;$('uploadInput').value='';}};

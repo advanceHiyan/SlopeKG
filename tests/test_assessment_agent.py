@@ -9,6 +9,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
+import urllib.request
 
 from slopekg.config import PATHS
 from slopekg.model_client import ModelProfile
@@ -304,6 +305,65 @@ class AssessmentGatewayTests(unittest.TestCase):
         self.assertEqual(AgentGateway(profile, ROOT, ROOT / ".tmp").allowed_tools, DOCUMENT_TOOLS)
         self.assertEqual(AgentGateway(profile, ROOT, ROOT / ".tmp", allowed_tools=ASSESSMENT_TOOLS).allowed_tools, ASSESSMENT_TOOLS)
         with self.assertRaises(ValueError): AgentGateway(profile, ROOT, ROOT / ".tmp", allowed_tools={"shell"})
+
+    def test_assessment_keeps_receipts_and_session_without_full_exchange(self):
+        from slopekg import assessment_agent
+
+        profile = ModelProfile(name="unit", base_url="https://api.deepseek.com",
+                               credential_endpoint="https://api.deepseek.com", model="deepseek-chat",
+                               api_key_env="SLOPEKG_UNIT_TEST_UNUSED")
+        raw = b'data: {"choices":[{"finish_reason":"stop"}],"usage":{"total_tokens":7}}\n\ndata: [DONE]\n\n'
+        class Upstream(io.BytesIO): status = 200
+        class FinishedProcess:
+            returncode = 0
+            def poll(self): return 0
+            def wait(self, timeout=None): return 0
+
+        def gateway(*args, **kwargs):
+            return AgentGateway(*args, **kwargs, transport=lambda *_a, **_k: Upstream(raw))
+
+        def sdk_stub(command, **kwargs):
+            spec = json.loads(Path(command[-1]).read_text(encoding="utf-8"))
+            request = urllib.request.Request(spec["gateway_url"] + "/chat/completions",
+                data=json.dumps({"model": profile.model, "messages": [{"role": "user", "content": "synthetic"}]}).encode(),
+                headers={"Authorization": "Bearer " + kwargs["env"]["SLOPEKG_GATEWAY_TOKEN"],
+                         "Content-Type": "application/json"})
+            with urllib.request.urlopen(request, timeout=5) as response:
+                self.assertEqual(response.read(), raw)
+            workspace = Path(spec["workspace"])
+            tool_operation(workspace, "get_case_evidence", {"offset": 0})
+            tool_operation(workspace, "get_rule_context", {"rule_id": "unit-rule", "revision": 1})
+            self.assertTrue(tool_operation(workspace, "submit_assessment", {"assessment": answer()})["accepted"])
+            session = Path(spec["dsh_home"]) / "sessions/synthetic/session.jsonl"
+            session.parent.mkdir(parents=True)
+            session.write_bytes(b'{"synthetic_session":true}\n')
+            return FinishedProcess()
+
+        (ROOT / ".tmp").mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="assessment-retention-", dir=ROOT / ".tmp") as folder:
+            base = Path(folder)
+            node, modules = base / "node.exe", base / "modules"
+            node.touch(); modules.mkdir()
+            original_load = assessment_agent._load
+            def load(path, *args):
+                if path == ROOT / ".private/agent-runtime/runtime.json":
+                    return {"node": str(node), "modules": str(modules)}
+                return original_load(path, *args)
+
+            with patch("slopekg.assessment_agent._load", side_effect=load), \
+                 patch("slopekg.assessment_agent.AgentGateway", side_effect=gateway), \
+                 patch("slopekg.agent_gateway.CompatibleVisionClient._key", return_value="test-only"), \
+                 patch("slopekg.assessment_agent.subprocess.Popen", side_effect=sdk_stub):
+                result = run_assessment(replace(PATHS, output_dir=base), packet(), profile=profile)
+            self.assertEqual(result["status"], "completed", result["errors"])
+            self.assertEqual(result["usage"]["total_tokens"], 7)
+            control = Path(result["run_dir"]) / "control"
+            self.assertEqual({p.name for p in (control / "exchanges").iterdir()}, {"0001.receipt.json", "receipts.json"})
+            receipt = json.loads((control / "exchanges/0001.receipt.json").read_text(encoding="utf-8"))
+            self.assertEqual(receipt["status"], "complete")
+            self.assertEqual(len(receipt["request_sha256"]), 64)
+            self.assertEqual((control / "dsh-home/sessions/synthetic/session.jsonl").read_bytes(),
+                             b'{"synthetic_session":true}\n')
 
     def test_full_exchange_capture_and_output_ceiling(self):
         profile = ModelProfile(name="unit", base_url="https://api.deepseek.com", credential_endpoint="https://api.deepseek.com",

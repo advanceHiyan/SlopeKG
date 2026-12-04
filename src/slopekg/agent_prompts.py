@@ -63,18 +63,24 @@ TASK = TASK.split('\n5. 阅读assessment-contract.json', 1)[0] + INSTRUCTION + '
 只记录位置和明确图题。无图片时提交空figures；仅有图片时objects和facts允许为空，coverage记录归档完成。
 不输出assessment.json，不判断标准适用性、风险等级或评估表。你的交付直接存入边坡资料库。
 '''
-TASK = TASK.replace('请先读取manifest.json，', '请先读取manifest.json和attribute-contract.json，', 1)
+TASK = TASK.replace('请先读取manifest.json，', '请先读取manifest.json和attribute-dictionary.txt（完整字典的紧凑阅读版），', 1)
+TASK = TASK.replace('parent_object、field、value、unit、condition、role、evidence、status、uncertainty。',
+                    'parent_object、field、field_code、item_key、scope、time、value、unit、condition、role、evidence、status、uncertainty。')
 TASK += '''
 属性字典只帮助组织原文候选，不是要填满的调查答案。对所有类型的属性采用同一采集原则：
-facts可增加field_code、item_key、scope、time四个可选字符串。field保留自然语言属性称呼；
+每条facts必须写出field_code、item_key、scope、time四个字符串；无依据时填空字符串，field保留自然语言属性称呼。
 只有含义确实匹配时，field_code才填字典中的完整code；不匹配或不确定则留空，原文事实照常保存。
 字典中的data_type/enum用于提示后续规范化，不强迫改写原文。范围、约数、未知、冲突及待分类/待格式原文均保留；
 不能自行补枚举、造等级、折算频次或将设施的局部损伤替换成边坡总体判断。
 同一列表记录的不同属性共用item_key；不同对象、部位、时期或独立记录分别保留，不能后值覆盖前值。
-有原文记录编号时沿用该编号；无编号可建立本次任务内的局部关联标识，它不代表原件提供了编号。
+有原文记录编号时沿用并在本条引文中保留该编号；无编号可建立本次任务内的局部关联标识，它不代表原件提供了编号，不能仅用新编号宣称出现另一条独立观测。
 scope、time分别保留原文作用部位与时期，没有依据则空，不假造完整日期。
 selectable=false的项目按字典collection_kind保留附件/外部引用分流，不启动接口、不解译图件病害。
 字典没有覆盖的辅助信息、关系、限制和新属性仍保留自由field，不能为对齐字典删除原文。
+原文列出设施或现象不等于直接陈述“是/有”；未提到不等于“否/无”，不要据此新增存在性事实。
+boolean字段也保留完整原文，不把“未核查/未统计/未发现……”改写为推断的真假值；不要缩写否定条件。
+字典编码合法不等于含义已确认：措施、建议、现状与程度判断分别保留，不为填某一栏改变原文含义。
+对象与事实的parent_object不能是对象自身，父子关系不能形成循环；无上级对象或原文依据时留空。
 '''
 
 DELIVERY_REPAIR = '''本次任务尚有交接校验问题。继续当前会话，核对下列诊断对应的事实、对象和原页，

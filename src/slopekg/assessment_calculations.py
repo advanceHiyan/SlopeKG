@@ -14,7 +14,7 @@ from typing import Any
 
 
 VERSION = "1.0.0-trial"
-PROJECT_VERSION = "1.0.0-project-20261127-dry-trial"
+PROJECT_VERSION = "1.1.0-project-20261127-formula"
 PROJECT_METHODS = {"circular_project_20261127", "planar_project_20261127"}
 NORMAL_SCENARIOS = {"normal", "natural"}
 
@@ -348,31 +348,36 @@ _PROJECT_FIELDS = ("g_kn_m", "gb_kn_m", "pw_kn_m", "c_kpa", "phi_deg", "l_m", "b
 
 
 def _project_forces(row: dict, prefix: str, index: int) -> dict:
-    """The supplied PPT's N/T/R at explicitly zero hydrodynamic force.
+    """Evaluate the supplied PPT literally, using explicitly supplied water force.
 
-    G, Gb and Pw are forces per metre, and c*l is already kN/m. The
-    absent water angle has no mathematical role when Pw is explicitly zero.
-    This intentionally does not infer a water force or reproduce Bishop.
+    Angles share the source's section orientation. Pw is a force per metre,
+    not pore pressure; this function does not derive it from a water level.
     """
     g = _number(row, "g_kn_m", prefix, positive=True)
     gb = _number(row, "gb_kn_m", prefix, minimum=0)
-    pw = _number(row, "pw_kn_m", prefix)
+    pw = _number(row, "pw_kn_m", prefix, minimum=0)
     cohesion = _number(row, "c_kpa", prefix, minimum=0)
     phi = _number(row, "phi_deg", prefix, minimum=0)
     length = _number(row, "l_m", prefix, positive=True)
     base_angle = _number(row, "base_angle_deg", prefix)
     if phi >= 90 or not -90 < base_angle < 90:
         raise ValueError(prefix + "底面倾角应在(-90,90)°，摩擦角应在[0,90)°")
-    if pw != 0:
-        raise _NotApplicable(prefix + "非零动水压力的采用口径待核；本版只支持有依据的显式P_w=0")
+    water_angle = None
+    if pw != 0 or "water_surface_angle_deg" in row:
+        water_angle = _number(row, "water_surface_angle_deg", prefix, minimum=-90, maximum=90)
     weight = _finite(g + gb)
     angle = math.radians(base_angle)
-    normal = _finite(weight * math.cos(angle))
-    driving = _finite(weight * math.sin(angle))
+    # When Pw=0 the water angle is irrelevant, including for existing dry inputs.
+    delta = math.radians(water_angle - base_angle) if water_angle is not None else 0.0
+    water_normal = _finite(pw * math.sin(delta))
+    water_driving = _finite(pw * math.cos(delta))
+    normal = _finite(weight * math.cos(angle) + water_normal)
+    driving = _finite(weight * math.sin(angle) + water_driving)
     if normal <= 0:
         raise _NotApplicable(prefix + "法向力非正，超出本版试算范围，需核对受力及适用条件")
     resistance = _finite(normal * math.tan(math.radians(phi)) + cohesion * length)
-    return {"slice": index + 1, "n_kn_m": normal, "t_kn_m": driving, "r_kn_m": resistance}
+    return {"slice": index + 1, "n_kn_m": normal, "t_kn_m": driving, "r_kn_m": resistance,
+            "water_normal_kn_m": water_normal, "water_driving_kn_m": water_driving}
 
 
 def _project_calculation(data: dict, *, circular: bool) -> dict:
@@ -384,15 +389,18 @@ def _project_calculation(data: dict, *, circular: bool) -> dict:
         if not isinstance(raw, list) or not raw or len(raw) > 10000:
             raise ValueError("slices 必须为非空条块数组，最多10000条")
     else:
-        _keys(data, {"scenario", *_PROJECT_FIELDS})
+        _keys(data, {"scenario", *_PROJECT_FIELDS, "water_surface_angle_deg"})
         raw = [{k: v for k, v in data.items() if k != "scenario"}]
     missing = []
     for i, row in enumerate(raw):
         prefix = f"slices[{i}]." if circular else ""
         if not isinstance(row, dict):
             raise ValueError(prefix + "条块参数必须为对象")
-        _keys(row, set(_PROJECT_FIELDS), prefix)
+        _keys(row, {*_PROJECT_FIELDS, "water_surface_angle_deg"}, prefix)
         missing.extend(prefix + key for key in _PROJECT_FIELDS if key not in row or row[key] is None)
+        if (type(row.get("pw_kn_m")) in (int, float) and math.isfinite(row["pw_kn_m"])
+                and row["pw_kn_m"] > 0 and row.get("water_surface_angle_deg") is None):
+            missing.append(prefix + "water_surface_angle_deg")
     if missing:
         raise _Missing(*missing)
     rows = [_project_forces(row, f"slices[{i}]." if circular else "", i)
@@ -400,7 +408,7 @@ def _project_calculation(data: dict, *, circular: bool) -> dict:
     totals = {key: _finite(math.fsum(row[key] for row in rows))
               for key in ("n_kn_m", "t_kn_m", "r_kn_m")}
     detail = {"slices": rows, "totals": totals, "force_unit": "kN/m",
-              "source_symbol": "K_s", "scope": "explicit_zero_hydrodynamic_force",
+              "source_symbol": "K_s", "scope": "supplied_ppt_static_forces",
               "aggregation": "sum_resistance_over_sum_driving" if circular else "resistance_over_driving"}
     if totals["t_kn_m"] <= 0:
         return {"status": "not_applicable", "value": None, "unit": "1",
@@ -408,7 +416,7 @@ def _project_calculation(data: dict, *, circular: bool) -> dict:
                 "message": "总下滑力非正，超出本版试算范围；不能返回无穷大或稳定结论"}
     factor = _finite(totals["r_kn_m"] / totals["t_kn_m"])
     return _ok(factor, "1", detail,
-               "按来件PPT和显式零动水压力计算稳定性系数K_s；非设计安全系数，未分风险等级或搜索滑面")
+               "按来件PPT原式计算稳定性系数K_s；各项受力见下表。该数值不是风险等级。")
 
 
 def _project_circular(data: dict) -> dict:
@@ -523,17 +531,21 @@ def methods() -> list[dict]:
     project_fields = {
         "g_kn_m": _num("滑体自重G（单位宽度）", "kN/m", exclusiveMinimum=0),
         "gb_kn_m": _num("建筑物自重Gb（无荷载也须有依据填0）", "kN/m", minimum=0),
-        "pw_kn_m": _num("动水压力Pw（本版须明确为0）", "kN/m", const=0),
+        "pw_kn_m": _num("动水压力Pw（单位宽度力，无水作用时明确填0）", "kN/m", minimum=0),
         "c_kpa": _num("滑面黏结强度c", "kPa", minimum=0),
         "phi_deg": _num("滑面内摩擦角φ", "deg", minimum=0, exclusiveMaximum=90),
         "l_m": _num("滑动面长度l（非条宽）", "m", exclusiveMinimum=0),
         "base_angle_deg": _num("底面倾角θ", "deg", exclusiveMinimum=-90, exclusiveMaximum=90),
+        "water_surface_angle_deg": _num("地下水位面倾角α（Pw>0时必填，与θ采用同一方向约定）", "deg", minimum=-90, maximum=90),
     }
-    project_limitations = ["仅正常/天然工况且动水压力明确为0的受限试算；缺值不补0。",
-                           "参数以单位宽度力计；未确认工程适用性，不自动给稳定状态或风险等级。"]
+    project_limitations = ["按给定滑面和静力参数代入原式；不计算动水压力、不搜索滑面。",
+                           "Pw为kN/m而非kPa；非零时须给地下水位面倾角α，所有角度采用同一方向约定。",
+                           "输出系数及N/T/R，不将系数直接改名为风险等级。"]
     entries += [
         {"id": "circular_project_20261127", "title": "来件PPT圆弧滑动法",
          "source": "解析计算方法.pptx 幻灯片第1页（2026-11-27来件）", "source_type": "pptx", "slide_pages": [1],
+         "formula_lines": ["Ks = ΣRi / ΣTi", "Ni = (Gi + Gbi) cosθi + Pwi sin(αi − θi)",
+                           "Ti = (Gi + Gbi) sinθi + Pwi cos(αi − θi)", "Ri = Ni tanφi + ci li"],
          "limitations": project_limitations,
          "input_schema": _object({"scenario": _SCENARIO,
                                   "slices": {"type": "array", "title": "条块参数", "ui_hint": "slice_table",
@@ -541,6 +553,8 @@ def methods() -> list[dict]:
                                              "items": _object(project_fields, list(_PROJECT_FIELDS))}}, ["scenario", "slices"])},
         {"id": "planar_project_20261127", "title": "来件PPT平面滑动法",
          "source": "解析计算方法.pptx 幻灯片第2页（2026-11-27来件）", "source_type": "pptx", "slide_pages": [2],
+         "formula_lines": ["Ks = R / T", "N = (G + Gb) cosθ + Pw sin(α − θ)",
+                           "T = (G + Gb) sinθ + Pw cos(α − θ)", "R = N tanφ + c l"],
          "limitations": project_limitations,
          "input_schema": _object({"scenario": _SCENARIO, **project_fields}, ["scenario", *_PROJECT_FIELDS])},
     ]

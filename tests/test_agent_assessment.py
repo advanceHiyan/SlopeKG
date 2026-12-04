@@ -1,8 +1,10 @@
 """Data-intake integration tests; fixtures are explicitly synthetic."""
 import copy
+import hashlib
 import json
 import unittest
 from unittest.mock import patch
+import fitz
 
 from tests import test_assessment_debug_flow as fixtures
 from slopekg.standard_assessment import debug_flow, agent_bridge
@@ -41,8 +43,26 @@ class AgentAssessmentTests(unittest.TestCase):
     def persist(self, submission=True):
         write_json(self.agent_root/'run.json',self.agent_run)
         write_json(self.paths.output_dir/'agent-recognition/run.json',self.agent_run)
-        write_json(self.agent_root/'workspace/manifest.json',{'documents':[]})
-        p=self.agent_root/'workspace/outputs/assessment.json'
+        work=self.agent_root/'workspace'
+        image=work/'inputs/doc1/p1.png';image.parent.mkdir(parents=True,exist_ok=True)
+        with fitz.open(self.pdf) as source:
+            source[0].get_pixmap(matrix=fitz.Matrix(.5,.5),alpha=False).save(image)
+        write_json(work/'manifest.json',{'documents':[{'document_id':'doc1',
+            'original_filename':self.pdf.name,'original_source_sha256':self.digest,
+            'selected_physical_pages':[1],'files':[{'path':'inputs/doc1/p1.png','kind':'source_page_image',
+                'physical_page':1,'sha256':hashlib.sha256(image.read_bytes()).hexdigest()}]}]})
+        doc=self.agent_run['documents'][0]
+        write_json(work/'outputs/objects.json',{'objects':doc['objects']})
+        facts=[{**f,'status':f.get('model_status',f['status'])} for f in doc['facts']]
+        (work/'outputs/facts.jsonl').write_text('\n'.join(json.dumps(f,ensure_ascii=False) for f in facts)+'\n',encoding='utf-8')
+        write_json(work/'outputs/coverage.json',{'pages':[{'document_id':'doc1','physical_page':1,
+            'status':'complete','image_viewed':True,'remaining':[]}]})
+        (work/'outputs/report.md').write_text('合成测试资料，候选待人工复核。',encoding='utf-8')
+        write_json(self.agent_root/'control/sdk-completion.json',{'schema_version':1,
+            'session_id':self.agent_run['run_id'],'status':'completed'})
+        (self.agent_root/'control/tool_calls.jsonl').write_text(json.dumps({'tool':'view_image','status':'ok',
+            'args':{'path':'inputs/doc1/p1.png'}})+'\n',encoding='utf-8')
+        p=work/'outputs/assessment.json'
         if submission: write_json(p,self.proposal)
         elif p.exists(): p.unlink()
 

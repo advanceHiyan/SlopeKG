@@ -1,0 +1,646 @@
+{
+  "schema_version": "slopekg.assessment-rule-update/1",
+  "package_id": "source-clarity-20261203",
+  "reason": "按用户要求保留大中变形原文和并列命中，复核原表、纠正过度限制与空泛待确认提示；不裁决原文冲突。",
+  "items": [
+    {
+      "rule_id": "GBT40112-T4-CONTEXT",
+      "expected_revision": 1,
+      "expected_snapshot_hash": "9b1f61a084e3bb81c4e4909cbdc6b4ce9c19a9b9e8a1c387f1a0e8b4479f1be4",
+      "entry": {
+        "review_issues": [],
+        "limitations": [
+          "按原表各项特征及其限定比对证据，保留原生发育程度或变形阶段；不将单个坡度或计算系数替代全表判断。"
+        ],
+        "sources": [
+          {
+            "path": "data/rawPDF/02_规则来源/2021地质灾害评估规范.pdf",
+            "sha256": "bddc7e43305f6384d4d193793e03b2d5cc3006649df7796d8f7f36c0030dc583",
+            "pages": [
+              10
+            ],
+            "clause": "表4",
+            "quote": "",
+            "standard": "GB/T 40112—2021",
+            "source_check": "transcribed_not_expert_approved"
+          }
+        ]
+      }
+    },
+    {
+      "rule_id": "GBT40112-T5-CONTEXT",
+      "expected_revision": 1,
+      "expected_snapshot_hash": "fbf0f910fd2476a1d5a5b4dec6ebf465e7110fe7ecb139a30143348de216bfed",
+      "entry": {
+        "review_issues": [],
+        "limitations": [
+          "按原表各项特征及其限定比对证据，保留原生发育程度或变形阶段；不将单个坡度或计算系数替代全表判断。"
+        ],
+        "sources": [
+          {
+            "path": "data/rawPDF/02_规则来源/2021地质灾害评估规范.pdf",
+            "sha256": "bddc7e43305f6384d4d193793e03b2d5cc3006649df7796d8f7f36c0030dc583",
+            "pages": [
+              10,
+              11
+            ],
+            "clause": "表5",
+            "quote": "",
+            "standard": "GB/T 40112—2021",
+            "source_check": "transcribed_not_expert_approved"
+          }
+        ]
+      }
+    },
+    {
+      "rule_id": "GBT40112-T6-CONTEXT",
+      "expected_revision": 1,
+      "expected_snapshot_hash": "e61541f7fcce7ea1107e4d7bcc4266aabd794bcbc86ad2653b9ac06ebf3f5995",
+      "entry": {
+        "review_issues": [],
+        "limitations": [
+          "按原表各项特征及其限定比对证据，保留原生发育程度或变形阶段；不将单个坡度或计算系数替代全表判断。"
+        ],
+        "sources": [
+          {
+            "path": "data/rawPDF/02_规则来源/2021地质灾害评估规范.pdf",
+            "sha256": "bddc7e43305f6384d4d193793e03b2d5cc3006649df7796d8f7f36c0030dc583",
+            "pages": [
+              11
+            ],
+            "clause": "表6",
+            "quote": "",
+            "standard": "GB/T 40112—2021",
+            "source_check": "transcribed_not_expert_approved"
+          }
+        ]
+      }
+    },
+    {
+      "rule_id": "GBT40112-T8-CONTEXT",
+      "expected_revision": 1,
+      "expected_snapshot_hash": "6aa6533c02e71e989bc47b76fb1b1431c68b3ddbc8fdc3469c6a2e7161baf684",
+      "entry": {
+        "review_issues": [
+          "表8综合得分原文为116～130、87～115、<86；86分没有归属，尚无可据以修正的勘误。",
+          "表8第4项“河沟纵坡”的表头为%，格内阈值为12°、6°、3°；两种单位不能直接混用。"
+        ],
+        "limitations": [
+          "分项保留原表数值。上述两处影响相应自动取分或综合分档，不影响阅读其余判据。",
+          "第10项上下两行对应角度与百分坡度：tan(32°)×100≈62.5，25°≈46.6，15°≈26.8；对应关系已复核，不重复计分。",
+          "缺项保留未知，不按最低分补齐，也不按已有项目比例扩总分。"
+        ],
+        "sources": [
+          {
+            "path": "data/rawPDF/02_规则来源/2021地质灾害评估规范.pdf",
+            "sha256": "bddc7e43305f6384d4d193793e03b2d5cc3006649df7796d8f7f36c0030dc583",
+            "pages": [
+              11,
+              12
+            ],
+            "clause": "表8",
+            "quote": "",
+            "standard": "GB/T 40112—2021",
+            "source_check": "transcribed_not_expert_approved"
+          }
+        ]
+      }
+    },
+    {
+      "rule_id": "PROJECT-DEFORMATION-COLOR",
+      "expected_revision": 2,
+      "expected_snapshot_hash": "9dd09ecb9d32e7004bda0ad3c02560cefdfc246a7921e7b891a7d7e13e86e7a9",
+      "entry": {
+        "review_issues": [],
+        "output_text": "按2.1.1核对既有红、橙、黄预警记录，保留采用标准、日期和对象范围。",
+        "limitations": [
+          "限处于变形阶段边坡，既有预警须有采用标准、日期和出处。",
+          "本轮不从监测时序计算预警色；历史颜色不能当当前实时状态。",
+          "遵照原文分别保留命中结果；不新增组合、排他或冲突裁决规则。"
+        ],
+        "sources": [
+          {
+            "path": "data/rawPDF/02_规则来源/边坡变形风险分级与识别判定条文（20261127来件）.docx",
+            "sha256": "8b9b46a111e7b2ba97f8210a01ed1e845f783c2421aa96ffcab8da8621578261",
+            "pages": [],
+            "clause": "2.1.1",
+            "quote": "2.1.1 边坡变形量达到国标、行标、团体标准中规定的红、橙、黄三级风险阈值的，判定为高风险边坡。",
+            "standard": "项目变形条文（20261127来件）",
+            "source_check": "unchecked"
+          }
+        ]
+      }
+    },
+    {
+      "rule_id": "PROJECT-DEFORMATION-LARGE",
+      "expected_revision": 2,
+      "expected_snapshot_hash": "e19827896548c00cfe648076b5c112d4b79f8326daf88f9c2109561c18689b40",
+      "entry": {
+        "review_issues": [],
+        "output_text": "按2.1.2逐条识别大变形可能迹象，列出对应原文与支持证据。",
+        "limitations": [
+          "2.3要求进一步核实发展状态；单个迹象不直接输出最终高风险。",
+          "遵照原文分别保留命中结果；不新增组合、排他或冲突裁决规则。"
+        ],
+        "sources": [
+          {
+            "path": "data/rawPDF/02_规则来源/边坡变形风险分级与识别判定条文（20261127来件）.docx",
+            "sha256": "8b9b46a111e7b2ba97f8210a01ed1e845f783c2421aa96ffcab8da8621578261",
+            "pages": [],
+            "clause": "2.1.2及2.3",
+            "quote": "2.1.2 存在下列情形的，可判定具有大变形可能：\n（1）坡体后缘发育拉张变形迹象。\n（2）坡体后缘发育下错变形，表现为沉降、错台、陡坎等形态，变形方向与坡体运动方向一致。\n（3）坡体前缘发育挤压变形，表现为鼓胀、隆起等迹象。\n（4）坡体侧壁发育剪切变形，表现为错移、擦痕等迹象。\n（5）坡脚位置出现剪出变形，可见新生滑面、土体挤出、局部坍塌等现象。\n（6）边坡影响范围内的地物出现形变，包括树木、房屋等建（构）筑物变形迹象。\n2.3 复核要求\n判定为大变形可能的边坡，应进一步核实变形发展状态，可采用以下技术手段：\n（1）现场监测；\n（2）解析计算、数值模拟计算；\n（3）专项现场调查。",
+            "standard": "项目变形条文（20261127来件）",
+            "source_check": "unchecked"
+          }
+        ]
+      }
+    },
+    {
+      "rule_id": "PROJECT-STRUCTURE-LARGE",
+      "expected_revision": 2,
+      "expected_snapshot_hash": "84422e2333ca5157f6daa61ed3be42d3df6afd4babc0f50381a84b2e99a69018",
+      "entry": {
+        "review_issues": [],
+        "output_text": "按2.2核对工程结构大变形、破坏或功能失效及条款限定。",
+        "limitations": [
+          "保留明显大变形、因坡体变形、功能失效等限定。",
+          "锈蚀、渗水、网内落石等单项不独立证明整体失效。",
+          "遵照原文分别保留命中结果；不新增组合、排他或冲突裁决规则。"
+        ],
+        "sources": [
+          {
+            "path": "data/rawPDF/02_规则来源/边坡变形风险分级与识别判定条文（20261127来件）.docx",
+            "sha256": "8b9b46a111e7b2ba97f8210a01ed1e845f783c2421aa96ffcab8da8621578261",
+            "pages": [],
+            "clause": "2.2",
+            "quote": "2.2 工程结构大变形判定\n（1）边坡防护工程出现结构破坏、功能失效，或因坡体大变形引发防护结构产生显著开裂变形。\n（2）（支挡结构类）抗滑桩、抗滑挡墙出现明显大变形：\n①抗滑桩桩顶位移，桩身裂缝、露筋、倾斜、滑动、剪断等。\n②桩间挡板（墙）裂缝、露筋、倾斜、剪切、鼓胀、渗水等。\n（3）（锚固结构类）锚索、锚杆出现明显大变形：\n①框架裂缝、架空、下沉等。\n②锚头锈蚀、变形开裂、松动或脱落，锚垫板锈蚀等。\n③锚索锚杆断裂破坏，钢筋锈蚀等。\n（坡面防护类）格构、浆砌块石护坡、喷浆、挂网等坡面防护设施出现明显大变形：\n①喷面裂缝、鼓胀、坡面渗水等。\n②护面墙或格架等防护裂缝、倾斜、鼓胀、滑动、下沉等；坡面渗水、漏水；基础冲刷或下沉等。\n③防护网破损、锈蚀；防护网内落石兜集；被动防护网的锚头松动或锈蚀；被动防护网的支柱松动或破坏。\n（5）截排水系统出现明显大变形、排水功能失效：淤积、堵塞、破裂、变形漏水、冲刷损毁。",
+            "standard": "项目变形条文（20261127来件）",
+            "source_check": "unchecked"
+          }
+        ]
+      }
+    },
+    {
+      "rule_id": "PROJECT-DEFORMATION-MEDIUM",
+      "expected_revision": 2,
+      "expected_snapshot_hash": "3deec42221b85674518b514535a50d9ab3d76f6107484a0707823218d05d4ed7",
+      "entry": {
+        "review_issues": [],
+        "output_text": "按3.1.1逐条核对中变形可能，保留单独、浅层、局部及无整体滑移等原文条件。",
+        "limitations": [
+          "单独、无联动、无整体滑移等需要明确调查证据，未写不等于否定。",
+          "第（3）项中的前缘挤压与浅层坡脚剪出同时保留，不擅改为任选一个。",
+          "3.3要求进一步复核发展状态。",
+          "遵照原文分别保留命中结果；不新增组合、排他或冲突裁决规则。"
+        ],
+        "sources": [
+          {
+            "path": "data/rawPDF/02_规则来源/边坡变形风险分级与识别判定条文（20261127来件）.docx",
+            "sha256": "8b9b46a111e7b2ba97f8210a01ed1e845f783c2421aa96ffcab8da8621578261",
+            "pages": [],
+            "clause": "3.1.1及3.3",
+            "quote": "3.1.1 存在下列情形的，可判定具有中变形可能：\n（1）坡体后缘拉张变形单独发育，无多部位联动，未形成贯通的整体变形体系。\n（2）坡体后缘下错变形单独发育，无其他配套变形迹象。\n（3）坡体前缘挤压变形单独发育，坡脚仅浅层剪出，变形规模与深度较局限。\n（4）坡体侧壁剪切变形单独发育，无其他配套变形迹象。\n（5）坡脚出现浅层剪出变形，且该变形迹象单独存在。\n（6）边坡影响范围内地物形变迹象单独出现，仅单点或局部出现。\n（7）坡体表面出现溜塌现象，无整体滑移迹象。\n3.3.1 考虑为中变形可能的边坡，应进一步核实变形发展状态，可采用以下技术手段：（1）现场调查；（2）变形监测；（3）计算分析。",
+            "standard": "项目变形条文（20261127来件）",
+            "source_check": "unchecked"
+          }
+        ]
+      }
+    },
+    {
+      "rule_id": "PROJECT-STRUCTURE-MEDIUM",
+      "expected_revision": 2,
+      "expected_snapshot_hash": "0e4c41912a0b380c63206df00416228451bdf64469f533bfb8cbd05577c5537c",
+      "entry": {
+        "review_issues": [],
+        "output_text": "按3.2核对中等局部变形及功能尚好的原文条件。",
+        "limitations": [
+          "同一构件的结论不扩大为全坡结论。",
+          "遵照原文分别保留命中结果；不新增组合、排他或冲突裁决规则。"
+        ],
+        "sources": [
+          {
+            "path": "data/rawPDF/02_规则来源/边坡变形风险分级与识别判定条文（20261127来件）.docx",
+            "sha256": "8b9b46a111e7b2ba97f8210a01ed1e845f783c2421aa96ffcab8da8621578261",
+            "pages": [],
+            "clause": "3.2",
+            "quote": "3.2 工程结构中变形判定\n3.2.1 边坡防护工程出现中等程度变形，未达到结构破坏、功能失效的程度。\n3.2.2 支挡结构类：抗滑桩、抗滑挡墙出现中等局部变形，功能尚好。\n3.2.3 锚固结构类：锚索、锚杆出现中等局部变形，功能尚好。\n3.2.4 坡面防护类：格构、浆砌块石护坡、喷浆、挂网等坡面防护设施出现中等局部变形，功能尚好。\n3.2.5 截排水系统出现中等局部变形，功能尚好。",
+            "standard": "项目变形条文（20261127来件）",
+            "source_check": "unchecked"
+          }
+        ]
+      }
+    },
+    {
+      "rule_id": "PROJECT-DEFORMATION-LOW-GAP",
+      "expected_revision": 2,
+      "expected_snapshot_hash": "d0197e50c7c01ace9e488dde73eb6aef6fa82a215f654c6ee2346fb7eeb7795e",
+      "entry": {
+        "review_issues": [],
+        "output_text": "按4.1.1、4.1.2逐项核对；全部适用条件有据满足时提出低风险—蠕变变形候选。",
+        "limitations": [
+          "逐条件校验由后端固定政策约束，编辑文字或标签不能解除。",
+          "蓝色记录、局部否定或未记载不能单独支持低风险。",
+          "遵照原文分别保留命中结果；不新增组合、排他或冲突裁决规则。"
+        ],
+        "sources": [
+          {
+            "path": "data/rawPDF/02_规则来源/边坡变形风险分级与识别判定条文（20261127来件）.docx",
+            "sha256": "8b9b46a111e7b2ba97f8210a01ed1e845f783c2421aa96ffcab8da8621578261",
+            "pages": [],
+            "clause": "4.1.1、4.1.2、表4.4.1",
+            "quote": "4 低风险-蠕变变形判定\n4.1.1 应先核查中、高风险判据。有适用定量判据时，应按规定的指标和统计时段比较量测结果。满足中、高风险判据时，应按符合的最高等级判定。经调查和趋势分析确认存在蠕变，且同时符合表4.4.1所列条件的，可判定为低风险—蠕变变形。\n表4.4.1  低风险—蠕变变形评价条件\n评价项目\n低风险判定条件\n坡体变形\n变形轻微且局部，可见少量、不贯通的浅表裂缝或轻微位移。后缘、前缘、侧缘和坡脚未见明显错动、挤压鼓胀、剪出或联动变形迹象。\n发展趋势\n多期量测表明存在缓慢累积变形，速率总体平稳或减小，未见突变、持续加速或变形范围明显扩展。\n防护与排水\n既有支挡、锚固、坡面防护和截排水设施功能正常。局部轻微缺损未影响结构安全和排水能力。\n影响后果\n结合变形方向、可能扩展范围及主要诱发因素，预计对公路通行、路基路面及周边人员和建（构）筑物的影响较小。\n4.1.2  判定条件所需资料不足、调查与量测结果不一致，或有疑似中、高风险迹象时，应列为待复核。未设置相应防护或截排水设施时，应核查坡体稳定条件和自然排水状况，并在评价记录中注明。",
+            "standard": "项目变形条文（20261127来件）",
+            "source_check": "unchecked"
+          }
+        ]
+      }
+    },
+    {
+      "rule_id": "PROJECT-STABLE-GAP",
+      "expected_revision": 1,
+      "expected_snapshot_hash": "eea7271fb74c4d6c8ad9be275c12730112ed3bf27c92a0543946b862aae0f607",
+      "entry": {
+        "review_issues": [],
+        "title": "导图说明：非常稳定、不会变形",
+        "input_requirements": [],
+        "output_text": "这是导图中的状态分类节点，不是计算输入。资料可记录某时段未见变形；本节点不参与判定，也不据此推出未来不会变形。",
+        "limitations": [],
+        "sources": [
+          {
+            "path": "data/rawPDF/02_规则来源/公路边坡风险评估方法2-su.md",
+            "sha256": "7d0713329524dfbfa15883aea97540c8829ce71bcb716b9ba4b647e4a8acf31c",
+            "pages": [],
+            "clause": "非常稳定，不会变形节点",
+            "quote": "",
+            "standard": "",
+            "source_check": "transcribed_not_expert_approved"
+          }
+        ]
+      }
+    },
+    {
+      "rule_id": "PROJECT-FUSION-GAP",
+      "expected_revision": 1,
+      "expected_snapshot_hash": "e31d35a872a0f4af800d38e1cf7f2fde00cd0706069bc62c4822471e8e279350",
+      "entry": {
+        "review_issues": [],
+        "title": "流程说明：各方法结果综合",
+        "input_requirements": [],
+        "output_text": "综合研判建议先统一对象、部位、时段和工况，再并列归纳各方法结论及依据；不对异类等级直接平均或自动改名。本条是流程说明，不是需要填入的证据。",
+        "limitations": [
+          "综合方案单独设计；本项没有自动定级算法。"
+        ],
+        "sources": [
+          {
+            "path": "data/rawPDF/02_规则来源/公路边坡风险评估方法2-su.md",
+            "sha256": "7d0713329524dfbfa15883aea97540c8829ce71bcb716b9ba4b647e4a8acf31c",
+            "pages": [],
+            "clause": "四路框架",
+            "quote": "",
+            "standard": "",
+            "source_check": "transcribed_not_expert_approved"
+          }
+        ]
+      }
+    },
+    {
+      "rule_id": "APPENDIX-9-CONTEXT",
+      "expected_revision": 1,
+      "expected_snapshot_hash": "bdeadb6fef9f29c2655d6dda49aa244b4cacd25044bd5526c71fceaa82586891",
+      "entry": {
+        "review_issues": [
+          "原表底部高0～30、中等30～70、低70～100，30和70未指定唯一归属。",
+          "原表“地表沟谷密度”和“坡脚河流侵蚀”共用一格0.02权重及单项得分格，未写两指标如何合成；其余独立权重连同该格合计0.985。",
+          "原表坡高0～5、6～20、21～50、51～80、>81，连续量的间隔与81没有覆盖；其余相邻区间共享端点时保留两侧分值。"
+        ],
+        "limitations": [
+          "坡度<30、30～40、>40的归属清楚，已开放含30°与40°的分项计算。整表总分暂不自动补权重或填空档。"
+        ],
+        "sources": [
+          {
+            "path": "data/rawPDF/02_规则来源/附表九斜坡危险性评价表.docx",
+            "sha256": "ea2def779800468180fb187b3345b81d85276411863b68f4d3afc2a80824d417",
+            "pages": [],
+            "clause": "唯一评分表及底部等级栏",
+            "quote": "",
+            "standard": "",
+            "source_check": "transcribed_not_expert_approved"
+          }
+        ]
+      }
+    },
+    {
+      "rule_id": "APPENDIX-10-CONTEXT",
+      "expected_revision": 1,
+      "expected_snapshot_hash": "6cd4b830cf44c3fb91b15886811a09a2e728ee7743ec123e293d42350419ed34",
+      "entry": {
+        "review_issues": [
+          "原表底部高0～30、中等30～70、低70～100，30和70未指定唯一归属。",
+          "坡度10°、25°、40°分别同时落在相邻两个区间，且对应分值不同；整表其他相邻区间的共同端点也需原样保留。"
+        ],
+        "limitations": [
+          "各独立权重合计1.000；坡脚河流侵蚀的“无”及75分是纵向合并格，只计一项。",
+          "附表九和十适用对象与坡度评分不同，分别按各自原表取分，不属于同一表内的两套坡度。",
+          "坡度取值不在重叠端点时可以计算分项。资料缺项不自动补分。"
+        ],
+        "condition_text": "坡高/m｜0–10→90；10–30→65；30–50→35；>50→10｜0.087\n坡度/°｜0–10→90；10–25→65；25–40→25；40–50→55；>50→85｜0.25\n斜坡结构｜反向→90；横向→70；切向→50；顺倾→30；土质→10｜0.10\n岩土体结构｜块状→90；层状→65；碎裂→35；散体→10｜0.05\n距断层距离/m｜>300→90；100–300→70；50–100→50；10–50→30；<10→10｜0.02\n断裂密度/条每单元｜0–1→90；1–3→65；3–5→35；>5→10｜0.035\n地表沟谷密度/条每单元｜0–1→90；1–3→65；3–5→35；>5→10｜0.012\n坡脚河流侵蚀｜无→75；有→25（原表“无”及75分为纵向合并格，只计一次）｜0.04\n地下水｜干燥且地表无泉→90；较湿润、偶有泉→55；潮湿、有积水或泉→20｜0.055\n变形迹象｜无→90；弱→65；中→35；强→10｜0.215\n日降雨量/mm每日｜<30→90；30–50→65；50–120→35；>120→10｜0.066\n人类工程活动｜微弱→90；中等→55；强烈→20｜0.045\n斜坡防护｜正常合理运行→90；设计运行不太规范→55；无、形同虚设或加剧变形→20｜0.025\n原表总分：高0–30、中等30–70、低70–100。",
+        "context": {
+          "raw_table": {
+            "columns": [
+              "指标",
+              "原表条件→分值",
+              "原表权重"
+            ],
+            "rows": [
+              [
+                "坡高/m",
+                "0–10→90；10–30→65；30–50→35；>50→10",
+                "0.087"
+              ],
+              [
+                "坡度/°",
+                "0–10→90；10–25→65；25–40→25；40–50→55；>50→85",
+                "0.25"
+              ],
+              [
+                "斜坡结构",
+                "反向→90；横向→70；切向→50；顺倾→30；土质→10",
+                "0.10"
+              ],
+              [
+                "岩土体结构",
+                "块状→90；层状→65；碎裂→35；散体→10",
+                "0.05"
+              ],
+              [
+                "距断层距离/m",
+                ">300→90；100–300→70；50–100→50；10–50→30；<10→10",
+                "0.02"
+              ],
+              [
+                "断裂密度/条每单元",
+                "0–1→90；1–3→65；3–5→35；>5→10",
+                "0.035"
+              ],
+              [
+                "地表沟谷密度/条每单元",
+                "0–1→90；1–3→65；3–5→35；>5→10",
+                "0.012"
+              ],
+              [
+                "坡脚河流侵蚀",
+                "无→75；有→25（纵向合并格，只计一次）",
+                "0.04"
+              ],
+              [
+                "地下水",
+                "干燥且地表无泉→90；较湿润、偶有泉→55；潮湿、有积水或泉→20",
+                "0.055"
+              ],
+              [
+                "变形迹象",
+                "无→90；弱→65；中→35；强→10",
+                "0.215"
+              ],
+              [
+                "日降雨量/mm每日",
+                "<30→90；30–50→65；50–120→35；>120→10",
+                "0.066"
+              ],
+              [
+                "人类工程活动",
+                "微弱→90；中等→55；强烈→20",
+                "0.045"
+              ],
+              [
+                "斜坡防护",
+                "正常合理运行→90；设计运行不太规范→55；无、形同虚设或加剧变形→20",
+                "0.025"
+              ]
+            ],
+            "notes": []
+          }
+        },
+        "sources": [
+          {
+            "path": "data/rawPDF/02_规则来源/附表十滑坡危险性评价表.docx",
+            "sha256": "5231a3c84886a8550d0f02f8a352bb244f0444edb06c5a36ea480b41ea803c34",
+            "pages": [],
+            "clause": "唯一评分表及底部等级栏",
+            "quote": "",
+            "standard": "",
+            "source_check": "transcribed_not_expert_approved"
+          }
+        ]
+      }
+    },
+    {
+      "rule_id": "APPENDIX-9-ANGLE",
+      "expected_revision": 1,
+      "expected_snapshot_hash": "3e626fb2b1fe7c5f6b4fa8f45ccbd72f1b0c41a85c91d1cb53a94ebf18cf66b9",
+      "entry": {
+        "review_issues": [],
+        "method_parameters": {
+          "unit": "deg",
+          "bands": [
+            {
+              "lower": 0,
+              "upper": 30,
+              "lower_inclusive": true,
+              "upper_inclusive": false,
+              "score": 85,
+              "label": "<30"
+            },
+            {
+              "lower": 30,
+              "upper": 40,
+              "lower_inclusive": true,
+              "upper_inclusive": true,
+              "score": 55,
+              "label": "30～40"
+            },
+            {
+              "lower": 40,
+              "upper": 90,
+              "lower_inclusive": false,
+              "upper_inclusive": true,
+              "score": 20,
+              "label": ">40"
+            }
+          ]
+        },
+        "limitations": [
+          "坡度按0°～90°物理范围输入；分项得分不等于整表危险性等级。"
+        ],
+        "output_text": "按原表区间计算坡度分项；重叠时展示两侧匹配结果，未覆盖时明确说明。",
+        "sources": [
+          {
+            "path": "data/rawPDF/02_规则来源/附表九斜坡危险性评价表.docx",
+            "sha256": "ea2def779800468180fb187b3345b81d85276411863b68f4d3afc2a80824d417",
+            "pages": [],
+            "clause": "坡度（°）栏",
+            "quote": "",
+            "standard": "",
+            "source_check": "transcribed_not_expert_approved"
+          }
+        ],
+        "condition_text": "逐项使用原表坡度区间及比较符号，0°～90°之外不适用；唯一命中时取分，重叠时保留全部匹配分值。"
+      }
+    },
+    {
+      "rule_id": "APPENDIX-10-ANGLE",
+      "expected_revision": 1,
+      "expected_snapshot_hash": "71a65169bfaa37525118fe8f2ba447530fb6415dbe912857283af2659bd4d56d",
+      "entry": {
+        "review_issues": [
+          "原表10°、25°、40°同时命中两档，程序展示两档取分并返回区间重叠；50°属于40～50档。"
+        ],
+        "method_parameters": {
+          "unit": "deg",
+          "bands": [
+            {
+              "lower": 0,
+              "upper": 10,
+              "lower_inclusive": true,
+              "upper_inclusive": true,
+              "score": 90,
+              "label": "0～10"
+            },
+            {
+              "lower": 10,
+              "upper": 25,
+              "lower_inclusive": true,
+              "upper_inclusive": true,
+              "score": 65,
+              "label": "10～25"
+            },
+            {
+              "lower": 25,
+              "upper": 40,
+              "lower_inclusive": true,
+              "upper_inclusive": true,
+              "score": 25,
+              "label": "25～40"
+            },
+            {
+              "lower": 40,
+              "upper": 50,
+              "lower_inclusive": true,
+              "upper_inclusive": true,
+              "score": 55,
+              "label": "40～50"
+            },
+            {
+              "lower": 50,
+              "upper": 90,
+              "lower_inclusive": false,
+              "upper_inclusive": true,
+              "score": 85,
+              "label": ">50"
+            }
+          ]
+        },
+        "limitations": [
+          "坡度按0°～90°物理范围输入；分项得分不等于整表危险性等级。"
+        ],
+        "output_text": "按原表区间计算坡度分项；重叠时展示两侧匹配结果，未覆盖时明确说明。",
+        "sources": [
+          {
+            "path": "data/rawPDF/02_规则来源/附表十滑坡危险性评价表.docx",
+            "sha256": "5231a3c84886a8550d0f02f8a352bb244f0444edb06c5a36ea480b41ea803c34",
+            "pages": [],
+            "clause": "坡度（°）栏",
+            "quote": "",
+            "standard": "",
+            "source_check": "transcribed_not_expert_approved"
+          }
+        ],
+        "condition_text": "逐项使用原表坡度区间及比较符号，0°～90°之外不适用；唯一命中时取分，重叠时保留全部匹配分值。"
+      }
+    },
+    {
+      "rule_id": "CALC-CIRCULAR-PROJECT-20261127",
+      "expected_revision": 1,
+      "expected_snapshot_hash": "a7abaee3edea5ce2f9ec3ad6075d68d60628b99e73088cacebd91b50f2cc8c73",
+      "entry": {
+        "review_issues": [],
+        "condition_text": "按来件PPT原式计算给定滑面或条块的N、T、R和稳定性系数Ks；输入正常/天然工况的单位宽度力与角度。",
+        "input_requirements": [
+          "G、Gb、Pw（kN/m），c（kPa），φ、θ（度），滑面长度l（m）。",
+          "Pw>0时另填地下水位面倾角α（度）；Pw=0时α不影响结果。",
+          "圆弧法逐条填写参数；平面法填写一组。θ与α采用同一断面和方向约定。"
+        ],
+        "limitations": [
+          "按给定滑面和静力参数代入原式；不计算动水压力、不搜索滑面。",
+          "Pw为kN/m而非kPa；非零时须给地下水位面倾角α，所有角度采用同一方向约定。",
+          "输出系数及N/T/R，不将系数直接改名为风险等级。"
+        ],
+        "output_text": "直接输出Ks以及N、T、R中间量。参数缺失指出具体字段；系数需要另按适用标准解释。",
+        "context": {
+          "formula_lines": [
+            "Ks = ΣRi / ΣTi",
+            "Ni = (Gi + Gbi) cosθi + Pwi sin(αi − θi)",
+            "Ti = (Gi + Gbi) sinθi + Pwi cos(αi − θi)",
+            "Ri = Ni tanφi + ci li"
+          ],
+          "calculation_version": "1.1.0-project-20261127-formula"
+        },
+        "sources": [
+          {
+            "path": "data/rawPDF/02_规则来源/解析计算方法.pptx",
+            "sha256": "ca8566c0906989742b365436e3aeb20560a6325c6f4ba7a7c20fadecc851c195",
+            "pages": [
+              1
+            ],
+            "clause": "第1页 圆弧滑动法",
+            "quote": "Ks = ΣRi / ΣTi；N = (G + Gb) cosθ + Pw sin(α − θ)；T = (G + Gb) sinθ + Pw cos(α − θ)；R = N tanφ + c l",
+            "standard": "解析计算方法（20261127来件）",
+            "source_check": "unchecked"
+          }
+        ]
+      }
+    },
+    {
+      "rule_id": "CALC-PLANAR-PROJECT-20261127",
+      "expected_revision": 1,
+      "expected_snapshot_hash": "9806d4265210b6070496a155791e145f46f1f55cc3916f85efc81804d5dde0ca",
+      "entry": {
+        "review_issues": [],
+        "condition_text": "按来件PPT原式计算给定滑面或条块的N、T、R和稳定性系数Ks；输入正常/天然工况的单位宽度力与角度。",
+        "input_requirements": [
+          "G、Gb、Pw（kN/m），c（kPa），φ、θ（度），滑面长度l（m）。",
+          "Pw>0时另填地下水位面倾角α（度）；Pw=0时α不影响结果。",
+          "圆弧法逐条填写参数；平面法填写一组。θ与α采用同一断面和方向约定。"
+        ],
+        "limitations": [
+          "按给定滑面和静力参数代入原式；不计算动水压力、不搜索滑面。",
+          "Pw为kN/m而非kPa；非零时须给地下水位面倾角α，所有角度采用同一方向约定。",
+          "输出系数及N/T/R，不将系数直接改名为风险等级。"
+        ],
+        "output_text": "直接输出Ks以及N、T、R中间量。参数缺失指出具体字段；系数需要另按适用标准解释。",
+        "context": {
+          "formula_lines": [
+            "Ks = R / T",
+            "N = (G + Gb) cosθ + Pw sin(α − θ)",
+            "T = (G + Gb) sinθ + Pw cos(α − θ)",
+            "R = N tanφ + c l"
+          ],
+          "calculation_version": "1.1.0-project-20261127-formula"
+        },
+        "sources": [
+          {
+            "path": "data/rawPDF/02_规则来源/解析计算方法.pptx",
+            "sha256": "ca8566c0906989742b365436e3aeb20560a6325c6f4ba7a7c20fadecc851c195",
+            "pages": [
+              2
+            ],
+            "clause": "第2页 平面滑动法",
+            "quote": "Ks = R / T；N = (G + Gb) cosθ + Pw sin(α − θ)；T = (G + Gb) sinθ + Pw cos(α − θ)；R = N tanφ + c l",
+            "standard": "解析计算方法（20261127来件）",
+            "source_check": "unchecked"
+          }
+        ]
+      }
+    }
+  ]
+}

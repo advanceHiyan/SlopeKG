@@ -61,6 +61,7 @@ PUBLIC_STATIC_PREFIXES = (
 )
 DENIED_STATIC_PATH = "__slopekg_access_denied__"
 _UPLOAD_LOCK = threading.Lock()
+_MONITORING_EXPORT_LOCK = threading.Lock()
 
 
 def origin_matches_host(origin: str | None, host: str | None) -> bool:
@@ -175,6 +176,24 @@ def reserve_export_destination(directory: Path, file_name: str):
     except BaseException:
         destination.unlink(missing_ok=True)
         raise
+
+
+def save_monitoring_export(directory: Path, file_name: str, query, paths):
+    """Reuse an identical named report; retain older reports when content changes."""
+    with _MONITORING_EXPORT_LOCK:
+        with reserve_export_destination(directory, file_name) as destination:
+            result = export_monitoring_report(destination, query, paths)
+            content = destination.read_bytes()
+            stem = Path(file_name).stem
+            for previous in sorted(directory.glob('*.html'), key=lambda p: (p.name != file_name, p.name)):
+                suffix = previous.stem.removeprefix(stem + '_')
+                same_name = previous.name == file_name or (previous.stem.startswith(stem + '_') and suffix.isdecimal())
+                if previous == destination or not same_name or previous.is_symlink() or not previous.is_file():
+                    continue
+                if previous.stat().st_size == len(content) and previous.read_bytes() == content:
+                    destination.unlink()
+                    return previous, result
+            return destination, result
 
 
 def reject_json_constant(value: str) -> None:
@@ -382,6 +401,14 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
                         remaining-=len(chunk)
             except (BrokenPipeError,ConnectionResetError):pass
             except (OSError,ValueError) as exc:self.write_json({'error':str(exc)},status=HTTPStatus.BAD_REQUEST)
+            return True
+        if parsed.path == '/api/agent-recognition/corrections':
+            try:
+                from .agent_review import review_state
+                query=parse_qs(parsed.query)
+                self.write_json(review_state(PATHS,query.get('run',[''])[0]))
+            except (OSError,ValueError,KeyError,TypeError) as exc:
+                self.write_json({'error':str(exc)},status=HTTPStatus.BAD_REQUEST)
             return True
         if parsed.path == '/api/agent-recognition':
             try:
@@ -748,12 +775,19 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
 
 
     def _post_pipeline(self, parsed: Any) -> bool:
+        if parsed.path == '/api/agent-recognition/corrections':
+            try:
+                from .agent_review import save_review
+                self.write_json(save_review(PATHS, self.read_json_body()))
+            except (OSError,ValueError,KeyError,TypeError) as exc:
+                self.write_json({'error':str(exc)}, status=HTTPStatus.BAD_REQUEST)
+            return True
         if parsed.path == '/api/agent-recognition/assessment':
             try:
                 from .agent_service import intake_assessments
                 body=self.read_json_body()
                 if not isinstance(body,dict):raise ValueError('请求必须为对象')
-                self.write_json(intake_assessments(PATHS,str(body.get('run_id',''))))
+                self.write_json(intake_assessments(PATHS,str(body.get('run_id','')),body.get('candidate_revision')))
             except (OSError,ValueError,TypeError) as exc:self.write_json({'error':str(exc)},status=HTTPStatus.BAD_REQUEST)
             return True
         if parsed.path == '/api/agent-recognition/stop':
@@ -809,8 +843,7 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
                 body = self.read_json_body()
                 file_name = safe_export_name(str(body.get("file_name") or "会昌监测历史回放"))
                 query = {key: [str(body[key])] for key in ("start", "end") if key in body}
-                with reserve_export_destination(PATHS.output_dir / "share", file_name) as destination:
-                    result = export_monitoring_report(destination, query, PATHS)
+                destination, result = save_monitoring_export(PATHS.output_dir / "share", file_name, query, PATHS)
             except (TypeError, ValueError, OSError) as exc:
                 self.write_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
                 return True

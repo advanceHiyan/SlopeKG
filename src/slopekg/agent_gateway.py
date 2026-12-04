@@ -55,6 +55,7 @@ class AgentGateway(AbstractContextManager):
         self._root = Path(root)
         self._lock = threading.Lock()
         self.receipts = []
+        self.local_rejections = []
         self.transport = transport or urllib.request.build_opener(NoRedirect()).open
         self.allowed_tools = DOCUMENT_TOOLS if allowed_tools is None else frozenset(allowed_tools)
         if not self.allowed_tools or not self.allowed_tools <= DOCUMENT_TOOLS | ASSESSMENT_TOOLS:
@@ -72,8 +73,10 @@ class AgentGateway(AbstractContextManager):
             def log_message(self, *_args):
                 pass
 
-            def reject(self, status, message):
-                body = json.dumps({'error': {'message': message, 'type': 'invalid_request_error'}}).encode()
+            def reject(self, status, message, code=None):
+                error = {'message': message, 'type': 'invalid_request_error'}
+                if code is not None: error['code'] = code
+                body = json.dumps({'error': error}).encode()
                 self.send_response(status)
                 self.send_header('Content-Type', 'application/json')
                 self.send_header('Content-Length', str(len(body)))
@@ -98,7 +101,13 @@ class AgentGateway(AbstractContextManager):
                         return self.reject(400, 'SDK tool catalog changed; compatibility check required')
                     with owner._lock:
                         if owner.max_calls is not None and len(owner.receipts) >= owner.max_calls:
-                            return self.reject(400, 'Run generation-call limit reached; task remains incomplete')
+                            # This request never reaches the provider. Keep its terminal
+                            # cause separate from billable generation receipts and usage.
+                            owner.local_rejections.append({'code': 'generation_call_limit', 'at': utc_now(),
+                                'limit': owner.max_calls, 'sent_to_provider': False})
+                            dump(owner.audit_dir / 'local-rejections.json', owner.local_rejections)
+                            return self.reject(400, 'Run generation-call limit reached; task remains incomplete',
+                                               code='generation_call_limit')
                         number = len(owner.receipts) + 1
                         receipt = {'number': number, 'started_at': utc_now(), 'status': 'started'}
                         owner.receipts.append(receipt)

@@ -3,6 +3,15 @@
   const {getJson,escapeHtml:e} = window.SlopeKGApi, $ = id => document.getElementById(id);
   let documents = [], runs = [];
   const selected = new Set();
+  function previewUrl(path) {
+    // recognition/documents returns a raw project-relative path, including data/rawPDF/.
+    const parts = String(path).split('/');
+    if (parts[0] !== 'data' || parts[1] !== 'rawPDF' || parts.length < 3 ||
+        parts.some(part => !part || part === '.' || part === '..' || part.includes('\\'))) {
+      throw Error('原文路径不在资料目录内');
+    }
+    return '/' + parts.map(encodeURIComponent).join('/');
+  }
   function render() {
     const q = $('librarySearch').value.trim().toLowerCase();
     const shown = documents.filter(d => d.path.toLowerCase().includes(q));
@@ -18,7 +27,15 @@
   }
   $('librarySearch').oninput=render;
   $('libraryRows').onchange=event=>{const p=event.target.dataset.file;if(p){event.target.checked?selected.add(p):selected.delete(p);render();}};
-  $('libraryRows').onclick=event=>{const b=event.target.closest('[data-preview]');if(!b)return;$('libraryPreviewTitle').textContent=b.dataset.preview;$('libraryPdf').src='/data/rawPDF/'+b.dataset.preview.split('/').map(encodeURIComponent).join('/');$('libraryPreview').showModal();};
+  $('libraryRows').onclick=event=>{
+    const b=event.target.closest('[data-preview]');if(!b)return;
+    try {
+      const url=previewUrl(b.dataset.preview);
+      $('libraryPreviewTitle').textContent=b.dataset.preview;
+      $('libraryPdf').src=url;
+      $('libraryPreview').showModal();
+    } catch(err) { $('libraryStatus').textContent='原文预览失败：'+err.message; }
+  };
   $('libraryPreview').addEventListener('close',()=>{$('libraryPdf').src='about:blank';});
   $('identifySelected').onclick=()=>{const q=new URLSearchParams({new:'1',return_to:location.pathname});for(const f of selected)q.append('file',f);location.href='./pdf-ingestion.html?'+q;};
   $('libraryUpload').onclick=()=>$('libraryInput').click();

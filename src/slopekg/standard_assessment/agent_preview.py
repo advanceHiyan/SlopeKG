@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from dataclasses import fields
 from pathlib import Path
 import tempfile
 
@@ -14,6 +15,7 @@ from .agent_bridge import prepare, validate_submission
 from .contract import applicability, encoded
 from .service import StandardAssessmentService
 from ..provenance import source_revision
+from ..config import DemoPaths
 
 
 def preview_submission(paths, workspace):
@@ -54,16 +56,36 @@ def preview_submission(paths, workspace):
         raise ValueError('Preview scratch escapes task workspace')
     rows = []
     with tempfile.TemporaryDirectory(prefix='assessment-preview-', dir=scratch) as tmp:
-        api = StandardAssessmentService(paths, database=Path(tmp)/'preview.sqlite')
+        root = Path(tmp)
+        # ``prepare`` registers its source as well as writing the assessment.
+        # Isolating only SQLite leaves that registration in the caller's catalog.
+        # Every writable path belongs to this transient project. Only the frozen
+        # manifest and active rule file need copies; original PDFs stay read-only.
+        local = {f.name: root / f.name for f in fields(DemoPaths)
+                 if isinstance(getattr(paths, f.name), Path)}
+        local['root'] = root
+        preview_paths = DemoPaths(**local, assessment_test_only=True)
+        source = root/'manifest.json'
+        manifest_blob = (workspace/'manifest.json').read_bytes()
+        if hashlib.sha256(manifest_blob).hexdigest() != snapshots['manifest.json']:
+            raise ValueError('Inputs changed while preview was running; run check_outputs again')
+        source.write_bytes(manifest_blob)
+        rule_name = 'data/standards/GBT40112-2021/landslide_current.review.json'
+        rules_source = Path(paths.root)/rule_name
+        rules_blob = rules_source.read_bytes()
+        rules_copy = root/rule_name
+        rules_copy.parent.mkdir(parents=True, exist_ok=True)
+        rules_copy.write_bytes(rules_blob)
+        api = StandardAssessmentService(preview_paths, database=root/'preview.sqlite')
         for proposal in submission['cases']:
             doc = next(d for d in documents if d['id'] == proposal['document_id'])
             # The transient database refers to the exact manifest. It is never
             # published as an immutable PDF history or professional review.
             data = {'run': run, 'run_id': run['run_id'], 'route': 'agent', 'document': doc['id'],
-                'doc': doc, 'raw': doc['facts'], 'source': workspace/'manifest.json',
+                'doc': doc, 'raw': doc['facts'], 'source': source,
                 'sha256': doc['source_sha256'], 'run_hash': digest}
             meta = {'id': 'preview-only', 'manifest_sha256': snapshots['manifest.json']}
-            made = prepare(data, {'subject_id': proposal['id']}, paths, meta, {}, digest, api=api)
+            made = prepare(data, {'subject_id': proposal['id']}, preview_paths, meta, {}, digest, api=api)
             case, result = made['case'], made['result']
             inputs = []
             for m in case['debug_mapping']:
@@ -82,6 +104,8 @@ def preview_submission(paths, workspace):
                 'table17': result['table17_result'], 'missing': result.get('minimal_missing', []),
                 'conflicts': result.get('conflicts', []), 'review_status': result['review_status'],
                 'formal_assessment_enabled': False})
+        if rules_source.read_bytes() != rules_blob:
+            raise ValueError('Assessment rules changed while preview was running; run check_outputs again')
     for name, digest in snapshots.items():
         p = (workspace/name).resolve(strict=True)
         if not p.is_relative_to(workspace) or hashlib.sha256(p.read_bytes()).hexdigest() != digest:

@@ -1,5 +1,6 @@
 """Loss-aware reconstruction, overlapping groups and source-bound candidate checks."""
 from collections import defaultdict
+from copy import deepcopy
 import re
 from .model_client import content_hash
 from .visual_contract import ContractError, bbox
@@ -168,6 +169,8 @@ def _extract_claims(answer,blocks,groups,document_id):
         if not raw['subject']:errors.append('unresolved_subject')
         parent=raw.get('parent_subject','')
         if not isinstance(parent,str):raise ContractError('Invalid parent subject')
+        if parent and normalized(parent) == normalized(raw['subject']):
+            errors.append('self_parent')
         parent_evidence=[]
         for e in object_rows({'parent_evidence':raw.get('parent_evidence',[])},'parent_evidence'):
             b=index.get(e.get('block_id'));quote=e.get('quote')
@@ -221,27 +224,126 @@ def reconcile(answer,claims,blocks,groups,document_id):
         'issues':answer.get('issues',[]),'repair_requests':answer.get('repair_requests',[])}
 
 
-def consolidate(claims):
+def _value_sources(row):
+    """Source positions carrying the value, excluding supplementary headers."""
+    evidence = row.get('evidence', [])
+    matched = [e for e in evidence if literal_supported(str(row.get('value', '')), e.get('quote', ''))]
+    return matched or evidence
+
+
+def _source_identity(row):
+    # Classification and generated list keys are not the identity of a fact.
+    # Distinct source rows must survive even when their values are identical.
+    positions = {(str(e.get('page', '')), e.get('block_id', ''), normalized(e.get('quote', '')))
+                 for e in _value_sources(row)}
+    return tuple(sorted(positions)) if positions else (('unlocated', str(row.get('id', ''))),)
+
+
+def _supported_item_key(row):
+    key = str(row.get('item_key', '')).strip()
+    if not key or any(normalized(key) == normalized(row.get(k, '')) for k in ('value', 'unit', 'subject')):
+        return None
+    return key if any(literal_supported(key, e.get('quote', '')) for e in _value_sources(row)) else None
+
+
+def _distinct_source_items(left, right):
+    """Only unambiguous source identifiers can separate parallel list records.
+
+    An arbitrary generated key, a value reused as a key, or a whole-table quote
+    containing both keys cannot suppress a possible conflict. This is a lexical
+    identity check, not an approval of the model's ownership interpretation.
+    """
+    a, b = (_supported_item_key(row) for row in (left, right))
+    if not a or not b or normalized(a) == normalized(b):
+        return False
+    for row, own, other in ((left, a, b), (right, b, a)):
+        quotes = [e.get('quote', '') for e in _value_sources(row)]
+        if not any(literal_supported(own, q) for q in quotes) or any(literal_supported(other, q) for q in quotes):
+            return False
+    return True
+
+
+def _repeat_field(left, right, fields):
+    """A known collection is not a single-valued slot for the whole slope."""
+    code = left.get('field_code')
+    if not code or code != right.get('field_code'):
+        return False
+    for row in (left, right):
+        if (row.get('attribute_mapping_review') == 'conflict'
+                or 'attribute_mapping_conflict' in row.get('quality_issues', [])
+                or any(c.get('field_code') not in ('', code) for c in row.get('classification_candidates', []))):
+            return False
+    spec = fields.get(code, {})
+    return bool(spec.get('selectable') and (spec.get('repeat_path') or spec.get('data_type', '').startswith('array<')))
+
+
+def _flag(row, issue, reason):
+    row.update(status='pending', reason=reason)
+    row['quality_issues'] = list(dict.fromkeys(row.get('quality_issues', []) + [issue]))
+
+
+def _classification(row):
+    return {k: row.get(k, '') for k in ('id', 'field', 'field_code', 'item_key')}
+
+
+def consolidate(claims, attribute_contract=None):
     result=[]; seen={}
+    fields = {f['code']: f for f in (attribute_contract or {}).get('fields', [])}
+    dimensions = ('document_id','subject_key','subject','kind','field','unit','scope','time','condition','role','target')
     for raw in claims:
-        key=tuple(normalized(raw.get(k,'')) for k in ('subject_key','subject','kind','field','field_code','item_key','value','unit','scope','time','condition','role','target'))
+        key=(tuple(normalized(raw.get(k,'')) for k in dimensions), normalized(raw.get('value','')), _source_identity(raw))
         if key in seen:
             old=seen[key]; old['duplicate_claim_ids'].append(raw['id'])
             old['origin_groups']=list(dict.fromkeys(old['origin_groups']+raw['origin_groups']))
             evidence={(e['block_id'],e['quote']):e for e in old['evidence']+raw['evidence']}
             old['evidence']=list(evidence.values())
+            old['classification_candidates'].extend(deepcopy(raw.get('classification_candidates') or [_classification(raw)]))
             # A conflicting review never becomes supported by duplicate counting.
             if raw['status']!=old['status'] or raw['quality_issues']:
                 old.update(status='pending',reason='duplicate_review_disagreement')
+            old['quality_issues']=list(dict.fromkeys(old['quality_issues']+raw['quality_issues']))
+            codes=list(dict.fromkeys(c['field_code'] for c in old['classification_candidates'] if c.get('field_code')))
+            if len(codes)>1:
+                _flag(old, 'attribute_mapping_conflict', 'duplicate_classification_disagreement')
+                old.update(attribute_mapping_review='conflict', attribute_code=None)
+            elif codes and not old.get('field_code'):
+                old['field_code']=codes[0]
             continue
-        item={**raw,'evidence':list(raw['evidence']),'origin_groups':list(raw['origin_groups']),'duplicate_claim_ids':[]}
+        item=deepcopy(raw)
+        item.setdefault('quality_issues', [])
+        item['duplicate_claim_ids']=[]
+        item['classification_candidates']=deepcopy(raw.get('classification_candidates') or [_classification(raw)])
         seen[key]=item;result.append(item)
     buckets=defaultdict(list)
     for row in result:
-        buckets[tuple(normalized(row.get(k,'')) for k in ('subject_key','subject','kind','field','field_code','item_key','unit','scope','time','condition','role','target'))].append(row)
+        buckets[tuple(normalized(row.get(k,'')) for k in dimensions)].append(row)
     for rows in buckets.values():
-        if len({normalized(r['value']) for r in rows})>1:
-            for row in rows:
-                row.update(status='pending',reason='parallel_values_require_review')
-                row['quality_issues']=list(dict.fromkeys(row['quality_issues']+['possible_conflict']))
+        for i, left in enumerate(rows):
+            for right in rows[i+1:]:
+                if normalized(left['value']) != normalized(right['value']) and not _distinct_source_items(left, right):
+                    a, b = _supported_item_key(left), _supported_item_key(right)
+                    same_item = bool(a and b and normalized(a) == normalized(b))
+                    unknown_repeat = _repeat_field(left, right, fields) and not same_item
+                    for row in (left, right):
+                        if unknown_repeat:
+                            _flag(row, 'repeat_identity_requires_review', 'repeat_record_association_requires_review')
+                        else:
+                            _flag(row, 'possible_conflict', 'parallel_values_require_review')
+    # Preserve explicit parent claims but never let a self/cyclic hierarchy be
+    # promoted by a supported model review or by consolidation.
+    parents=defaultdict(set)
+    for row in result:
+        subject, parent=normalized(row.get('subject','')), normalized(row.get('parent_subject',''))
+        if subject and parent:
+            parents[(row.get('document_id',''), subject)].add(parent)
+    for row in result:
+        doc=row.get('document_id',''); subject=normalized(row.get('subject',''))
+        pending=list(parents.get((doc,subject), ())); visited=set()
+        while pending:
+            parent=pending.pop()
+            if parent == subject:
+                _flag(row, 'parent_cycle', 'cyclic_parent_requires_review')
+                break
+            if parent not in visited:
+                visited.add(parent); pending.extend(parents.get((doc,parent), ()))
     return result

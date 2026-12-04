@@ -230,7 +230,7 @@ class AgentContracts(unittest.TestCase):
                 self.assertNotIn('max_completion_tokens',sent)
                 self.assertEqual(captured[0].get_header('Authorization'),'Bearer private-test-secret')
                 audit = Path(td)/'audit'
-                self.assertEqual({p.name for p in audit.iterdir()}, {'0001.receipt.json', 'receipts.json'})
+                self.assertEqual({p.name for p in audit.iterdir()}, {'0001.receipt.json', 'receipts.json', 'local-rejections.json'})
                 receipt = json.loads((audit/'0001.receipt.json').read_text(encoding='utf-8'))
                 self.assertEqual(receipt['request_sha256'], hashlib.sha256(captured[0].data).hexdigest())
                 self.assertEqual(receipt['truncated'], finish == 'length')

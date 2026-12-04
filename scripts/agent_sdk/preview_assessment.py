@@ -5,12 +5,12 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT/'src'))
-from slopekg.config import PATHS
+from slopekg.config import DemoPaths
 from slopekg.agent_pipeline import load, validate_outputs
 from slopekg.standard_assessment.agent_preview import preview_submission
 
 
-def check_delivery(workspace, audit):
+def check_delivery(workspace, audit, *, source_paths=None):
     manifest = load(workspace / 'manifest.json')
     calls = [json.loads(line) for line in audit.read_text(encoding='utf-8').splitlines() if line.strip()]
     checked = validate_outputs(workspace, manifest, calls)
@@ -23,7 +23,9 @@ def check_delivery(workspace, audit):
         return {'ok': True, 'stage': 'ready', 'recognition': recognition, 'errors': [],
                 'slope_library': {'status': 'ready_to_store', 'figures': len(checked.get('figures', []))}}
     try:
-        result = preview_submission(PATHS, workspace)
+        # These paths identify the read-only rules source. preview_submission
+        # creates a separate transient project for every writable destination.
+        result = preview_submission(source_paths or DemoPaths(root=ROOT), workspace)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         return {'ok': False, 'stage': 'assessment', 'recognition': recognition, 'errors': [str(exc)]}
     return {'ok': True, 'stage': 'ready', 'recognition': recognition, 'errors': [],

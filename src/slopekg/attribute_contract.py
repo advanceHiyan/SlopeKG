@@ -83,8 +83,9 @@ def recognition_prompt(compiled=None, paths=None):
     """Compact, lossless field descriptions for bounded reading-group prompts."""
     compiled = compiled or recognition_contract(paths)
     lines = ['属性采集字典 ' + compiled['version'],
-             '可选 field_code 使用下列完整编码；field 保留原文称呼。不匹配仍保存自由事实，不强行归类。',
+             'field_code 字段使用下列完整编码或空字符串；field 保留原文称呼。不匹配仍保存自由事实，不强行归类。',
              '原值、单位、对象、部位、时期、工况、否定与重复记录关联分别保留。待分类/待格式仍采集原文，不造枚举、等级或频率。',
+             '这是原文分类候选，不是待填问卷；不因列出某项就另造“是/有”，不因未提到就填“否/无”。编码存在不等于含义已核实。',
              '标记为不采集属性的项目按附件或外部引用分流，不从图片生成病害事实，不启动实时监测。']
     for field in compiled['fields']:
         parts = [field['code'], field['label_path'], field['data_type']]
@@ -114,15 +115,27 @@ def resolve_field(value, compiled=None):
 
 
 def recognition_metadata(row, compiled=None):
-    """Mapping metadata only; an unknown claimed code never changes raw facts."""
+    """Code eligibility only, never semantic approval or source verification."""
     compiled = compiled or contract()
+    candidates = row.get('classification_candidates')
+    candidates = candidates if isinstance(candidates, list) else []
+    issues = row.get('quality_issues')
+    issues = issues if isinstance(issues, list) else []
+    alternatives = {c.get('field_code') for c in candidates
+                    if isinstance(c, dict) and isinstance(c.get('field_code'), str) and c['field_code']}
+    if (len(alternatives) > 1 or row.get('attribute_mapping_review') == 'conflict'
+            or 'attribute_mapping_conflict' in issues):
+        return {'attribute_mapping_status': 'unmapped', 'attribute_code': None,
+                'attribute_mapping_review': 'conflict', 'attribute_mapping_basis': 'conflicting_candidates'}
     supplied = row.get('field_code')
     if supplied:
         spec = next((f for f in compiled['fields'] if f['code'] == supplied), None)
     else:
         spec = resolve_field(row.get('field') or row.get('property_code') or row.get('property'), compiled)
     return {'attribute_mapping_status': ('unmapped' if not spec else 'mapped' if spec['selectable'] else 'not_collectable'),
-            'attribute_code': spec['code'] if spec else None}
+            'attribute_code': spec['code'] if spec else None,
+            'attribute_mapping_review': 'pending' if spec and spec['selectable'] else 'not_applicable',
+            'attribute_mapping_basis': ('supplied_code' if supplied else 'exact_label') if spec else 'unresolved'}
 
 
 def normalize_value(spec, raw_value):

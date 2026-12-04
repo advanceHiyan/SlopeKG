@@ -4,6 +4,7 @@ import {createRequire} from 'node:module';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {continueDelivery} from './delivery_check.mjs';
 import {visibleTraceEvent} from './trace_events.mjs';
+import {turnCompletion} from './turn_completion.mjs';
 
 const spec=JSON.parse(await fs.readFile(process.argv[2],'utf8'));
 const requireRuntime=createRequire(path.join(spec.modules,'..','package.json'));
@@ -55,6 +56,16 @@ const compatibility={sdk_version:sdkManifest.version,runtime_version:runtimeMani
 let timedOut=false;
 const deadline=spec.timeout_seconds ? setTimeout(()=>{timedOut=true;harness.close().catch(()=>{});},spec.timeout_seconds*1000) : null;
 let stopping=false;
+let completion={schema_version:1,session_id:spec.session_id,status:'running',attempt:0,turns:[]};
+const saveCompletion=()=>fs.writeFile(path.join(spec.control_dir,'sdk-completion.json'),JSON.stringify(completion,null,2));
+const interruption=async()=>{
+  let cancelled=stopping;
+  try{await fs.access(path.join(spec.control_dir,'stop.request.json'));cancelled=true;}
+  catch(error){if(error.code!=='ENOENT')throw error;}
+  if(cancelled)return {status:'cancelled',code:'cancelled',message:'用户主动停止；已生成文件保留，未完成最终核验。'};
+  if(timedOut)return {status:'failed',code:'timeout',message:'识别达到本次运行时间上限；已有候选已保留，尚未完成最终核验。'};
+  return null;
+};
 const stopWatcher=setInterval(async()=>{
   if(stopping)return;
   try{await fs.access(path.join(spec.control_dir,'stop.request.json'));}catch{return;}
@@ -71,23 +82,41 @@ try{
   await fs.writeFile(path.join(spec.control_dir,'compatibility.json'),JSON.stringify(compatibility,null,2));
   if(spec.preflight_only){console.log(JSON.stringify({status:'ready',...compatibility}));}
   else{
-    const result=await continueDelivery({spec,run: prompt=>harness.run(prompt,{sessionId:spec.session_id,onNotification:n=>{
-      const event = n.params?.event;
-      if (n.method === 'session.event' && n.params.sessionId === spec.session_id && visibleTraceEvent(event)) {
-        process.stdout.write(JSON.stringify({slopekg_trace: event})+'\n');
-      }
-    }}),stopped: async()=>{
-      if(stopping||timedOut)return true;
-      try{await fs.access(path.join(spec.control_dir,'stop.request.json'));return true;}
-      catch(error){if(error.code!=='ENOENT')throw error;return false;}
-    }});
+    const result=await continueDelivery({spec,run: async prompt=>{
+      completion={schema_version:1,session_id:spec.session_id,status:'running',attempt:completion.attempt+1,turns:[]};
+      await saveCompletion(); // A repair may not inherit the first turn's success.
+      const result=await harness.run(prompt,{sessionId:spec.session_id,onNotification:n=>{
+        const event = n.params?.event;
+        if (n.method === 'session.event' && n.params.sessionId === spec.session_id) {
+          if(event?.type==='turn/end')completion.turns.push({seq:event.seq,turn:event.data?.turn,reason:event.data?.reason});
+          if(visibleTraceEvent(event))process.stdout.write(JSON.stringify({slopekg_trace: event})+'\n');
+        }
+      }});
+      Object.assign(completion,turnCompletion(result,spec.session_id),await interruption());
+      await saveCompletion();
+      if(completion.status!=='completed')throw Error(completion.message);
+      return result;
+    },stopped: async()=>Boolean(await interruption())});
+    const stopped=await interruption();
+    if(stopped){Object.assign(completion,stopped);await saveCompletion();throw Error(completion.message);}
     console.log(JSON.stringify({status:'idle',session_id:result.sessionId,final_response:result.finalResponse}));
   }
 }catch(e){
+  const stopped=await interruption();
+  if(stopped)Object.assign(completion,stopped);
+  else if(!['failed','cancelled'].includes(completion.status))Object.assign(completion,
+    {status:'failed',code:'sdk_error',message:'识别会话执行异常；已有候选已保留，详情见 SDK 错误记录。'});
+  await saveCompletion();
   await fs.writeFile(path.join(spec.control_dir,'sdk_error.txt'),String(e.stack??e));
   console.error(String(e.message??e));process.exitCode=1;
 }finally{
   clearTimeout(deadline);
   clearInterval(stopWatcher);
-  try{await harness.close();}catch(e){process.exitCode=1;console.error('SDK cleanup failed: '+e.message);}
+  try{await harness.close();}catch(e){
+    process.exitCode=1;console.error('SDK cleanup failed: '+e.message);
+    if(completion.status==='completed'){
+      Object.assign(completion,{status:'failed',code:'cleanup_error',message:'识别会话未正常关闭；已有候选已保留，需核查会话状态。'});
+      await saveCompletion();
+    }
+  }
 }

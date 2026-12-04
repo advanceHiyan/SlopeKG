@@ -236,11 +236,15 @@ def seal_record(paths, record_id, *, run, extra=None):
         source_sha256=run['documents'][0]['source_sha256'], processing_status=run.get('processing_status'), **(extra or {}))
 
 
-def save_snapshot(paths, *, route, run_id, document, label, agent_submission=None, agent_intake_origin=None):
+def save_snapshot(paths, *, route, run_id, document, label, agent_submission=None, agent_intake_origin=None,
+                  expected_candidate_revision=None):
     meta = create_record(paths, label=label, route=route, mode='snapshot')
     record_id = meta['id']
     try:
         run, _ = capture_snapshot(paths, record_id, route=route, run_id=run_id, document=document)
+        if (expected_candidate_revision is not None
+                and run.get('candidate_review', {}).get('revision', 0) != expected_candidate_revision):
+            raise ValueError('候选核对版本在交接期间变化，未发布混合版本快照；请刷新后重试')
         if agent_submission is not None:
             if route != 'agent': raise ValueError('仅第五路接收 Agent 提交')
             run['assessment_submission'] = agent_submission

@@ -21,9 +21,6 @@ PUBLIC_FIELDS = ('unit_weight_kn_m3', 'cohesion_kpa', 'friction_angle_deg',
                  'slope_angle_deg', 'height_m', 'pore_pressure_ratio')
 PUBLIC_UNITS = ('kN/m3', 'kPa', 'degree', 'degree', 'm', 'dimensionless')
 PRIORITIES = {'P1', 'P2', 'P3', 'P4'}
-MODEL_FACT_TYPES = {'Lithology', 'Stratum', 'StructuralPlane', 'TerrainSetting',
-                    'DeformationObservation', 'HydrologyObservation',
-                    'ProtectionWork', 'MaterialParameterSet'}
 
 
 def digest(value: Any) -> str:
@@ -161,98 +158,6 @@ def quantity(props: dict, prefix: str, unit: str) -> dict:
                  'reported_value' if lo is not None or hi is not None else 'missing')
     return {'minimum': lo, 'maximum': hi, 'raw_text': raw, 'unit': unit, 'qualifier': qualifier,
             'field_source_status': 'unverified_field_locator', 'verified_evidence_ids': []}
-
-
-def build_local_cases(graph: dict, graph_sha256: str) -> tuple[list[dict], list[dict], list[dict]]:
-    nodes = {n['id']: n for n in graph['nodes']}
-    evidence = {e['id']: e for e in graph['evidence']}
-    if len(nodes) != len(graph['nodes']) or len(evidence) != len(graph['evidence']):
-        raise ValueError('Duplicate graph or evidence IDs')
-    slopes = sorted((n for n in graph['nodes'] if n['type'] == 'Slope'), key=lambda n: n['id'])
-    cases, source_facts, prior_conclusions = [], [], []
-    by_source = defaultdict(list)
-    for edge in graph['edges']:
-        if edge['source'] not in nodes or edge['target'] not in nodes:
-            raise ValueError(f'Dangling graph edge {edge["id"]}')
-        ref = edge.get('props', {}).get('evidence')
-        if ref and ref not in evidence:
-            raise ValueError(f'Unresolved evidence {ref}')
-        by_source[edge['source']].append(edge)
-    # Slopes sharing a document belong to the same engineering source group.
-    parent = {n['id']: n['id'] for n in slopes}
-    def find(x):
-        while parent[x] != x:
-            x = parent[x]
-        return x
-    owners = {}
-    docs_by_slope = {}
-    for slope in slopes:
-        refs = {e.get('props', {}).get('evidence') for e in by_source[slope['id']]}
-        refs.discard(None)
-        docs = sorted({evidence[e]['document_id'] for e in refs})
-        docs_by_slope[slope['id']] = docs
-        for doc in docs:
-            if doc in owners:
-                parent[find(slope['id'])] = find(owners[doc])
-            else:
-                owners[doc] = slope['id']
-    components = defaultdict(list)
-    for slope in slopes:
-        components[find(slope['id'])].append(slope['id'])
-    for slope in slopes:
-        props, sid = slope['props'], slope['id']
-        refs = sorted({e['props']['evidence'] for e in by_source[sid] if e.get('props', {}).get('evidence')})
-        fact_ids = []
-        for edge in by_source[sid]:
-            node = nodes[edge['target']]
-            if node['type'] in MODEL_FACT_TYPES:
-                fid = sid + ':' + edge['id']
-                fact_ids.append(fid)
-                source_facts.append({'fact_id': fid, 'case_id': 'local-' + sid,
-                                     'relation': edge['relation'], 'node': deepcopy(node),
-                                     'evidence_id': edge.get('props', {}).get('evidence'),
-                                     'review_status': 'unreviewed', 'training_use': 'requires_field_and_role_review'})
-            elif node['type'] in {'StabilityAnalysis', 'HazardSusceptibilityAssessment'}:
-                prior_conclusions.append({'case_id': 'local-' + sid, 'node': deepcopy(node),
-                                          'evidence_id': edge.get('props', {}).get('evidence'),
-                                          'use': 'source_conclusion_reference_only_not_project_label_or_model_feature'})
-        case = {'case_id': 'local-' + sid, 'schema_version': VERSION,
-                'source_type': 'local_document_candidate', 'parent_case_id': None,
-                'identity': {'graph_node_id': sid, 'source_slope_id': props.get('slope_id'),
-                             'name': slope['label'], 'route': props.get('route_code_cache'),
-                             'station_start_raw': props.get('start_station_raw'),
-                             'station_end_raw': props.get('end_station_raw'), 'side': props.get('side'),
-                             'scope': 'slope_entity_boundary_pending_expert_confirmation'},
-                'input': {'height': quantity({'height_min': props.get('slope_height_min_m'),
-                                              'height_max': props.get('slope_height_max_m'),
-                                              'height_raw': props.get('slope_height_raw')}, 'height', 'm'),
-                          'slope_angle': quantity({'angle_min': props.get('slope_gradient_min_deg'),
-                                                   'angle_max': props.get('slope_gradient_max_deg'),
-                                                   'angle_raw': props.get('slope_gradient_raw')}, 'angle', 'degree'),
-                          'material_type': props.get('material_nature'),
-                          'slope_type': props.get('slope_type'),
-                          'slope_aspect_deg': props.get('slope_aspect_deg'),
-                          'structure_relation': props.get('slope_structure_code'),
-                          'fact_ids_for_review': fact_ids,
-                          'assessment_as_of': None, 'condition': None,
-                          'observed_drainage_condition': None,
-                          'observed_deformation_condition': None,
-                          'verified_protection_condition': None,
-                          'consequence': {'road_impact': None, 'traffic_volume': None,
-                                          'people_or_facilities': None, 'category': None},
-                          'temporal_context': 'historical_document_date_and_current_status_unverified'},
-                'provenance': {'graph_sha256': graph_sha256, 'document_ids': docs_by_slope[sid],
-                               'context_evidence_ids': refs,
-                               'context_evidence_role': 'slope_level_context_not_field_verification'},
-                'source_group_id': 'engineering-' + digest(sorted(components[find(sid)]))[:16],
-                'split': 'development_seen', 'targets': {'review_priority': None, 'risk_level': None},
-                'quality': {'input_status': 'unreviewed', 'risk_label_status': 'unlabeled',
-                            'flags': ['identity_scope_unreviewed', 'geometry_field_provenance_unverified',
-                                      'assessment_date_condition_missing', 'consequence_missing',
-                                      'historical_current_role_unverified']}}
-        case['input_sha256'] = case_digest(case)
-        cases.append(case)
-    return cases, source_facts, prior_conclusions
 
 
 def make_scenarios(cases: list[dict]) -> list[dict]:

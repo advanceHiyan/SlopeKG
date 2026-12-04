@@ -59,11 +59,13 @@ class AttributeRecognitionTests(unittest.TestCase):
             self.assertEqual(compiled, recognition_contract(paths))
             self.assertEqual(manifest['attribute_contract_sha256'], sha(workspace / 'attribute-contract.json'))
 
-    def test_document_coding_and_repeated_rows_survive_review_and_consolidation(self):
+    def test_document_generated_keys_do_not_duplicate_the_same_source_record(self):
         raw = [claim(field_code='slope_height_m', item_key='record-a'),
                claim(field_code='slope_height_m', item_key='record-b')]
         claims = extract_claims({'claims': raw}, [block()], [group()], 'doc')['claims']
-        self.assertEqual(len(consolidate(claims)), 2)
+        merged = consolidate(claims)
+        self.assertEqual(len(merged), 1)
+        self.assertEqual([c['item_key'] for c in merged[0]['classification_candidates']], ['record-a', 'record-b'])
         for row in claims:
             self.assertEqual(wire_claim(row)['item_key'], row['item_key'])
             self.assertEqual(wire_claim(row)['field_code'], 'slope_height_m')
@@ -73,7 +75,7 @@ class AttributeRecognitionTests(unittest.TestCase):
                                          'supporting_evidence': [], 'correction': {}} for c in claims],
                             'additions': [], 'issues': []}, claims, [block()], [group()], 'doc')
         apply_review(claims, review)
-        self.assertEqual(len(consolidate(claims)), 2)
+        self.assertEqual(len(consolidate(claims)), 1)
         self.assertEqual(claims[0]['value'], raw[0]['value'])
 
     def test_unknown_codes_and_free_fields_remain_and_malformed_metadata_is_retained(self):

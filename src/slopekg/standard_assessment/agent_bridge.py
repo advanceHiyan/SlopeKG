@@ -98,14 +98,18 @@ def intake_contract():
 def recognition_store(paths, run_id):
     from ..agent_service import select_run, run_root
     from ..recognition_debug import _safe_location, DENIED_HASHES
-    run = copy.deepcopy(select_run(paths, '' if run_id == 'live' else run_id))
+    from ..agent_review import project
+    run = project(paths, select_run(paths, '' if run_id == 'live' else run_id, effective=False), validate=True)
     root = run_root(paths, run)
-    if run.get('processing_status') != 'completed':
+    if not run.get('handoff_ready'):
         raise ValueError('请等待第五路完成并通过结构核验后再衔接预评估')
+    if run.get('candidate_review') and not run.get('handoff_ready'):
+        raise ValueError('候选更正版本尚未通过校验，请先处理列出的阻塞项')
     manifest = read_json(root/'workspace/manifest.json', {})
     if (root/'workspace/outputs/assessment.json').is_file():
         run['assessment_submission'] = read_json(root/'workspace/outputs/assessment.json')
     for doc in run.get('documents', []):
+        doc['facts'] = [f for f in doc.get('facts', []) if f.get('review_disposition') != 'deferred']
         if doc['source_sha256'] in DENIED_HASHES: raise ValueError('该资料不在开放调试范围')
         from ..source_catalog import resolve
         source = resolve(paths.root, doc)
@@ -119,7 +123,13 @@ def recognition_store(paths, run_id):
             if hashlib.sha256(p.read_bytes()).hexdigest() != f['sha256']: raise ValueError('第五路输入文字发生变化')
             doc['units'].append({'id': f['path'], 'page': f['physical_page'], 'text': p.read_text(encoding='utf-8-sig')})
         doc['pages'] = [{'page': p} for p in doc['selection']['selected_pages']]
-    validate_submission(run.get('assessment_submission'), run)
+    try:
+        validate_submission(run.get('assessment_submission'), run)
+    except ValueError as exc:
+        if not run.get('candidate_review', {}).get('revision'):
+            raise
+        run['assessment_submission'] = None
+        run['assessment_submission_error'] = '更正后的来源与原评估提交不一致，需重新核对评估输入：' + str(exc)
     return run, root
 
 
@@ -306,14 +316,21 @@ def _submit(paths, request):
     from . import debug_flow
     from ..debug_history import save_snapshot
     data = debug_flow.source_data(paths, {**request, 'route':'agent'})
+    candidate_revision = data['run'].get('candidate_review', {}).get('revision', 0)
+    if ('expected_candidate_revision' in request
+            and request['expected_candidate_revision'] != candidate_revision):
+        raise ValueError('候选核对版本已变化，请刷新后重新交接')
     if request.get('expected_recognition_hash') and request['expected_recognition_hash'] != data['run_hash']:
         raise ValueError('识别结果已变化，请刷新后提交')
     submission = copy.deepcopy(request.get('submission', data['run'].get('assessment_submission')))
-    if submission is None: raise ValueError('Agent尚未提交assessment.json；可先接收旧识别事实，等待自主评估数据')
+    if submission is None:
+        raise ValueError(data['run'].get('assessment_submission_error') or
+                         'Agent尚未提交评估输入；识别事实已保留，需先核对对象与评估证据')
     validate_submission(submission, data['run'])
     cases = [c for c in submission['cases'] if c['document_id'] == data['document']]
     key=identity('intake_',{'run_id':data['run'].get('run_id'),'document':data['doc'],
-                          'submission':submission,'source':data['sha256'],'bridge':debug_flow.BRIDGE_REVISION})
+                          'submission':submission,'source':data['sha256'],'bridge':debug_flow.BRIDGE_REVISION,
+                          'candidate_revision':candidate_revision})
     receipt_path=paths.output_dir/'assessment-debug/intake'/f'{key}.json'
     cached=read_json(receipt_path)
     if cached:
@@ -323,6 +340,7 @@ def _submit(paths, request):
         return {**cached,'reused':True}
     meta = save_snapshot(paths, route='agent',run_id=data['run_id'],document=data['document'],
                          label='Agent国标提交 · '+data['doc'].get('name',data['document']),agent_submission=submission,
+                         expected_candidate_revision=candidate_revision,
                          agent_intake_origin={'context':debug_flow.source_context(data),'run_hash':data['run_hash']})
     frozen = {**request,'route':'agent','run_id':'history-'+meta['id'],'document':meta['document_id']}
     results = []
@@ -331,6 +349,7 @@ def _submit(paths, request):
         results.append({'case_id':made['case']['case_id'],'proposal_id':proposal['id'],'label':proposal.get('label',proposal['object_id']),
                         'document_id':data['document'],'url':'/web/assessment-debug.html?case='+made['case']['case_id'],
                         'workflow_status':made.get('result',{}).get('workflow_status')})
-    receipt={'cases':results,'history_id':meta['id'],'new_model_requests':0,'formal_assessment_enabled':False}
+    receipt={'cases':results,'history_id':meta['id'],'new_model_requests':0,'formal_assessment_enabled':False,
+             'candidate_revision':candidate_revision}
     write_json(receipt_path,receipt)
     return receipt

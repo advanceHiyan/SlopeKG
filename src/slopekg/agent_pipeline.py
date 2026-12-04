@@ -12,6 +12,8 @@ import sys
 import threading
 import time
 import uuid
+from collections import Counter
+from copy import deepcopy
 
 from .agent_gateway import AgentGateway, dump, utc_now
 from .agent_prompts import DELIVERY_REPAIR, SYSTEM, TASK
@@ -28,26 +30,82 @@ def load(path):
     return json.loads(Path(path).read_text(encoding='utf-8-sig'))
 
 
-def validate_outputs(workspace, manifest, tool_calls=()):
-    """Structural admission only. Model claims remain pending source review."""
+def validate_outputs(workspace, manifest, tool_calls=(), *, facts_override=None):
+    """Retain readable records, while independently checking structural admission.
+
+    A missing report must not erase facts. ``usable_facts`` only means that the
+    individual record passed structural checks; the run still needs every
+    deliverable, a successful SDK completion and human source review.
+    """
     workspace = Path(workspace)
-    errors = []
+    errors, diagnostics = [], []
+
+    def issue(message, artifact, *, code='invalid_artifact', row=None, **location):
+        errors.append(message)
+        diagnostic = {'artifact': artifact, 'code': code, 'message': message, **location}
+        if row is not None:
+            row.setdefault('validation_errors', []).append(message)
+            diagnostic['record_id'] = row.get('id')
+        diagnostics.append(diagnostic)
+
+    def read_json(name, default):
+        try:
+            return load(workspace/'outputs'/name)
+        except (OSError, UnicodeError, ValueError) as exc:
+            issue('Missing or malformed deliverable: '+name+': '+str(exc), name, code='unreadable_artifact')
+            return default
+
+    facts = []
     try:
-        facts = [json.loads(line) for line in (workspace/'outputs/facts.jsonl').read_text(encoding='utf-8-sig').splitlines() if line.strip()]
-        obj = load(workspace/'outputs/objects.json')
-        objects = obj['objects'] if isinstance(obj, dict) else obj
-        coverage = load(workspace/'outputs/coverage.json')
+        lines = (workspace/'outputs/facts.jsonl').read_bytes().splitlines()
+        for number, line in enumerate(lines, 1):
+            if not line.strip(): continue
+            try:
+                fact = json.loads(line.decode('utf-8-sig'))
+                if not isinstance(fact, dict): raise ValueError('Expected a fact object')
+            except (UnicodeError, ValueError) as exc:
+                issue('Invalid fact line '+str(number)+': '+str(exc), 'facts.jsonl',
+                      code='invalid_record', line=number)
+                continue
+            facts.append({**fact, 'validation_errors': [], 'source_line': number})
+    except OSError as exc:
+        issue('Missing or malformed deliverable: facts.jsonl: '+str(exc), 'facts.jsonl', code='unreadable_artifact')
+    if facts_override is not None:
+        if not isinstance(facts_override, list) or any(not isinstance(f, dict) for f in facts_override):
+            raise ValueError('Host fact overrides must be an array of objects')
+        facts = [{**deepcopy(f), 'validation_errors': [], 'source_line': f.get('source_line')}
+                 for f in facts_override]
+
+    obj = read_json('objects.json', [])
+    objects = obj.get('objects') if isinstance(obj, dict) else obj
+    if not isinstance(objects, list):
+        issue('Invalid objects root', 'objects.json'); objects = []
+    retained_objects = []
+    for index, obj in enumerate(objects):
+        if not isinstance(obj, dict):
+            issue('Invalid object record: '+str(index), 'objects.json', code='invalid_record', item_index=index)
+        else:
+            retained_objects.append({**obj, 'validation_errors': []})
+    objects = retained_objects
+    coverage = read_json('coverage.json', {})
+    if not isinstance(coverage, dict) or not isinstance(coverage.get('pages'), list):
+        issue('Invalid coverage root', 'coverage.json'); coverage = {'pages': []}
+    pages = []
+    for index, page in enumerate(coverage['pages']):
+        if not isinstance(page, dict):
+            issue('Invalid coverage record: '+str(index), 'coverage.json', code='invalid_record', item_index=index)
+        else: pages.append(page)
+    coverage = {**coverage, 'pages': pages}
+    try:
         report = (workspace/'outputs/report.md').read_text(encoding='utf-8-sig')
-    except (OSError, ValueError, KeyError, TypeError) as exc:
-        return {'errors': ['Missing or malformed deliverable: '+str(exc)], 'facts': [], 'objects': [], 'coverage': {}}
-    if (not isinstance(objects, list) or not isinstance(coverage, dict) or not report.strip()
-            or not all(isinstance(v,dict) for v in objects+facts)
-            or not isinstance(coverage.get('pages'),list)
-            or not all(isinstance(v,dict) for v in coverage['pages'])):
-        return {'errors': ['Invalid objects/coverage/report root'], 'facts': [], 'objects': [], 'coverage': {}}
+        if not report.strip(): issue('Empty report', 'report.md')
+    except (OSError, UnicodeError) as exc:
+        report = ''
+        issue('Missing or malformed deliverable: report.md: '+str(exc), 'report.md', code='unreadable_artifact')
+
     expected = {(d['document_id'], p) for d in manifest['documents'] for p in d['selected_physical_pages']}
-    ids = [o.get('id') for o in objects if isinstance(o, dict)]
-    fact_ids = [f.get('id') for f in facts if isinstance(f, dict)]
+    ids = Counter(o['id'] for o in objects if isinstance(o.get('id'), str) and o['id'])
+    fact_ids = Counter(f['id'] for f in facts if isinstance(f.get('id'), str) and f['id'])
     library_workflow = manifest.get('workflow') == 'recognition_to_library'
     attribute_contract = None
     contract_path = workspace / 'attribute-contract.json'
@@ -62,65 +120,91 @@ def validate_outputs(workspace, manifest, tool_calls=()):
                 raise ValueError('Invalid attribute field descriptions')
         except (OSError, ValueError, TypeError) as exc:
             attribute_contract = None
-            errors.append('Invalid attribute contract: ' + str(exc))
-    if (not objects and not library_workflow) or len(ids) != len(objects) or any(not isinstance(i, str) or not i for i in ids) or len(set(ids)) != len(ids):
-        errors.append('Missing or duplicate object IDs')
-    if (not facts and not library_workflow) or len(fact_ids) != len(facts) or any(not isinstance(i, str) or not i for i in fact_ids) or len(set(fact_ids)) != len(fact_ids):
-        errors.append('Missing or duplicate fact IDs')
-    if errors:
-        return {'errors':errors,'facts':[],'objects':[],'coverage':coverage}
-    known = set(ids)
-    by_id = {o['id']:o for o in objects}
+            issue('Invalid attribute contract: ' + str(exc), '../attribute-contract.json')
+    if manifest.get('attribute_dictionary_sha256'):
+        try:
+            if sha(workspace/'attribute-dictionary.txt') != manifest['attribute_dictionary_sha256']:
+                raise ValueError('Attribute dictionary prompt fingerprint mismatch')
+        except (OSError, ValueError) as exc:
+            issue('Invalid attribute dictionary prompt: '+str(exc), '../attribute-dictionary.txt')
+    if not objects and not library_workflow: issue('Missing or duplicate object IDs', 'objects.json')
+    if not facts and not library_workflow: issue('Missing or duplicate fact IDs', 'facts.jsonl')
+    known = {key for key, count in ids.items() if count == 1}
+    by_id = {o['id']: o for o in objects if isinstance(o.get('id'), str) and o['id'] in known}
     docs = {d['document_id'] for d in manifest['documents']}
     valid_ref = lambda ref: isinstance(ref,str) and ref in known
     required = {'id','document_id','object','parent_object','field','value','unit','condition','role','evidence','status','uncertainty'}
     for obj in objects:
-        if not isinstance(obj, dict): continue
+        if not valid_ref(obj.get('id')):
+            issue('Missing or duplicate object ID: '+str(obj.get('id')), 'objects.json',
+                  code='invalid_object_id', row=obj)
         if not isinstance(obj.get('document_id'),str) or obj['document_id'] not in docs or (obj.get('parent_object') and not valid_ref(obj['parent_object'])):
-            errors.append('Invalid object document/parent: '+str(obj.get('id')))
+            issue('Invalid object document/parent: '+str(obj.get('id')), 'objects.json', row=obj)
+        chain, current = set(), obj.get('id')
+        while valid_ref(current):
+            if current in chain:
+                issue('Object parent cycle: '+str(obj.get('id')), 'objects.json', code='object_parent_cycle', row=obj)
+                break
+            chain.add(current); current = by_id[current].get('parent_object')
         relations = obj.get('relations', [])
         if not isinstance(relations,list):
-            errors.append('Invalid relation list: '+obj['id']);relations=[]
+            issue('Invalid relation list: '+str(obj.get('id')), 'objects.json', row=obj); relations=[]
         for relation in relations:
             target = relation.get('target') if isinstance(relation, dict) else None
-            if not valid_ref(target): errors.append('Invalid relation target: '+str(obj.get('id')))
+            if not valid_ref(target): issue('Invalid relation target: '+str(obj.get('id')), 'objects.json', row=obj)
+        obj['validation_status'] = 'quarantined' if obj['validation_errors'] else 'valid'
     for f in facts:
-        if not isinstance(f, dict): continue
+        def fact_issue(message, code='invalid_fact'):
+            issue(message, 'facts.jsonl', code=code, row=f, line=f['source_line'])
         if attribute_contract is not None:
             from .attribute_contract import recognition_metadata
             f.update(recognition_metadata(f, attribute_contract))
-        if required-set(f): errors.append('Missing fact fields: '+str(f.get('id')))
+        if not isinstance(f.get('id'), str) or not f['id'] or fact_ids[f['id']] != 1:
+            fact_issue('Missing or duplicate fact ID: '+str(f.get('id')), 'invalid_fact_id')
+        if required-set(f): fact_issue('Missing fact fields: '+str(f.get('id')))
+        if not isinstance(f.get('document_id'), str) or f['document_id'] not in docs:
+            fact_issue('Unknown fact document: '+str(f.get('id')), 'unknown_fact_document')
         if not valid_ref(f.get('object')) or (f.get('parent_object') and not valid_ref(f['parent_object'])):
-            errors.append('Unknown fact object: '+str(f.get('id')))
+            fact_issue('Unknown fact object: '+str(f.get('id')), 'unknown_fact_object')
         elif by_id[f['object']].get('document_id') != f.get('document_id'):
-            errors.append('Fact/object document mismatch: '+f['id'])
+            fact_issue('Fact/object document mismatch: '+str(f.get('id')), 'fact_object_document_mismatch')
+        if valid_ref(f.get('object')) and by_id[f['object']]['validation_errors']:
+            fact_issue('Invalid referenced object: '+str(f.get('id')), 'invalid_referenced_object')
+        if f.get('parent_object') and f.get('parent_object') == f.get('object'):
+            fact_issue('Fact cannot be its own parent: '+str(f.get('id')), 'fact_self_parent')
         evidence = f.get('evidence')
         evidence = evidence if isinstance(evidence, list) else [evidence]
         if not evidence or any(not isinstance(e, dict) or not isinstance(f.get('document_id'),str)
                 or type(e.get('physical_page')) is not int or (f.get('document_id'), e.get('physical_page')) not in expected
                 or not e.get('quote') or not e.get('locator') for e in evidence):
-            errors.append('Invalid evidence: '+str(f.get('id')))
+            fact_issue('Invalid evidence: '+str(f.get('id')), 'invalid_evidence')
         elif any(e.get('document_id', f['document_id']) != f['document_id'] for e in evidence):
-            errors.append('Fact/evidence document mismatch: '+f['id'])
+            fact_issue('Fact/evidence document mismatch: '+str(f.get('id')), 'fact_evidence_document_mismatch')
         if f.get('status') not in ('ok','conflict','unclear','partial','inferred'):
-            errors.append('Unknown model status: '+str(f.get('id')))
+            fact_issue('Unknown model status: '+str(f.get('id')))
         if f.get('role') not in ('observed','design','computed','judgement','citation','method','figure','meta'):
-            errors.append('Unknown fact role: '+f['id'])
+            fact_issue('Unknown fact role: '+str(f.get('id')))
         elif library_workflow and f.get('role') == 'figure':
-            errors.append('Figure content must be archived, not extracted as facts: '+f['id'])
-    if any(not isinstance(p.get('document_id'),str) or type(p.get('physical_page')) is not int for p in coverage['pages']):
-        return {'errors':errors+['Invalid coverage page identity'],'facts':facts,'objects':objects,'coverage':coverage}
-    seen = {(p.get('document_id'), p.get('physical_page')) for p in coverage.get('pages', []) if isinstance(p, dict)}
+            fact_issue('Figure content must be archived, not extracted as facts: '+str(f.get('id')))
+        f['validation_status'] = 'quarantined' if f['validation_errors'] else 'valid'
+    valid_pages = []
+    for index, page in enumerate(pages):
+        if not isinstance(page.get('document_id'), str) or type(page.get('physical_page')) is not int:
+            issue('Invalid coverage page identity', 'coverage.json', item_index=index)
+        else: valid_pages.append(page)
+    seen = {(p['document_id'], p['physical_page']) for p in valid_pages}
     if seen != expected or len(coverage.get('pages', [])) != len(expected):
-        errors.append('Coverage must list every selected page exactly once')
-    viewed = {(workspace/r.get('args', {}).get('path', '')).resolve() for r in tool_calls
-              if r.get('tool') == 'view_image' and r.get('status') == 'ok'}
+        issue('Coverage must list every selected page exactly once', 'coverage.json')
+    viewed = {(workspace/r['args']['path']).resolve() for r in tool_calls
+              if isinstance(r, dict) and r.get('tool') == 'view_image' and r.get('status') == 'ok'
+              and isinstance(r.get('args'), dict) and isinstance(r['args'].get('path'), str)}
     actual_images = {(d['document_id'], f['physical_page']) for d in manifest['documents'] for f in d['files']
                      if f['kind'] == 'source_page_image' and (workspace/f['path']).resolve() in viewed}
     missing_images = expected-actual_images
-    if missing_images: errors.append('Original page images not actually viewed: '+str(sorted(missing_images)))
+    if missing_images: issue('Original page images not actually viewed: '+str(sorted(missing_images)), 'tool_calls.jsonl')
     for p in coverage.get('pages', []):
-        if p.get('status') != 'complete' or p.get('remaining'): errors.append('Declared incomplete page: '+str((p.get('document_id'),p.get('physical_page'))))
+        if p.get('status') != 'complete' or p.get('remaining'):
+            issue('Declared incomplete page: '+str((p.get('document_id'),p.get('physical_page'))), 'coverage.json')
     figures = []
     if library_workflow:
         from .recognition_scope import figure
@@ -128,14 +212,21 @@ def validate_outputs(workspace, manifest, tool_calls=()):
             archive = load(workspace/'outputs/figures.json')
             if not isinstance(archive, dict) or not isinstance(archive.get('figures'), list):
                 raise ValueError('Expected figures array')
-            for item in archive['figures']:
-                if (item.get('document_id'), item.get('page')) not in expected:
-                    raise ValueError('Figure outside selected source pages')
-                figures.append({**figure(item['page'], item['bbox'], caption=item.get('caption', ''),
-                                         kind=item.get('kind', 'figure')), 'document_id': item['document_id']})
         except (OSError, ValueError, KeyError, TypeError) as exc:
-            errors.append('Invalid figure archive: '+str(exc))
+            issue('Invalid figure archive: '+str(exc), 'figures.json')
+        else:
+            for index, item in enumerate(archive['figures']):
+                try:
+                    if (not isinstance(item, dict) or not isinstance(item.get('document_id'), str)
+                            or type(item.get('page')) is not int
+                            or (item['document_id'], item['page']) not in expected):
+                        raise ValueError('Figure outside selected source pages')
+                    figures.append({**figure(item['page'], item['bbox'], caption=item.get('caption', ''),
+                                             kind=item.get('kind', 'figure')), 'document_id': item['document_id']})
+                except (ValueError, KeyError, TypeError) as exc:
+                    issue('Invalid figure archive: '+str(exc), 'figures.json', item_index=index)
     return {'errors': errors, 'facts': facts, 'objects': objects, 'coverage': coverage, 'figures': figures,
+            'diagnostics': diagnostics, 'usable_facts': [f for f in facts if f['validation_status'] == 'valid'],
             'actual_image_pages': len(actual_images), 'report': report}
 
 
@@ -204,11 +295,13 @@ class AgentPipeline:
         if len({d['document_id'] for d in manifest['documents']}) != len(manifest['documents']):
             raise ValueError('Duplicate input document')
         from .recognition_scope import IMAGE_POLICY
-        from .attribute_contract import recognition_contract
+        from .attribute_contract import recognition_contract, recognition_prompt
         attributes = recognition_contract(self.paths)
         dump(workspace/'attribute-contract.json', attributes)
+        (workspace/'attribute-dictionary.txt').write_text(recognition_prompt(attributes), encoding='utf-8')
         manifest.update(workflow='recognition_to_library', image_policy=IMAGE_POLICY)
         manifest['attribute_contract_sha256'] = sha(workspace/'attribute-contract.json')
+        manifest['attribute_dictionary_sha256'] = sha(workspace/'attribute-dictionary.txt')
         manifest['attribute_contract'] = {k: attributes[k] for k in ('version', 'dictionary_version', 'fingerprint')}
         dump(workspace/'manifest.json',manifest)
         for name in ('outputs','scratch'): (workspace/name).mkdir(exist_ok=True)
@@ -234,6 +327,40 @@ class AgentPipeline:
                     dump(self.output_dir/'history'/f'{previous_id}.json',previous)
             dump(run_dir/'run.json',result);dump(self.output_dir/'run.json',result)
         started=time.monotonic()
+        manifest = None
+        collected = False
+
+        def collect_outputs():
+            nonlocal collected
+            tool_calls = []
+            log = control/'tool_calls.jsonl'
+            if log.exists():
+                for number, line in enumerate(log.read_bytes().splitlines(), 1):
+                    if not line.strip(): continue
+                    try: tool_calls.append(json.loads(line.decode('utf-8-sig')))
+                    except (UnicodeError, ValueError):
+                        result['errors'].append('Invalid tool audit line: '+str(number))
+            checked = validate_outputs(workspace, manifest, tool_calls)
+            result['errors'].extend(checked['errors'])
+            pending = [{**f, 'model_status': f.get('status'), 'status': 'pending'} for f in checked['facts']]
+            document_ids = {d['id'] for d in result['documents']}
+            for doc in result['documents']:
+                doc['facts'] = [f for f in pending if f.get('document_id') == doc['id']]
+                doc['objects'] = [o for o in checked['objects'] if o.get('document_id') == doc['id']]
+                doc['archived_figures'] = [f for f in checked.get('figures', []) if f['document_id'] == doc['id']]
+            result['unassigned_facts'] = [f for f in pending if not isinstance(f.get('document_id'), str)
+                                         or f['document_id'] not in document_ids]
+            result['unassigned_objects'] = [o for o in checked['objects'] if not isinstance(o.get('document_id'), str)
+                                           or o['document_id'] not in document_ids]
+            result['validation_diagnostics'] = checked['diagnostics']
+            result['coverage'] = checked['coverage']
+            result['summary'].update(facts=len(pending), objects=len(checked['objects']), pending=len(pending),
+                valid_facts=len(checked['usable_facts']), quarantined_facts=len(pending)-len(checked['usable_facts']),
+                actual_image_pages=checked.get('actual_image_pages', 0))
+            result['workflow'] = manifest.get('workflow')
+            result['image_policy'] = manifest.get('image_policy')
+            collected = True
+
         task_prompt=TASK+ ('\n\n用户本次补充要求：\n'+self.settings.task_instruction.strip() if self.settings.task_instruction.strip() else '')
         save()
         try:
@@ -348,29 +475,37 @@ class AgentPipeline:
                     result['processing_status']='cancelled'
                     result['errors'].append('用户主动停止；已生成文件保留，未完成最终核验')
                     return result
+                if not preflight_only:
+                    try:
+                        completion = load(control/'sdk-completion.json')
+                        if (not isinstance(completion, dict) or completion.get('schema_version') != 1
+                                or completion.get('session_id') != run_id):
+                            raise ValueError('Invalid SDK completion receipt')
+                    except (OSError, ValueError, TypeError):
+                        completion = {'status': 'failed', 'code': 'missing_completion',
+                            'message': '缺少有效的识别会话完成凭据；已有候选已保留，不能确认本次识别已完成。'}
+                    result['sdk_completion'] = completion
+                    if completion.get('status') == 'cancelled':
+                        result['processing_status'] = 'cancelled'
+                        result['errors'].append('用户主动停止识别会话；已生成文件保留，未完成最终核验')
+                        return result
+                    if completion.get('status') != 'completed':
+                        result['errors'].append(completion.get('message') or
+                            '识别会话未正常完成；已有候选已保留，需继续核对后才能标为完成。')
+                if gateway.local_rejections:
+                    result['local_rejections'] = gateway.local_rejections
+                    if any(r['code'] == 'generation_call_limit' for r in gateway.local_rejections):
+                        result['errors'].append('识别达到本次模型请求次数上限；已有候选已保留，尚未完成最终核验。')
                 if proc.returncode:result['errors'].append('SDK process failed; see control/sdk_error.txt or stderr.txt')
                 if result['usage']['incomplete_requests']:result['errors'].append('Some model responses were incomplete; inspect retained receipts')
             if preflight_only:
                 result['processing_status']='ready' if not result['errors'] else 'failed';return result
-            log=control/'tool_calls.jsonl'
-            tool_calls=[json.loads(s) for s in log.read_text(encoding='utf-8').splitlines()] if log.exists() else []
-            checked=validate_outputs(workspace,manifest,tool_calls)
-            result['errors'].extend(checked['errors'])
-            for doc in result['documents']:
-                doc['facts']=[{**f,'model_status':f['status'],'status':'pending'} for f in checked['facts'] if f.get('document_id')==doc['id']]
-                doc['objects']=[o for o in checked['objects'] if o.get('document_id')==doc['id']]
-                doc['archived_figures']=[f for f in checked.get('figures',[]) if f['document_id']==doc['id']]
-                doc['status']='partial' if result['errors'] else 'completed'
-            result['coverage']=checked['coverage']
-            result['summary'].update(facts=len(checked['facts']),objects=len(checked['objects']),pending=len(checked['facts']),
-                                     actual_image_pages=checked.get('actual_image_pages',0))
+            collect_outputs()
             # Verify immutable inputs even when the model reports success.
             for d in manifest['documents']:
                 for f in d['files']:
                     if sha(workspace/f['path']) != f['sha256']:result['errors'].append('Input changed: '+f['path'])
             result['processing_status']='partial' if result['errors'] else 'completed'
-            result['workflow'] = manifest.get('workflow')
-            result['image_policy'] = manifest.get('image_policy')
             if result['processing_status']=='completed' and manifest.get('workflow') != 'recognition_to_library':
                 from .standard_assessment.agent_bridge import validate_submission
                 try:
@@ -396,6 +531,21 @@ class AgentPipeline:
         except (OSError,ValueError,KeyError,TypeError,TimeoutError,ModelError,subprocess.SubprocessError) as exc:
             result['processing_status']='failed';result['errors'].append(str(exc))
         finally:
+            # Cancellation, a timeout or transport failure must retain whatever
+            # has already been written, without claiming normal completion.
+            if (not collected and manifest is not None and result['documents'] and not preflight_only
+                    and result['processing_status'] in {'failed', 'cancelled'}
+                    and any((workspace/'outputs'/name).is_file() for name in
+                            ('facts.jsonl', 'objects.json', 'coverage.json', 'report.md'))):
+                try:
+                    collect_outputs()
+                    if result['processing_status'] == 'failed' and result['summary']['facts']:
+                        result['processing_status'] = 'partial'
+                except (OSError, ValueError, KeyError, TypeError) as exc:
+                    result['errors'].append('Candidate retention check failed: '+str(exc))
+            if collected:
+                for doc in result['documents']:
+                    doc['status'] = result['processing_status']
             result.update(finished_at=utc_now(),elapsed_seconds=round(time.monotonic()-started,3))
             save()
         return result

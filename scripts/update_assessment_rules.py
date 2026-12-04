@@ -15,6 +15,7 @@ def main():
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True, help="One workspace output directory, never a search root")
     parser.add_argument("--apply", action="store_true", help="Without this flag, preview only")
+    parser.add_argument("--package", type=Path, help="Explicit rule update JSON; otherwise use the 20261127 package")
     parser.add_argument("--actor", default="Codex")
     args = parser.parse_args()
     root, output = args.root.resolve(), args.output.resolve()
@@ -25,7 +26,8 @@ def main():
     if any(part.lower() in {"sealed_holdout", "evaluation"} for part in output.relative_to(root).parts):
         parser.error("evaluation workspaces are excluded")
     paths = replace(PATHS, root=root, raw_dir=root / "data/rawPDF", output_dir=output)
-    result = apply_update(paths, actor=args.actor) if args.apply else preview_update(paths)
+    package = json.loads(args.package.read_text(encoding="utf-8")) if args.package else None
+    result = apply_update(paths, package, actor=args.actor) if args.apply else preview_update(paths, package)
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 2 if result["counts"].get("blocked") or result["counts"].get("conflict") else 0
 

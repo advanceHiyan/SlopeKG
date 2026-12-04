@@ -22,6 +22,7 @@ def run_agent_recognition(paths, *, input_pdfs, model_profile, agent_settings=No
 
 
 def can_resume(run):
+    if run.get('handoff_ready'):return False
     status = run.get('processing_status')
     assessment = run.get('assessment') or {}
     return status in {'failed', 'partial', 'cancelled'} or (
@@ -90,9 +91,13 @@ def run_root(paths, run):
     return root
 
 
-def select_run(paths, run_id=''):
+def select_run(paths, run_id='', *, effective=True):
     latest=read_json(paths.output_dir/'agent-recognition/run.json', {})
-    if not run_id or run_id==latest.get('run_id'):return latest
+    def view(run):
+        if not effective or not run:return run
+        from .agent_review import project
+        return project(paths, run)
+    if not run_id or run_id==latest.get('run_id'):return view(latest)
     if not re.fullmatch(r'agent-[A-Za-z0-9-]+',run_id):raise ValueError('无效任务编号')
     base=(paths.output_dir/'agent-recognition/runs').resolve()
     file=(base/run_id/'run.json').resolve()
@@ -101,7 +106,7 @@ def select_run(paths, run_id=''):
     if not run:run=read_json(paths.output_dir/'agent-recognition/history'/f'{run_id}.json',{})
     if run.get('run_id')!=run_id:raise ValueError('任务不存在')
     run_root(paths,run)
-    return run
+    return view(run)
 
 
 def agent_runs(paths):
@@ -129,22 +134,41 @@ def stop_agent(paths, run_id):
     return {'run_id':run_id,'status':'stopping','message':'正在停止，已生成文件会保留'}
 
 
-def intake_assessments(paths, run_id):
+def intake_assessments(paths, run_id, candidate_revision=None):
     """Retryable data handoff; never restarts the SDK or changes its outputs."""
     from .standard_assessment.agent_bridge import submit
-    run=select_run(paths,run_id)
-    if not run_id or run.get('processing_status')!='completed':raise ValueError('请选择已完成的Agent任务')
+    from .agent_review import project
+    run=project(paths,select_run(paths,run_id,effective=False),validate=True)
+    review = run.get('candidate_review', {})
+    version = review.get('revision', 0)
+    if version and (type(candidate_revision) is not int or candidate_revision != version):
+        raise ValueError('候选核对版本已变化，请刷新后重新交接')
+    if not run_id or not run.get('handoff_ready'):
+        raise ValueError('识别尚未通过完成与来源校验，请先处理列出的阻塞项')
+    if version and not run.get('handoff_ready'):
+        raise ValueError('当前更正版本尚未通过校验，不能继续交接')
+    if version or run.get('workflow') == 'recognition_to_library':
+        from .slope_library import ingest
+        stored = ingest(paths, run, route='agent')
+        if stored.get('errors'):
+            return {**stored, 'candidate_revision': version, 'new_model_requests': 0}
+        if run.get('workflow') == 'recognition_to_library':
+            return {**stored, 'candidate_revision': version, 'new_model_requests': 0,
+                'url': '/web/slope-library.html?route=agent&run='+run_id}
     receipt={'run_id':run_id,'status':'imported','cases':[],'new_model_requests':0,'errors':[]}
     for doc in run.get('documents',[]):
         try:
-            result=submit(paths,{'route':'agent','run_id':run_id,'document':doc['id']})
+            result=submit(paths,{'route':'agent','run_id':run_id,'document':doc['id'],
+                                 'expected_candidate_revision':version})
             receipt['cases'].extend(result['cases'])
         except (OSError,ValueError,KeyError,TypeError) as exc:
             receipt['errors'].append({'document_id':doc['id'],'error':str(exc)})
     if receipt['errors']:
         receipt['status']='partial' if receipt['cases'] else 'failed'
         receipt['error']='；'.join(r['error'] for r in receipt['errors'])
-    dump(run_root(paths,run)/'control/assessment-receipt.json',receipt)
+    receipt['candidate_revision'] = version
+    target = ('control/assessment-receipts/review-'+str(version)+'.json' if version else 'control/assessment-receipt.json')
+    dump(run_root(paths,run)/target,receipt)
     return receipt
 
 
@@ -171,16 +195,20 @@ def agent_payload(paths, *, document='', stage='facts', offset=0, limit=50, run_
         raise ValueError('无效自主识别筛选')
     run = select_run(paths,run_id)
     if run:
-        receipt=read_json(run_root(paths,run)/'control/assessment-receipt.json',None)
+        version = run.get('candidate_review', {}).get('revision', 0)
+        target = ('control/assessment-receipts/review-'+str(version)+'.json' if version else 'control/assessment-receipt.json')
+        receipt=read_json(run_root(paths,run)/target,None)
         if receipt:run={**run,'assessment':receipt}
     docs = run.get('documents',[])
     if document and document not in {d['id'] for d in docs}: raise ValueError('文档不存在')
     rows = []
     if stage in {'facts','objects'}:
         rows=[{'document_id':d['id'],'record':r} for d in docs if not document or d['id']==document for r in d.get(stage,[])]
+        if stage == 'facts' and not document:
+            rows.extend({'document_id': r.get('document_id', ''), 'record': r} for r in run.get('unassigned_facts', []))
         if stage=='facts' and run:
-            names={o['id']:o.get('name',o['id']) for d in docs for o in d.get('objects',[])}
-            rows=[{**row,'record':{**row['record'],'object_name':names.get(row['record'].get('object'),row['record'].get('object'))}} for row in rows]
+            names={o['id']:o.get('name',o['id']) for d in docs for o in d.get('objects',[]) if isinstance(o.get('id'),str)}
+            rows=[{**row,'record':{**row['record'],'object_name':names.get(str(row['record'].get('object')),row['record'].get('object'))}} for row in rows]
             manifest=read_json(run_root(paths,run)/'workspace/manifest.json',{})
             images={(d['document_id'],f['physical_page']):'workspace/'+f['path']
                 for d in manifest.get('documents',[]) for f in d['files'] if f['kind']=='source_page_image'}
@@ -188,10 +216,11 @@ def agent_payload(paths, *, document='', stage='facts', offset=0, limit=50, run_
                 evidence=row['record'].get('evidence',[])
                 evidence=evidence if isinstance(evidence,list) else [evidence]
                 keys = [(e.get('document_id', row['document_id']), e.get('physical_page'))
-                        for e in evidence if isinstance(e, dict)]
+                        for e in evidence if isinstance(e, dict) and isinstance(e.get('document_id', row['document_id']),str)
+                        and type(e.get('physical_page')) is int]
                 row['artifacts'] = list(dict.fromkeys(images[key] for key in keys if key in images))
     elif stage == 'coverage':
-        rows=[{'document_id':p['document_id'],'record':p} for p in run.get('coverage',{}).get('pages',[]) if not document or p['document_id']==document]
+        rows=[{'document_id':p.get('document_id',''),'record':p} for p in run.get('coverage',{}).get('pages',[]) if not document or p.get('document_id')==document]
     elif run:
         root = run_root(paths,run)
         if stage=='calls':
@@ -210,7 +239,9 @@ def agent_payload(paths, *, document='', stage='facts', offset=0, limit=50, run_
                 for line in log.read_text(encoding='utf-8').splitlines():
                     try: rows.append({'document_id':'','record':json.loads(line)})
                     except ValueError: continue  # Last record may still be writing.
-        else: rows=[{'document_id':'','record':{'error':e}} for e in run.get('errors',[])]
+        else:
+            rows=[{'document_id':'','record':{'error':e}} for e in run.get('candidate_review', {}).get('validation', {}).get('errors', run.get('errors',[]))]
+            rows.extend({'document_id':'','record':r} for r in run.get('validation_diagnostics',[]))
     artifacts=[]
     if run:
         root=run_root(paths,run)
@@ -221,7 +252,8 @@ def agent_payload(paths, *, document='', stage='facts', offset=0, limit=50, run_
         artifacts += [p.relative_to(root).as_posix() for p in sorted((root/'control/delivery-repair-drafts').glob('*')) if p.is_file()]
     from .slope_library import receipt_for_run
     return {k:run.get(k) for k in ('summary','usage','elapsed_seconds','metric_note','run_id','started_at','finished_at',
-        'settings','model','run_directory','assessment','resumed_from','delivery_repair_attempted','workflow','image_policy')} | {
+        'settings','model','run_directory','assessment','resumed_from','delivery_repair_attempted','workflow','image_policy',
+        'candidate_review','handoff_ready','validation_diagnostics')} | {
         'slope_library': receipt_for_run(paths, run.get('run_id', '')),
         'processing_status':run.get('processing_status','not_generated'),
         'can_resume':bool(docs) and can_resume(run),
@@ -247,6 +279,7 @@ def agent_workspace(paths, *, run_id='', offset=-1, limit=40, event=None):
             try:target=agent_artifact(paths,p.relative_to(root).as_posix(),run.get('run_id',''))
             except ValueError:continue
             files.append({'path':p.relative_to(root).as_posix(),'name':p.name,'bytes':target.stat().st_size})
-    return trace | {'run_id':run.get('run_id'),'files':files,'pages':pages,'errors':run.get('errors',[]),
+    return trace | {'run_id':run.get('run_id'),'files':files,'pages':pages,
+        'errors':run.get('candidate_review', {}).get('validation', {}).get('errors',run.get('errors',[])),
         'storage':{'root':str(root),'inputs':str(root/'workspace/inputs'),'outputs':str(root/'workspace/outputs'),
                    'trace':trace['source'],'exchanges':str(root/'control/exchanges')}}

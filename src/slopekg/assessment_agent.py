@@ -35,7 +35,7 @@ get_rule_context 和 get_case_evidence 显式分页；证据优先用 offset=0�
 定性条文可以给出有据的候选程度/状态，不能把大变形可能、发育程度、稳定状态、预警颜色互相改名为最终风险。
 rule.allowed_outputs 指明可提出的标签，没有标签的条款可用于解释，不创造等级。未写、未调查和明确不存在分别处理。
 确定性判断必须引用绑定同一 rule_id、revision 的成功计算回执。分类字符串标签须等于回执 value；数值结果仅使用条款声明的输出名称，在 reason 中说明数值、单位及范围，不能将数值名称当作风险等级。
-原文缺少低风险正文、组合关系或权重时保留缺规则；有判据但证据不足保留缺证据；不要为跑通而强给等级，也不要无理由全部弃答。
+逐条按提供的原文及限定条件研判，不自行补写AND/OR、排他条件或定性数值阈值。大、中变形条款同时得到证据支持时分别保留其原生判断，不替条文裁决冲突，也不把条文重叠本身当作阻断全部分项的缺项。评分确实缺权重或区间时仅说明受影响的计算；有判据但证据不足列具体缺证据。
 报告里的历史监测、降雨及开挖是相应时点的已报告事实，不代表实时监测、因果分析或动态调级。
 多个部位出现变形不自动证明联动。区分各迹象的观测时期、空间位置及原文明确描述的运动或配套联系；没有联系依据时仅并列描述，不自行认定存在或不存在联动。
 历史观测日期与报告日期分别保留，不把报告日期替代所有观测时点。局部、特定部位或特定时段的否定记录只约束其调查范围，不外推为整坡、所有部位或其他时段都不存在相应现象。
@@ -427,7 +427,7 @@ def tool_operation(workspace, action, args):
 def run_assessment(paths, packet, *, question="", previous_result=None, profile=None,
                    prepare_only=False, preflight_only=False, progress=None, timeout_seconds=900,
                    max_calls=24, reasoning_effort="high"):
-    """Run an isolated SDK task and retain complete audit records (no adoption)."""
+    """Run an isolated SDK task and retain its session, results and call receipts."""
     packet = copy.deepcopy(validate_packet(packet))
     digest = packet_hash(packet)
     if not isinstance(question, str):
@@ -499,7 +499,7 @@ def run_assessment(paths, packet, *, question="", previous_result=None, profile=
                 "assessment_python": sys.executable, "assessment_tool_script": str(Path(__file__).resolve()),
                 "expected_version": runtime.get("expected_version")}
         with AgentGateway(profile, paths.root, control / "exchanges", max_calls=max_calls,
-                          allowed_tools=ASSESSMENT_TOOLS, capture_exchange=True) as gateway:
+                          allowed_tools=ASSESSMENT_TOOLS) as gateway:
             spec["gateway_url"] = gateway.url
             dump(control / "launch.json", spec)
             env = {k: v for k, v in os.environ.items() if k.upper() in {

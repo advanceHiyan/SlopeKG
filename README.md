@@ -6,6 +6,8 @@
 
 Git 仓库保留源码、测试和技术说明。`output/`、`outputs/` 下的 OCR 图片、解析中间数据、生成图谱、离线展示及交付归档不随 Git 上传；请使用本地原始资料运行下述流水线生成。移除 Git 跟踪不会删除本地已有成果。
 
+旧任务的重复 SDK 事件包装可用 `python scripts/compact_sdk_results.py <任务目录>/control/sdk_result.json` 预览，确认后加 `--apply`；仅在任务已结束且逐条核对事件日志完全一致时精简，原始 `events.jsonl` 和最终回复保留。
+
 三条识别路线统一简称：**基读 Basic**（`basic`，本地规则解析）、**知联 Knowledge**（`knowledge`，全文对象关联）、**视读 Visual**（`visual`，原页图像识别）。类和函数入口、兼容名称见[识别路线与代码分层](docs/识别路线与代码分层.md)。`legacy`与`multimodal`分别保留为`basic`与`visual`的兼容别名；不重写历史结果或缓存。
 
 实验第四路 **整读 Document**（`document`）从原页与带坐标文字恢复完整段落、表格，再全文建立可重合资料组。v0.2按组提取后立即回原页复核，最后用紧凑索引检查跨组关系；结构有缺口才做受限修复。入口为[整读工作台](web/document-recognition.html)，CLI为`--recognizer document --pdf <PDF路径> --model-profile config/models/deepseek-knowledge.json`；可用`--document-settings <JSON路径>`配置容量。结果保存到`output/demo/document-recognition/`，`report.html`展示原图、恢复内容、分区、候选和完整调用记录。当前是短文档实验版，容量不足明确保留待处理项；不自动进入正式图谱。
@@ -64,6 +66,8 @@ pip install -r requirements.txt
 已有会昌原始资料时，运行 `python scripts/import_huichang_monitoring.py` 导入首轮八份表。然后启动或重启本地服务，从“数据与接口”进入“会昌监测历史回放”，或打开 `/web/monitoring.html`。
 
 样例保留原始时间、数值、工作表、行号和校验和，支持日期回放、分量选择、原表下载及离线报告。默认回放2026-05-25至2026-09-01；无记录日不插值，零值原样保留。单位、分量含义、日累计基准和逐设备归属仍需确认。详见[会昌监测接入说明](docs/会昌监测样例接入说明.md)。
+
+重复导出同名且内容相同的监测报告会复用已有文件；内容变化时保留旧文件并另存编号版本。
 
 ### 历史巡查检索
 

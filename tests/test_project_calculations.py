@@ -88,12 +88,14 @@ class ProjectCalculationTests(unittest.TestCase):
             self.assertIn(("slices[0]." if method == CIRCULAR else "") + "pw_kn_m", missing["missing"])
             row["pw_kn_m"] = 0
             self.ok(method, data)
-            for nonzero in [1, -1, 1e-12]:
+            for nonzero in [1, 1e-12]:
                 row["pw_kn_m"] = nonzero
                 result = calculate(method, data)
-                self.assertEqual(result["status"], "not_applicable")
+                self.assertEqual(result["status"], "missing_input")
                 self.assertIsNone(result["value"])
-                self.assertIn("采用口径待核", result["message"])
+                self.assertTrue(result["missing"][0].endswith("water_surface_angle_deg"))
+            row.update(pw_kn_m=-1, water_surface_angle_deg=0)
+            self.assertEqual(calculate(method, data)["status"], "invalid_input")
 
     def test_missing_building_load_is_not_invented_as_zero(self):
         data = inputs(CIRCULAR, [block(), block()])
@@ -118,11 +120,41 @@ class ProjectCalculationTests(unittest.TestCase):
         self.assertEqual(result["status"], "not_applicable")
         self.assertIsNone(result["value"])
 
-    def test_no_hydrodynamic_angle_is_required_or_silently_accepted(self):
+    def test_water_angle_is_optional_only_for_explicit_zero_force(self):
         self.ok(PLANAR, inputs(PLANAR))
         data = inputs(PLANAR)
         data["water_surface_angle_deg"] = 0
+        self.assertAlmostEqual(self.ok(PLANAR, data)["value"], 1)
+        data["water_surface_angle_deg"] = "0"
         self.assertEqual(calculate(PLANAR, data)["status"], "invalid_input")
+
+    def test_nonzero_water_force_matches_independent_special_angle_arithmetic(self):
+        # theta=alpha=45: Pw contributes only to T; N=R=50*sqrt(2).
+        for method in (CIRCULAR, PLANAR):
+            result = self.ok(method, inputs(method, [block(pw_kn_m=20, water_surface_angle_deg=45)]))
+            expected_n = 50 * math.sqrt(2)
+            self.assertAlmostEqual(result["value"], expected_n / (expected_n + 20), places=13)
+            row = result["intermediates"]["slices"][0]
+            self.assertAlmostEqual(row["n_kn_m"], expected_n)
+            self.assertAlmostEqual(row["water_normal_kn_m"], 0)
+            self.assertAlmostEqual(row["water_driving_kn_m"], 20)
+
+    def test_horizontal_water_surface_uses_signed_difference_not_absolute_angle(self):
+        # theta=45, alpha=0, Pw=20: N=40*sqrt(2), T=60*sqrt(2).
+        result = self.ok(PLANAR, inputs(PLANAR, [block(pw_kn_m=20, water_surface_angle_deg=0)]))
+        self.assertAlmostEqual(result["value"], 2 / 3, places=13)
+        row = result["intermediates"]["slices"][0]
+        self.assertAlmostEqual(row["n_kn_m"], 40 * math.sqrt(2))
+        self.assertAlmostEqual(row["t_kn_m"], 60 * math.sqrt(2))
+        self.assertLess(row["water_normal_kn_m"], 0)
+
+    def test_mixed_wet_dry_blocks_and_nonpositive_normal_force(self):
+        result = self.ok(CIRCULAR, inputs(CIRCULAR, [block(), block(pw_kn_m=20, water_surface_angle_deg=0)]))
+        self.assertAlmostEqual(result["value"], 9 / 11, places=13)
+        bad = calculate(PLANAR, inputs(PLANAR, [block(pw_kn_m=200, water_surface_angle_deg=0)]))
+        self.assertEqual(bad["status"], "not_applicable")
+        for angle in [True, "0", float("nan"), -91, 91]:
+            self.assertEqual(calculate(PLANAR, inputs(PLANAR, [block(pw_kn_m=20, water_surface_angle_deg=angle)]))["status"], "invalid_input")
 
     def test_old_total_force_width_and_design_coefficient_fields_are_rejected(self):
         for field in ["width_m", "w_kn", "q_kn", "b_m", "ks", "alpha_deg", "unit"]:
@@ -184,7 +216,8 @@ class ProjectCalculationTests(unittest.TestCase):
         fields = circular["input_schema"]["properties"]["slices"]
         self.assertEqual(fields["ui_hint"], "slice_table")
         self.assertEqual(fields["items"]["required"], list(block()))
-        self.assertEqual(fields["items"]["properties"]["pw_kn_m"]["const"], 0)
+        self.assertEqual(fields["items"]["properties"]["pw_kn_m"]["minimum"], 0)
+        self.assertIn("water_surface_angle_deg", fields["items"]["properties"])
         self.assertNotIn("default", fields["items"]["properties"]["pw_kn_m"])
         self.assertEqual(fields["items"]["properties"]["g_kn_m"]["unit"], "kN/m")
         self.assertEqual(circular["slide_pages"], [1])

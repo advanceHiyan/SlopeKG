@@ -26,7 +26,6 @@ data/rawPDF/ 下全部 PDF
 
 - `scripts/run_pipeline.py`
 - `scripts/serve_demo.py`
-- `scripts/build_demo.py`：仅保留为历史离线夹具，直接执行已被阻断，不能覆盖生产图谱。
 
 当前输出：
 

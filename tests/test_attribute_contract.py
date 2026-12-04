@@ -72,13 +72,28 @@ class AttributeContractTests(unittest.TestCase):
     def test_recognition_metadata_preserves_unknown_codes_and_separates_attachments(self):
         compiled = compile_dictionary(dictionary())
         self.assertEqual(recognition_metadata({'field_code': 'unknown', 'field': '坡高'}, compiled),
-                         {'attribute_mapping_status': 'unmapped', 'attribute_code': None})
+                         {'attribute_mapping_status': 'unmapped', 'attribute_code': None,
+                          'attribute_mapping_review': 'not_applicable', 'attribute_mapping_basis': 'unresolved'})
         self.assertEqual(recognition_metadata({'field': '坡高'}, compiled)['attribute_code'], 'height')
         self.assertEqual(recognition_metadata({'field_code': 'photo'}, compiled)['attribute_mapping_status'], 'not_collectable')
         self.assertEqual(recognition_metadata({'field_code': 'height'}, compiled)['attribute_mapping_status'], 'mapped')
+        candidate = recognition_metadata({'field_code': 'height', 'field': '建议', 'value': '下次调查再测量'}, compiled)
+        self.assertEqual(candidate['attribute_mapping_review'], 'pending')
+        self.assertEqual(candidate['attribute_mapping_basis'], 'supplied_code')
+        self.assertEqual(recognition_metadata({'field': '坡高'}, compiled)['attribute_mapping_basis'], 'exact_label')
         sparse = {'fields': [{'code': 'height', 'label_path': '调查 / 坡高', 'selectable': True}]}
         self.assertEqual(recognition_metadata({'field': '未对应自由描述'}, sparse)['attribute_mapping_status'], 'unmapped')
         self.assertEqual(recognition_metadata({'field': '调查 / 坡高'}, sparse)['attribute_code'], 'height')
+
+    def test_mapping_disagreement_cannot_be_washed_out_by_reapplying_metadata(self):
+        compiled = compile_dictionary(dictionary())
+        raw = {'field_code': 'height', 'classification_candidates': [
+            {'field_code': 'height'}, {'field_code': 'condition'}]}
+        for _ in range(2):
+            raw.update(recognition_metadata(raw, compiled))
+            self.assertEqual(raw['attribute_mapping_review'], 'conflict')
+            self.assertEqual(raw['attribute_mapping_status'], 'unmapped')
+            self.assertIsNone(raw['attribute_code'])
 
     def test_compact_recognition_prompt_keeps_full_dictionary_and_scope_policy(self):
         compiled = contract()

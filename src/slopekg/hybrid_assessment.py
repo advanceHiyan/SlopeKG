@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import copy
 from datetime import date, datetime, timezone
+import logging
 import threading
 import uuid
 
@@ -147,6 +148,8 @@ class HybridAssessment:
             if (rule.get("mode") == "disabled" or rule.get("source_status") == "unavailable"
                     or rule.get("stale") or rule.get("source_stale")):
                 raise ValueError("规则已停用或来源变化，需先核对：" + rule["title"])
+            if rule.get("kind") == "incomplete":
+                raise ValueError("本项只有流程说明，没有判据，不能作为研判输入：" + rule["title"])
             if rule.get("kind") != "incomplete" and rule.get("mode") not in {"context", "trial"}:
                 raise ValueError("规则尚未选定用于上下文或试算：" + rule["title"])
             rules.append({**rule, "rule_id": rule["id"]})
@@ -426,35 +429,77 @@ def start_job(paths, body):
     path = paths.output_dir / "assessment-workspace/tasks" / (job_id + ".json")
     key = (str(paths.output_dir.resolve()), body["case_id"])
     job = {"job_id": job_id, "case_id": body["case_id"], "status": "running", "started_at": now()}
-    with _LOCK:
-        if key in _ACTIVE:
-            raise VersionConflict("这份评价正在处理，请等待当前任务完成")
-        _ACTIVE[key] = job_id
-        write_json(path, job)
+    worker_started = False
+    cancelled = False
+
+    def release():
+        with _LOCK:
+            if _ACTIVE.get(key) == job_id:
+                del _ACTIVE[key]
 
     def work():
+        nonlocal worker_started
         try:
-            result = service.evaluate(body)
-            job.update(status="failed" if result["status"] == "failed" else "completed", result_id=result["result_id"])
-        except Exception as exc:
-            job.update(status="failed", error=str(exc))
-        finally:
-            job["finished_at"] = now()
-            write_json(path, job)
             with _LOCK:
-                _ACTIVE.pop(key, None)
-    threading.Thread(target=work, daemon=True, name=job_id).start()
+                if cancelled or _ACTIVE.get(key) != job_id:
+                    return
+                worker_started = True
+            try:
+                result = service.evaluate(body)
+                job.update(status="failed" if result["status"] == "failed" else "completed", result_id=result["result_id"])
+            except Exception as exc:
+                job.update(status="failed", error=str(exc))
+            finally:
+                if job["status"] == "running":
+                    job.update(status="interrupted", error="任务执行异常中断；请先检查已有结果后再重试。")
+                job["finished_at"] = now()
+                try:
+                    write_json(path, job)
+                except Exception as exc:
+                    # evaluate has already committed its result. A failed status
+                    # write must not replace that outcome when the retry succeeds.
+                    job["persistence_warning"] = "任务状态首次保存失败：" + str(exc)
+                    write_json(path, job)
+        finally:
+            release()
+
+    try:
+        with _LOCK:
+            if key in _ACTIVE:
+                raise VersionConflict("这份评价正在处理，请等待当前任务完成")
+            _ACTIVE[key] = job_id
+        write_json(path, job)
+        threading.Thread(target=work, daemon=True, name=job_id).start()
+    except BaseException as exc:
+        with _LOCK:
+            # start() may raise after the worker has already taken ownership.
+            if worker_started or _ACTIVE.get(key) != job_id:
+                raise
+            cancelled = True
+        try:
+            job.update(status="failed", error="任务未能启动：" + str(exc), finished_at=now())
+            write_json(path, job)
+        except Exception:
+            logging.getLogger(__name__).exception("未能保存评价任务 %s 的启动失败状态", job_id)
+        finally:
+            release()
+        raise
     return job
 
 
 def get_job(paths, job_id):
     if not isinstance(job_id, str) or not job_id.startswith("hybrid_job_") or not job_id[11:].isalnum():
         raise ValueError("无效任务编号")
-    job = read_json(paths.output_dir / "assessment-workspace/tasks" / (job_id + ".json"))
+    path = paths.output_dir / "assessment-workspace/tasks" / (job_id + ".json")
+    job = read_json(path)
     if not job:
         raise KeyError("任务不存在")
     with _LOCK:
         active = job_id in _ACTIVE.values()
     if job["status"] == "running" and not active:
-        job = {**job, "status": "interrupted", "error": "服务已重启，本次任务未完成；原资料和已有结果保留，可重试。"}
+        # The worker may have saved its final state between the first read and
+        # the active check. Do not turn that completed result into an interruption.
+        job = read_json(path) or job
+        if job["status"] == "running":
+            job = {**job, "status": "interrupted", "error": "未找到本次任务的活动记录，任务可能已中断或最终状态未能保存；请先检查已有结果后再重试。"}
     return job

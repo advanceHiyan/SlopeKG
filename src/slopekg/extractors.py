@@ -1461,23 +1461,5 @@ def fs_pairs(value: str) -> list[dict[str, float]]:
     return [{"actual": float(m.group("actual")), "required": float(m.group("required"))} for m in FS_PAIR_RE.finditer(value)]
 
 
-def number_range(value: Any) -> tuple[float, float] | None:
-    values = [float(item) for item in re.findall(r"\d+(?:\.\d+)?", str(value or ""))]
-    return (min(values), max(values)) if values else None
-
-
-def range_matches(actual_min: Any, actual_max: Any, expected: tuple[float, float], tolerance: float = 0.01) -> bool:
-    return abs(float(actual_min) - expected[0]) <= tolerance and abs(float(actual_max) - expected[1]) <= tolerance
-
-
-def coverage_count(predicted: dict[str, dict[str, Any]], field: str, total: int) -> dict[str, Any]:
-    count = sum(1 for row in predicted.values() if row.get(field) not in (None, "", [], {}))
-    return {"available": count, "total": total, "coverage": round(count / total, 4) if total else 0}
-
-
 def accuracy(correct: int, total: int) -> dict[str, Any]:
     return {"correct": correct, "total": total, "accuracy": round(correct / total, 4) if total else None}
-
-
-def metric_counts(tp: int, fp: int, fn: int, precision: float, recall: float, f1: float) -> dict[str, Any]:
-    return {"tp": tp, "fp": fp, "fn": fn, "precision": round(precision, 4), "recall": round(recall, 4), "f1": round(f1, 4)}
