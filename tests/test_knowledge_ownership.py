@@ -1,10 +1,10 @@
 """Source structure proposes ownership; only fresh semantic review promotes it."""
-import asyncio,json,tempfile,unittest
+import asyncio, json, tempfile, unittest
 from pathlib import Path
-from slopekg.knowledge_ownership import explicit_section_owners,owner_proposals
-from slopekg.knowledge_pipeline import KnowledgePipeline
-from slopekg.visual_evidence import literal_supported
-from slopekg import knowledge_prompts as prompts
+from slopekg.knowledge_scan.knowledge_ownership import explicit_section_owners, owner_proposals
+from slopekg.knowledge_scan.knowledge_pipeline import KnowledgePipeline
+from slopekg.visual_scan.visual_evidence import literal_supported
+from slopekg.knowledge_scan import knowledge_prompts as prompts
 
 def fixture():
     entities=[{'id':key,'name':name,'kind':kind,'aliases':[],'context':'','description':name,'unit_ids':[]}

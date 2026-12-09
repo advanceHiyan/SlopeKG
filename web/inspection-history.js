@@ -27,7 +27,7 @@
   async function main() {
     try {
       catalog = await api.getJson('/api/inspections/history/catalog');
-      if (!catalog.count) throw new Error('历史巡查尚未导入，请运行历史巡查导入脚本');
+      if (!catalog.count) { $('historySummary').textContent='暂无巡查数据'; $('historyFilters').closest('.card').hidden=true; return; }
       $('historyBoundary').textContent = catalog.boundary;
       $('historySummary').textContent = `${catalog.start} 至 ${catalog.end} · 边坡 ${catalog.counts_by_type['边坡'] || 0} 条 · 桥梁 ${catalog.counts_by_type['桥梁'] || 0} 条；日期缺失/待解析 ${catalog.invalid_date_rows || 0} 条。记录以原表工作表和行号区分，桩号范围不自动当作单个边坡。`;
       $('historyStart').value = catalog.start; $('historyEnd').value = catalog.end;

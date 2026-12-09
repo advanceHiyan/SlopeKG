@@ -8,8 +8,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from slopekg.rule_extraction import RuleExtractionPipeline  # noqa: E402
-from slopekg.llm import DEFAULT_DEEPSEEK_MODEL  # noqa: E402
+from slopekg.assessment.rule_extraction import RuleExtractionPipeline  # noqa: E402
+from slopekg.models.llm import DEFAULT_DEEPSEEK_MODEL  # noqa: E402
 
 
 def main() -> None:

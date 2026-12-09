@@ -15,10 +15,14 @@ import sys
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'src'))
-from slopekg.knowledge_composition import prepare_bindings, gate_ownership, concrete_subject
-from slopekg.knowledge_pipeline import KnowledgePipeline
-from slopekg.provenance import runtime_identity
-from slopekg.storage import read_json,write_json
+from slopekg.knowledge_scan.knowledge_composition import (
+    prepare_bindings,
+    gate_ownership,
+    concrete_subject,
+)
+from slopekg.knowledge_scan.knowledge_pipeline import KnowledgePipeline
+from slopekg.core.provenance import runtime_identity
+from slopekg.core.storage import read_json, write_json
 
 
 class NoCalls:

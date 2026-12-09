@@ -6,14 +6,20 @@ import unittest
 from unittest.mock import patch
 import fitz
 
-from slopekg.document_contract import reconstruct,zone_plan,extract_claims,reconcile,consolidate
-from slopekg.document_pipeline import DocumentPipeline,extraction_batches
-from slopekg.document_settings import DocumentSettings
-from slopekg.visual_contract import ContractError
+from slopekg.document_scan.document_contract import (
+    reconstruct,
+    zone_plan,
+    extract_claims,
+    reconcile,
+    consolidate,
+)
+from slopekg.document_scan.document_pipeline import DocumentPipeline, extraction_batches
+from slopekg.document_scan.document_settings import DocumentSettings
+from slopekg.visual_scan.visual_contract import ContractError
 from slopekg.pipeline import DemoPipeline
 from slopekg.server import SlopeKGHandler
-from slopekg.document_workflow import repair_source_links, wire_claim
-from slopekg.model_client import ModelError
+from slopekg.document_scan.document_workflow import repair_source_links, wire_claim
+from slopekg.models.model_client import ModelError
 from tests.support import workspace_paths
 
 
@@ -43,7 +49,7 @@ class DocumentContracts(unittest.TestCase):
         self.assertEqual(result['invalid_claims'][0]['raw_claim']['value'],'')
 
     def test_subject_correction_requires_literal_source_and_keeps_prior_record(self):
-        from slopekg.document_workflow import apply_review
+        from slopekg.document_scan.document_workflow import apply_review
         c=extract_claims({'claims':[claim(subject='Material')]},[block()],[group()],'doc')['claims'][0]
         review=reconcile({'reviews':[{'claim_id':c['id'],'verdict':'supported','reason':'object named in source',
             'correction':{'subject':'Pump A'}}],'additions':[]},[c],[block()],[group()],'doc')
@@ -157,7 +163,7 @@ class DocumentContracts(unittest.TestCase):
             (paths.raw_dir/'sample.pdf').write_bytes(b'not read')
             p=paths.root/'config/models';p.mkdir(parents=True)
             (p/'test.json').write_text(json.dumps({'name':'test','model':'fixture','base_url':'https://fixture.invalid'}))
-            with patch('slopekg.document_service.run_document_recognition',return_value={'marker':'fourth'}):
+            with patch('slopekg.document_scan.document_service.run_document_recognition',return_value={'marker':'fourth'}):
                 self.assertEqual(DemoPipeline(paths).run(recognizer='document',input_pdfs=['x'],model_profile='x')['route']['id'],'document')
             with patch('slopekg.server.PATHS',paths):
                 body={'recognizer':'document','input_pdfs':['sample.pdf'],'model_profile':'test'}

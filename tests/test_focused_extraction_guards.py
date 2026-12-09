@@ -1,8 +1,8 @@
 import unittest
 
-from slopekg.engineering import extract_factor_cells, stitch_factor_tables, condition
-from slopekg.extractors import extract_section_values, extract_structural_planes
-from slopekg.graph_builder import slope_props, range_text
+from slopekg.engineering.engineering import extract_factor_cells, stitch_factor_tables, condition
+from slopekg.basic_scan.extractors import extract_section_values, extract_structural_planes
+from slopekg.graph.graph_builder import slope_props, range_text
 
 
 class FocusedExtractionGuards(unittest.TestCase):

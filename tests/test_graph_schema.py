@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import unittest
 
-from slopekg.graph_builder import matching_stability_evidence, stability_scenario_key
-from slopekg.schema import attribute_dictionary_payload, interface_payload, schema_payload
+from slopekg.graph.graph_builder import matching_stability_evidence, stability_scenario_key
+from slopekg.graph.schema import attribute_dictionary_payload, interface_payload, schema_payload
 
 
 class GraphSchemaTests(unittest.TestCase):

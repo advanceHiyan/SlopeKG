@@ -5,8 +5,8 @@ import tempfile
 from pathlib import Path
 from tests.support import workspace_paths, sample_graph
 
-from slopekg.extractors import extract_section_facts, extract_stability_scenarios
-from slopekg.llm import DEEPSEEK_MAX_OUTPUT_TOKENS
+from slopekg.basic_scan.extractors import extract_section_facts, extract_stability_scenarios
+from slopekg.models.llm import DEEPSEEK_MAX_OUTPUT_TOKENS
 from slopekg.pipeline import DemoPipeline, PipelineAlreadyRunningError, pipeline_run_guard
 from slopekg.server import SlopeKGHandler, automatic_basic_options
 

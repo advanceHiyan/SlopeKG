@@ -1,10 +1,14 @@
 import itertools
 import unittest
 
-from slopekg.engineering import extract_factor_cells
-from slopekg.extractors import extract_structural_planes, infer_material_nature
-from slopekg.graph_builder import stable_id
-from slopekg.source_candidates import build_processing_audit, material_mentions, orientation_candidates
+from slopekg.engineering.engineering import extract_factor_cells
+from slopekg.basic_scan.extractors import extract_structural_planes, infer_material_nature
+from slopekg.graph.graph_builder import stable_id
+from slopekg.basic_scan.source_candidates import (
+    build_processing_audit,
+    material_mentions,
+    orientation_candidates,
+)
 
 
 class SourceCandidateTests(unittest.TestCase):

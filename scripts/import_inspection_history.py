@@ -4,7 +4,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
-from slopekg.inspection_history import build_inspection_history
+from slopekg.monitoring.inspection_history import build_inspection_history
 
 if __name__ == '__main__':
     catalog = build_inspection_history()

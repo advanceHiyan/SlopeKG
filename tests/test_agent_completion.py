@@ -8,8 +8,8 @@ from unittest.mock import patch
 import urllib.error
 import urllib.request
 
-from slopekg.agent_gateway import AgentGateway, dump
-from slopekg.agent_pipeline import AgentPipeline, sha
+from slopekg.DSHscan.gateway import AgentGateway, dump
+from slopekg.DSHscan.pipeline import AgentPipeline, sha
 from tests.support import workspace_paths
 from tests import test_agent_recognition as fixtures
 
@@ -25,6 +25,9 @@ class CompletionContracts(unittest.TestCase):
             dump(root/'.private/agent-runtime/runtime.json', {'node': str(root/'node'), 'modules': str(root/'modules')})
 
             def prepare(workspace, **kwargs):
+                cache = workspace.parent/'control/dsh-home/attachments/v1/synthetic-image'
+                cache.parent.mkdir(parents=True)
+                cache.write_bytes(b'synthetic temporary image')
                 manifest, _ = fixtures.AgentContracts().fixture(workspace)
                 image = workspace/'inputs/p2.png'
                 image.parent.mkdir(); image.write_bytes(b'synthetic page')
@@ -65,12 +68,14 @@ class CompletionContracts(unittest.TestCase):
                 def wait(self, **kwargs): return self.returncode
 
             with patch.object(AgentPipeline, '_prepare', side_effect=prepare), \
-                 patch('slopekg.agent_pipeline.AgentGateway', return_value=Gateway()), \
-                 patch('slopekg.agent_pipeline.subprocess.Popen', Process):
+                 patch('slopekg.DSHscan.pipeline.AgentGateway', return_value=Gateway()), \
+                 patch('slopekg.DSHscan.pipeline.subprocess.Popen', Process):
                 result = AgentPipeline(paths, root/'profile.json').run(input_pack=root, preflight_only=preflight)
             saved = json.loads((Path(result['run_directory'])/'run.json').read_text(encoding='utf-8'))
             self.assertEqual(saved['processing_status'], result['processing_status'])
             self.assertTrue((Path(result['run_directory'])/'workspace/outputs/facts.jsonl').is_file())
+            self.assertEqual(result['cache_cleanup']['status'], 'complete')
+            self.assertFalse((Path(result['run_directory'])/'control/dsh-home/attachments').exists())
             return result
 
     def test_zero_exit_and_structurally_valid_candidates_do_not_override_turn_error(self):
@@ -165,7 +170,7 @@ class CompletionContracts(unittest.TestCase):
                 stream.status = 200
                 return stream
             audit = Path(folder)/'audit'
-            with patch('slopekg.agent_gateway.CompatibleVisionClient._key', return_value='synthetic-key'):
+            with patch('slopekg.DSHscan.gateway.CompatibleVisionClient._key', return_value='synthetic-key'):
                 with AgentGateway(fixtures.profile(), Path(folder), audit, max_calls=1, transport=transport) as gateway:
                     def request():
                         req = urllib.request.Request(gateway.url+'/chat/completions',

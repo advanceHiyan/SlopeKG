@@ -17,8 +17,8 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from slopekg.storage import read_json, read_jsonl, write_json
-from slopekg.ocr import with_layout_groups
+from slopekg.core.storage import read_json, read_jsonl, write_json
+from slopekg.basic_scan.ocr import with_layout_groups
 
 
 def normalized(value: Any) -> str:

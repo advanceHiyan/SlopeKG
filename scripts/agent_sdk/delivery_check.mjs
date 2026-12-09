@@ -16,18 +16,18 @@ export async function checkDelivery({python, script, workspace, audit}) {
 
 export async function continueDelivery({spec, run, check = checkDelivery, stopped}) {
   const audit = path.join(spec.control_dir, 'tool_calls.jsonl');
-  const verify = () => check({python: spec.assessment_python, script: spec.assessment_preview_script,
+  const verify = () => check({python: spec.recognition_python, script: spec.delivery_check_script,
     workspace: spec.workspace, audit});
   const save = (name, value) => fs.writeFile(path.join(spec.control_dir, name), JSON.stringify(value, null, 2));
   const original = await run(spec.task_prompt);
   if (await stopped()) return original;
   const first = await verify();
   await save('delivery-check.json', first);
-  if (!['recognition', 'assessment'].includes(first.stage) || first.ok || await stopped()) return original;
+  if (first.stage !== 'recognition' || first.ok || await stopped()) return original;
 
   const drafts = path.join(spec.control_dir, 'delivery-repair-drafts');
   await fs.mkdir(drafts, {recursive: true});
-  for (const name of ['facts.jsonl', 'objects.json', 'coverage.json', 'report.md', 'assessment.json']) {
+  for (const name of ['facts.jsonl', 'objects.json', 'coverage.json', 'report.md']) {
     try {
       await fs.copyFile(path.join(spec.workspace, 'outputs', name), path.join(drafts, name));
     } catch (error) {

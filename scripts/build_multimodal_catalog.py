@@ -9,9 +9,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from slopekg.config import PATHS  # noqa: E402
-from slopekg.multimodal import build_multimodal_outputs  # noqa: E402
-from slopekg.schema import interface_payload, schema_payload  # noqa: E402
-from slopekg.storage import read_jsonl, write_json  # noqa: E402
+from slopekg.graph.multimodal import build_multimodal_outputs  # noqa: E402
+from slopekg.graph.schema import interface_payload, schema_payload  # noqa: E402
+from slopekg.core.storage import read_jsonl, write_json  # noqa: E402
 
 
 def main() -> None:

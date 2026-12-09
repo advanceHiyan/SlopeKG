@@ -12,10 +12,16 @@ from unittest.mock import patch
 import urllib.request
 
 from slopekg.config import PATHS
-from slopekg.model_client import ModelProfile
-from slopekg.agent_gateway import AgentGateway, DOCUMENT_TOOLS, ASSESSMENT_TOOLS, dump
-from slopekg.assessment_agent import (packet_hash, run_assessment, tool_operation,
-                                      validate_packet, validate_submission, _json)
+from slopekg.models.model_client import ModelProfile
+from slopekg.DSHscan.gateway import AgentGateway, DOCUMENT_TOOLS, ASSESSMENT_TOOLS, dump
+from slopekg.assessment.assessment_agent import (
+    packet_hash,
+    run_assessment,
+    tool_operation,
+    validate_packet,
+    validate_submission,
+    _json,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 SCOPE = {"subject": "synthetic-slope", "time": "2026-01-01", "scenario": "normal"}
@@ -241,7 +247,7 @@ class FrozenAssessmentToolsTests(unittest.TestCase):
         self.p["rules"].append({"rule_id": "calculation-rule", "revision": 2, "kind": "deterministic", "method_id": "stability_gb"})
         add_calculation(self.p, rule_id="calculation-rule", revision=2)
         self.write_packet(); self.read_all()
-        with patch("slopekg.assessment_calculations.calculate", return_value={"status": "ok", "value": "不稳定"}) as calc:
+        with patch("slopekg.assessment.assessment_calculations.calculate", return_value={"status": "ok", "value": "不稳定"}) as calc:
             result = tool_operation(self.workspace, "calculate", {"request_id": "c", "inputs": {"fs": 500}})
         calc.assert_called_once_with("stability_gb", {"fs": 1.0})
         self.assertEqual(result["inputs"], {"fs": 1.0})
@@ -250,7 +256,7 @@ class FrozenAssessmentToolsTests(unittest.TestCase):
     def test_prepare_does_not_access_credentials_or_launch_model(self):
         profile = ModelProfile(name="unit", base_url="https://api.deepseek.com", credential_endpoint="https://api.deepseek.com",
                                model="deepseek-chat", api_key_env="SLOPEKG_UNIT_TEST_UNUSED")
-        with patch("slopekg.assessment_agent.AgentGateway", side_effect=AssertionError("must not launch")):
+        with patch("slopekg.assessment.assessment_agent.AgentGateway", side_effect=AssertionError("must not launch")):
             result = run_assessment(replace(PATHS, output_dir=self.base), packet(), profile=profile, prepare_only=True)
         self.assertEqual(result["status"], "prepared")
         saved = json.loads((Path(result["run_dir"]) / "workspace/packet.json").read_text(encoding="utf-8"))
@@ -270,7 +276,7 @@ class FrozenAssessmentToolsTests(unittest.TestCase):
         profile = ModelProfile(name="unit", base_url="https://api.deepseek.com", credential_endpoint="https://api.deepseek.com",
                                model="deepseek-chat", api_key_env="SLOPEKG_UNIT_TEST_UNUSED")
         for question in ("再解释来源。", "继续说明限制。"):
-            with patch("slopekg.assessment_agent.AgentGateway", side_effect=AssertionError("must not launch")):
+            with patch("slopekg.assessment.assessment_agent.AgentGateway", side_effect=AssertionError("must not launch")):
                 run = run_assessment(replace(PATHS, output_dir=self.base), p, profile=profile,
                                      question=question, previous_result=previous, prepare_only=True)
             self.assertEqual(run["status"], "prepared")
@@ -307,7 +313,7 @@ class AssessmentGatewayTests(unittest.TestCase):
         with self.assertRaises(ValueError): AgentGateway(profile, ROOT, ROOT / ".tmp", allowed_tools={"shell"})
 
     def test_assessment_keeps_receipts_and_session_without_full_exchange(self):
-        from slopekg import assessment_agent
+        from slopekg.assessment import assessment_agent
 
         profile = ModelProfile(name="unit", base_url="https://api.deepseek.com",
                                credential_endpoint="https://api.deepseek.com", model="deepseek-chat",
@@ -350,10 +356,10 @@ class AssessmentGatewayTests(unittest.TestCase):
                     return {"node": str(node), "modules": str(modules)}
                 return original_load(path, *args)
 
-            with patch("slopekg.assessment_agent._load", side_effect=load), \
-                 patch("slopekg.assessment_agent.AgentGateway", side_effect=gateway), \
-                 patch("slopekg.agent_gateway.CompatibleVisionClient._key", return_value="test-only"), \
-                 patch("slopekg.assessment_agent.subprocess.Popen", side_effect=sdk_stub):
+            with patch("slopekg.assessment.assessment_agent._load", side_effect=load), \
+                 patch("slopekg.assessment.assessment_agent.AgentGateway", side_effect=gateway), \
+                 patch("slopekg.DSHscan.gateway.CompatibleVisionClient._key", return_value="test-only"), \
+                 patch("slopekg.assessment.assessment_agent.subprocess.Popen", side_effect=sdk_stub):
                 result = run_assessment(replace(PATHS, output_dir=base), packet(), profile=profile)
             self.assertEqual(result["status"], "completed", result["errors"])
             self.assertEqual(result["usage"]["total_tokens"], 7)

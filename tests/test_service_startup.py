@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 import urllib.error
 
-from slopekg.service_runtime import service_health
+from slopekg.core.service_runtime import service_health
 from tests.support import workspace_paths
 
 SPEC = importlib.util.spec_from_file_location('demo_service_probe', Path(__file__).resolve().parents[1] / 'scripts/check_demo_service.py')
@@ -64,7 +64,7 @@ class ServiceStartupTests(unittest.TestCase):
         self.assertEqual(self.probe()['state'],'unknown')
 
     def test_health_exposes_loaded_and_disk_identity_without_reading_model_results(self):
-        with patch('slopekg.service_runtime.runtime_identity',return_value={'pid':1,'code_revision':'old'}), patch('slopekg.service_runtime.source_revision',return_value='new'):
+        with patch('slopekg.core.service_runtime.runtime_identity',return_value={'pid':1,'code_revision':'old'}), patch('slopekg.core.service_runtime.source_revision',return_value='new'):
             health=service_health(workspace_paths(self.root))
         self.assertEqual(health['status'],'restart_required');self.assertEqual(health['runtime']['code_revision'],'old')
         self.assertEqual(health['disk_code_revision'],'new');self.assertIn('debug_history',health['capabilities'])

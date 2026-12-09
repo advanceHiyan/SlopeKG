@@ -14,13 +14,13 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
-from slopekg.storage import write_json, read_json
-from slopekg.model_client import ModelProfile, CompatibleVisionClient
-from slopekg.knowledge_pipeline import KnowledgePipeline
-from slopekg.knowledge_settings import KnowledgeSettings
-from slopekg.visual_pipeline import VisualPipeline, VisualSettings
-from slopekg.parsers import PdfParser
-from slopekg.extractors import extract_domain_candidates
+from slopekg.core.storage import write_json, read_json
+from slopekg.models.model_client import ModelProfile, CompatibleVisionClient
+from slopekg.knowledge_scan.knowledge_pipeline import KnowledgePipeline
+from slopekg.knowledge_scan.knowledge_settings import KnowledgeSettings
+from slopekg.visual_scan.visual_pipeline import VisualPipeline, VisualSettings
+from slopekg.basic_scan.parsers import PdfParser
+from slopekg.basic_scan.extractors import extract_domain_candidates
 
 
 def checkpoints():

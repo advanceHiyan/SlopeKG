@@ -6,10 +6,10 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from slopekg.agent_gateway import dump
-from slopekg.agent_pipeline import sha
-from slopekg.agent_review import save_review, review_state
-from slopekg.agent_service import select_run, intake_assessments
+from slopekg.DSHscan.gateway import dump
+from slopekg.DSHscan.pipeline import sha
+from slopekg.DSHscan.review import save_review, review_state
+from slopekg.DSHscan.service import select_run, store_reviewed_results
 from tests.support import workspace_paths
 
 
@@ -79,41 +79,7 @@ class CandidateReviewTests(unittest.TestCase):
             self.assertEqual(original, sha(root/'run.json'))
             self.assertFalse((root/'control/candidate-reviews').exists())
 
-    def test_revision_change_between_intake_and_snapshot_is_rejected(self):
-        from tests.test_agent_assessment import AgentAssessmentTests
-        from slopekg.standard_assessment import agent_bridge
-        from slopekg.debug_history import save_snapshot
-        case = AgentAssessmentTests('test_agent_submit_is_idempotent_and_frozen')
-        case.setUp()
-        self.addCleanup(case.doCleanups)
-        def changed(*args, **kwargs):
-            fact_id = case.agent_run['documents'][0]['facts'][0]['id']
-            save_review(case.paths, {'run_id': case.agent_run['run_id'], 'expected_revision': 0,
-                'reviewer': 'Concurrent reviewer', 'reason': 'Synthetic concurrent review',
-                'changes': [{'fact_id': fact_id, 'action': 'assign',
-                             'parts': [{'object': 's1', 'evidence_indices': [0]}]}]})
-            return save_snapshot(*args, **kwargs)
-        with patch('slopekg.debug_history.save_snapshot', side_effect=changed):
-            with self.assertRaisesRegex(ValueError, '版本.*变化'):
-                agent_bridge.submit(case.paths, {**case.req, 'expected_candidate_revision': 0})
-        self.assertEqual(list((case.paths.output_dir/'assessment-debug/intake').glob('*.json')), [])
 
-    def test_new_review_creates_new_assessment_without_rewriting_old_snapshot(self):
-        from tests.test_agent_assessment import AgentAssessmentTests
-        from slopekg.standard_assessment import agent_bridge, debug_flow
-        case = AgentAssessmentTests('test_agent_submit_is_idempotent_and_frozen')
-        case.setUp()
-        self.addCleanup(case.doCleanups)
-        first = agent_bridge.submit(case.paths, case.req)
-        old_id = first['cases'][0]['case_id']
-        frozen = json.dumps(debug_flow.flow(case.paths, old_id), sort_keys=True, ensure_ascii=False)
-        fact_id = case.agent_run['documents'][0]['facts'][0]['id']
-        save_review(case.paths, {'run_id': case.agent_run['run_id'], 'expected_revision': 0,
-            'reviewer': 'Synthetic reviewer', 'reason': 'Original object verified',
-            'changes': [{'fact_id': fact_id, 'action': 'assign', 'parts': [{'object': 's1', 'evidence_indices': [0]}]}]})
-        second = agent_bridge.submit(case.paths, case.req)
-        self.assertNotEqual(old_id, second['cases'][0]['case_id'])
-        self.assertEqual(frozen, json.dumps(debug_flow.flow(case.paths, old_id), sort_keys=True, ensure_ascii=False))
 
     def test_correct_refresh_and_new_library_snapshot_without_mutating_original(self):
         with TemporaryDirectory() as temp:
@@ -127,10 +93,10 @@ class CandidateReviewTests(unittest.TestCase):
             self.assertEqual(fresh['processing_status'], 'partial')
             self.assertEqual(fresh['documents'][0]['facts'][0]['object'], 'oa')
             self.assertEqual(fresh['candidate_review']['revision'], 1)
-            saved = intake_assessments(paths, run['run_id'], 1)
+            saved = store_reviewed_results(paths, run['run_id'], 1)
             self.assertEqual(saved['status'], 'stored', saved)
             with self.assertRaisesRegex(ValueError, '版本'):
-                intake_assessments(paths, run['run_id'], 0)
+                store_reviewed_results(paths, run['run_id'], 0)
             self.assertEqual(before, [sha(p) for p in files])
 
     def test_stale_version_and_tampered_source_fail_closed(self):
@@ -142,7 +108,7 @@ class CandidateReviewTests(unittest.TestCase):
             with (paths.raw_dir/'a.pdf').open('ab') as stream: stream.write(b'changed')
             self.assertFalse(review_state(paths, run['run_id'])['handoff_ready'])
             with self.assertRaisesRegex(ValueError, '校验'):
-                intake_assessments(paths, run['run_id'], 1)
+                store_reviewed_results(paths, run['run_id'], 1)
 
     def test_manual_review_does_not_turn_error_idle_into_completion(self):
         with TemporaryDirectory() as temp:
@@ -159,7 +125,7 @@ class CandidateReviewTests(unittest.TestCase):
             dump(root/'run.json', run)
             dump(root/'control/sdk-completion.json', {'schema_version': 1, 'session_id': run['run_id'], 'status': 'failed'})
             with self.assertRaisesRegex(ValueError, '校验'):
-                intake_assessments(paths, run['run_id'])
+                store_reviewed_results(paths, run['run_id'])
 
     def test_defer_is_explicit_and_reversible_only_by_new_review(self):
         with TemporaryDirectory() as temp:

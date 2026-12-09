@@ -9,7 +9,7 @@ from urllib.parse import unquote, quote
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
-from slopekg.source_catalog import register
+from slopekg.library.source_catalog import register
 REPORT = ROOT / '.private/migrations/20261124_sources'
 
 

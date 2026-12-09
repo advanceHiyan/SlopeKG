@@ -14,13 +14,13 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
-from slopekg import knowledge_prompts
-from slopekg.knowledge_pipeline import KnowledgePipeline
-from slopekg.knowledge_settings import KnowledgeSettings, VERSION
-from slopekg.model_client import ModelProfile, CompatibleVisionClient, content_hash
-from slopekg.pipeline_lock import pipeline_run_guard
-from slopekg.provenance import runtime_identity
-from slopekg.storage import read_json, write_json
+from slopekg.knowledge_scan import knowledge_prompts
+from slopekg.knowledge_scan.knowledge_pipeline import KnowledgePipeline
+from slopekg.knowledge_scan.knowledge_settings import KnowledgeSettings, VERSION
+from slopekg.models.model_client import ModelProfile, CompatibleVisionClient, content_hash
+from slopekg.core.pipeline_lock import pipeline_run_guard
+from slopekg.core.provenance import runtime_identity
+from slopekg.core.storage import read_json, write_json
 
 
 def sha(path): return hashlib.sha256(Path(path).read_bytes()).hexdigest()

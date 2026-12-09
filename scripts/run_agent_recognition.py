@@ -6,10 +6,10 @@ import sys
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'src'))
-from slopekg.agent_pipeline import AgentPipeline
-from slopekg.agent_settings import AgentSettings
+from slopekg.DSHscan.pipeline import AgentPipeline
+from slopekg.DSHscan.settings import AgentSettings
 from slopekg.config import PATHS
-from slopekg.pipeline_lock import pipeline_run_guard
+from slopekg.core.pipeline_lock import pipeline_run_guard
 
 
 def main():

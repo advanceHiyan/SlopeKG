@@ -4,9 +4,9 @@ from __future__ import annotations
 from pathlib import Path
 from urllib.parse import urlencode
 
-from ..debug_history import checked_artifact
-from ..recognition_debug import DENIED_HASHES, _safe_location
-from ..storage import verify_file_sha256
+from ..debug.debug_history import checked_artifact
+from ..debug.recognition_debug import DENIED_HASHES, _safe_location
+from ..core.storage import verify_file_sha256
 from .service import StandardAssessmentService
 
 
@@ -74,7 +74,7 @@ def verified_context_pdf(paths, context):
     source = context.get('source_path')
     if not isinstance(source, str) or not source or not isinstance(digest, str) or digest in DENIED_HASHES:
         raise ValueError('该证据没有可核对的开放原件')
-    from ..source_catalog import resolve
+    from ..library.source_catalog import resolve
     path = resolve(paths.root, context)
     if path.suffix.lower() != '.pdf' or not path.is_file():
         raise ValueError('未找到本条证据对应的 PDF 原件')

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from slopekg.graph_builder import add_edge
+from slopekg.graph.graph_builder import add_edge
 
 
 class GraphEdgeTests(unittest.TestCase):

@@ -68,7 +68,7 @@ async function replay(t, {events, cancelled = false, timeout = false, checks = [
   const spec = {modules, control_dir: control, workspace, dsh_home: path.join(control, 'dsh'),
     user_home: path.join(control, 'user'), model: 'deepseek-flash', max_tokens: 393216,
     reasoning_effort: 'high', expected_version: 'test', gateway_url: 'http://127.0.0.1:1',
-    assessment_python: python, assessment_preview_script: checkScript + '.py',
+    recognition_python: python, delivery_check_script: checkScript + '.py',
     system_prompt: 'fixture', task_prompt: 'first', delivery_repair_prompt: 'repair',
     session_id: 'agent-replay', timeout_seconds: timeout ? 0.1 : null};
   const launch = path.join(control, 'launch.json');

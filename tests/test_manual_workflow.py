@@ -7,15 +7,15 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from slopekg.config import DemoPaths
-from slopekg.manual import (
+from slopekg.library.manual import (
     apply_slope_overrides,
     merged_rule_library,
     save_manual_rule,
     save_slope_override,
     manual_schema,
 )
-from slopekg.risk import build_risk_screening
-from slopekg.schema import build_completeness
+from slopekg.engineering.risk import build_risk_screening
+from slopekg.graph.schema import build_completeness
 
 
 def minimal_graph() -> dict:

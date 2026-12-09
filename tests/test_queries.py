@@ -2,9 +2,9 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from slopekg.manual import save_slope_override
-from slopekg.queries import current_graph, document_inventory
-from slopekg.storage import write_json
+from slopekg.library.manual import save_slope_override
+from slopekg.graph.queries import current_graph, document_inventory
+from slopekg.core.storage import write_json
 from tests.support import workspace_paths, sample_graph
 
 

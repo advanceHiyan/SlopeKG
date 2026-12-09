@@ -9,12 +9,20 @@ from unittest.mock import patch
 import urllib.request
 import urllib.error
 
-from slopekg.agent_gateway import AgentGateway, dump
-from slopekg.agent_pipeline import AgentPipeline, validate_outputs
-from slopekg.agent_service import agent_artifact, agent_job_options, agent_payload, agent_runs, agent_workspace, stop_agent, select_run
-from slopekg.agent_trace import live_trace, read_sdk_stdout, trace_snapshot
-from slopekg.agent_settings import AgentSettings
-from slopekg.model_client import ModelProfile, ModelError
+from slopekg.DSHscan.gateway import AgentGateway, dump
+from slopekg.DSHscan.pipeline import AgentPipeline, validate_outputs
+from slopekg.DSHscan.service import (
+    agent_artifact,
+    agent_job_options,
+    agent_payload,
+    agent_runs,
+    agent_workspace,
+    stop_agent,
+    select_run,
+)
+from slopekg.DSHscan.trace import live_trace, read_sdk_stdout, trace_snapshot
+from slopekg.DSHscan.settings import AgentSettings
+from slopekg.models.model_client import ModelProfile, ModelError
 from slopekg.pipeline import DemoPipeline
 from tests.support import workspace_paths
 
@@ -35,10 +43,10 @@ class AgentContracts(unittest.TestCase):
                     self.assertEqual(json.loads(target.read_text())['status'],'running')
                     raise PermissionError('simulated Windows sharing collision')
                 return replace(source,destination)
-            with patch.object(Path,'replace',flaky),patch('slopekg.agent_gateway.time.sleep'):
+            with patch.object(Path,'replace',flaky),patch('slopekg.DSHscan.gateway.time.sleep'):
                 dump(target,{'status':'completed'})
             self.assertEqual(len(attempts),3);self.assertEqual(json.loads(target.read_text())['status'],'completed')
-            with patch.object(Path,'replace',side_effect=PermissionError('persistent permission failure')),patch('slopekg.agent_gateway.time.sleep'):
+            with patch.object(Path,'replace',side_effect=PermissionError('persistent permission failure')),patch('slopekg.DSHscan.gateway.time.sleep'):
                 with self.assertRaises(PermissionError):dump(target,{'status':'new'})
             self.assertEqual(json.loads(target.read_text())['status'],'completed')
 
@@ -54,7 +62,7 @@ class AgentContracts(unittest.TestCase):
             original=Path(before['run_directory']);before['processing_status']='failed'
             dump(original/'run.json',before);dump(paths.output_dir/'agent-recognition/run.json',before)
             dump(original/'workspace/outputs/objects.json',{'draft':True})
-            with patch('slopekg.agent_pipeline.AgentGateway',side_effect=AssertionError('no model during preparation')):
+            with patch('slopekg.DSHscan.pipeline.AgentGateway',side_effect=AssertionError('no model during preparation')):
                 resumed=pipeline.run([pdf],prepare_only=True,resume_from=before['run_id'])
             self.assertEqual(resumed['processing_status'],'prepared');self.assertEqual(resumed['resumed_from'],before['run_id'])
             protocol=json.loads((Path(resumed['run_directory'])/'control/protocol.json').read_text(encoding='utf-8'))
@@ -92,7 +100,7 @@ class AgentContracts(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'原资料'):
                 agent_job_options(paths,{**body,'input_pdfs':['another.pdf']})
             options=agent_job_options(paths,body)
-            with patch('slopekg.agent_pipeline.AgentGateway',side_effect=AssertionError('no external request')):
+            with patch('slopekg.DSHscan.pipeline.AgentGateway',side_effect=AssertionError('no external request')):
                 resumed=DemoPipeline(paths).run(**options)
             self.assertEqual(resumed['processing_status'],'prepared')
             self.assertEqual(resumed['resumed_from'],before['run_id'])
@@ -119,7 +127,7 @@ class AgentContracts(unittest.TestCase):
             def transport(req,timeout):
                 stream=io.BytesIO(b'data: {"choices":[{"finish_reason":"stop"}],"usage":{"total_tokens":1}}\n\ndata: [DONE]\n\n');stream.status=200
                 return stream
-            with patch('slopekg.agent_gateway.CompatibleVisionClient._key',return_value='private-test-secret'):
+            with patch('slopekg.DSHscan.gateway.CompatibleVisionClient._key',return_value='private-test-secret'):
                 with AgentGateway(profile(),Path(td),Path(td)/'audit',transport=transport) as g:
                     g.receipts=[{'number':i,'status':'complete','usage':{}} for i in range(1,161)]
                     req=urllib.request.Request(g.url+'/chat/completions',data=b'{"model":"deepseek-flash"}',headers={'Authorization':'Bearer '+g.secret,'Content-Type':'application/json'})
@@ -162,8 +170,9 @@ class AgentContracts(unittest.TestCase):
         with TemporaryDirectory() as td:
             paths=workspace_paths(Path(td))
             for key,status in [('agent-old','completed'),('agent-new','running')]:
+                from slopekg.core.task_state import execution
                 root=paths.output_dir/'agent-recognition/runs'/key
-                run={'run_id':key,'run_directory':str(root),'processing_status':status,'documents':[]}
+                run={'run_id':key,'run_directory':str(root),'processing_status':status,'documents':[],'execution':execution()}
                 dump(root/'run.json',run);dump(root/'control/protocol.json',{'id':key})
             dump(paths.output_dir/'agent-recognition/run.json',run)
             self.assertEqual(len(agent_runs(paths)['runs']),2)
@@ -196,7 +205,7 @@ class AgentContracts(unittest.TestCase):
             def prepare(workspace,**kwargs):
                 dump(workspace.parent/'control/stop.request.json',{'requested':True})
                 return {'documents':[]}
-            with patch.object(AgentPipeline,'_prepare',side_effect=prepare),patch('slopekg.agent_pipeline.AgentGateway',side_effect=AssertionError('must not start')):
+            with patch.object(AgentPipeline,'_prepare',side_effect=prepare),patch('slopekg.DSHscan.pipeline.AgentGateway',side_effect=AssertionError('must not start')):
                 result=AgentPipeline(paths,root/'model.json').run(input_pack=root)
             self.assertEqual(result['processing_status'],'cancelled')
 
@@ -211,7 +220,7 @@ class AgentContracts(unittest.TestCase):
                     stream=io.BytesIO(('data: '+json.dumps(data)+'\n\ndata: [DONE]\n\n').encode())
                     stream.status=200
                     return stream
-                with patch('slopekg.agent_gateway.CompatibleVisionClient._key',return_value='private-test-secret'):
+                with patch('slopekg.DSHscan.gateway.CompatibleVisionClient._key',return_value='private-test-secret'):
                     with AgentGateway(profile(),Path(td),Path(td)/'audit',transport=transport,max_calls=1) as g:
                         def request(body,token=None):
                             req=urllib.request.Request(g.url+'/chat/completions',data=json.dumps(body).encode(),
@@ -278,7 +287,7 @@ class AgentContracts(unittest.TestCase):
             published=root/'outputs/pilot/runs/agent-prior'
             dump(published/'control/protocol.json',{'historical':True})
             dump(paths.output_dir/'agent-recognition/run.json',{'run_id':'agent-prior','run_directory':str(published),'processing_status':'completed'})
-            with patch('slopekg.agent_pipeline.AgentGateway',side_effect=AssertionError('must not initialize transport')):
+            with patch('slopekg.DSHscan.pipeline.AgentGateway',side_effect=AssertionError('must not initialize transport')):
                 r=AgentPipeline(paths,config).run([pdfpath],prepare_only=True,page_selections={str(pdfpath):[2]})
             self.assertEqual(r['processing_status'],'prepared')
             self.assertEqual(r['summary']['pages'],1)
@@ -300,7 +309,7 @@ class AgentContracts(unittest.TestCase):
     def test_dispatch_keeps_route_settings_separate(self):
         with TemporaryDirectory() as td:
             pipeline=DemoPipeline(workspace_paths(Path(td)))
-            with patch('slopekg.agent_service.run_agent_recognition',return_value={'test':True}) as call:
+            with patch('slopekg.DSHscan.service.run_agent_recognition',return_value={'test':True}) as call:
                 self.assertEqual(pipeline.run(recognizer='agent',input_pdfs=['x'],model_profile='x')['route']['id'],'agent')
                 call.assert_called_once()
             for route in ['basic','knowledge','visual','document']:
@@ -314,7 +323,7 @@ class AgentContracts(unittest.TestCase):
             (root/'node').touch();(root/'modules').mkdir()
             fake={'documents':[]}
             def prepare(workspace,**kwargs):dump(workspace/'manifest.json',fake);return fake
-            with patch.object(AgentPipeline,'_prepare',side_effect=prepare), patch('slopekg.agent_gateway.CompatibleVisionClient._key',side_effect=ModelError('Project credential missing')):
+            with patch.object(AgentPipeline,'_prepare',side_effect=prepare), patch('slopekg.DSHscan.gateway.CompatibleVisionClient._key',side_effect=ModelError('Project credential missing')):
                 result=AgentPipeline(paths,root/'model.json').run(input_pack=root)
             self.assertEqual(result['processing_status'],'failed')
             self.assertEqual(result['errors'],['Project credential missing'])

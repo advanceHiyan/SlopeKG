@@ -5,8 +5,8 @@ from pathlib import Path
 import sys
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'src'))
-from slopekg.agent_pipeline import load,sha,validate_outputs
-from slopekg.agent_gateway import dump
+from slopekg.DSHscan.pipeline import load, sha, validate_outputs
+from slopekg.DSHscan.gateway import dump
 
 
 def verify(run_file):

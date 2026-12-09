@@ -3,8 +3,8 @@ from hashlib import sha256
 import tempfile
 import unittest
 
-from slopekg.queries import document_inventory
-from slopekg.storage import write_jsonl
+from slopekg.graph.queries import document_inventory
+from slopekg.core.storage import write_jsonl
 from tests.support import workspace_paths
 
 

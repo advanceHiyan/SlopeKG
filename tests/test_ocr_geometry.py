@@ -6,9 +6,9 @@ from unittest.mock import patch
 import fitz
 from PIL import Image
 
-from slopekg.geometry import rectangle, project_ocr_boxes
-from slopekg.ocr import render_with_pymupdf, make_result_row, with_layout_groups
-from slopekg.extractors import split_page_panels
+from slopekg.basic_scan.geometry import rectangle, project_ocr_boxes
+from slopekg.basic_scan.ocr import render_with_pymupdf, make_result_row, with_layout_groups
+from slopekg.basic_scan.extractors import split_page_panels
 
 
 class OcrGeometryTests(unittest.TestCase):

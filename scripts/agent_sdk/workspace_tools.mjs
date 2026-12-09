@@ -92,13 +92,10 @@ export async function apply(ctx) {
       await fs.writeFile(p,text,{encoding:'utf8',flag:a.append?'a':'w'});return {path:a.path,bytes:Buffer.byteLength(text),append:!!a.append};
     },jsonOutput,false);
   register('check_outputs','Check recognition deliverables and figure locations before storage in the slope library. Fix only issues supported by the original pages. Missing evidence and conflicts must remain explicit.',{},async()=>{
-    const checked=await checkDelivery({python:process.env.SLOPEKG_ASSESSMENT_PYTHON,
-      script:process.env.SLOPEKG_ASSESSMENT_PREVIEW_SCRIPT,workspace:root,audit});
-    const folder=path.join(path.dirname(audit),'assessment-previews');
-    await fs.mkdir(folder,{recursive:true});
-    const file=randomUUID()+'.json';
-    await fs.writeFile(path.join(folder,file),JSON.stringify(checked,null,2)+'\n');
-    return {...checked,receipt:'control/assessment-previews/'+file};
+    const checked=await checkDelivery({python:process.env.SLOPEKG_RECOGNITION_PYTHON,
+      script:process.env.SLOPEKG_DELIVERY_CHECK_SCRIPT,workspace:root,audit});
+    await fs.writeFile(path.join(path.dirname(audit),'delivery-check.json'),JSON.stringify(checked,null,2)+'\n');
+    return {...checked,receipt:'control/delivery-check.json'};
   },jsonOutput,false);
   const tools=ctx.tools.schemas().map(t=>t.name);
   if(ALLOWED.some(name=>!tools.includes(name)))throw Error('Required document tools are unavailable');

@@ -1,3 +1,9 @@
+"""scripts/ 提供命令入口，业务实现位于 src/slopekg；本文件启动识别流水线。
+
+资料与模型配置由参数及 config/ 提供，默认产物路径由 slopekg.config 定义为
+output/demo；web/ 页面通过服务读取结果。运行会生成或更新业务产物，不能把
+输出目录整体视作临时缓存。日常功能验收仍从用户使用的前端入口进行。
+"""
 from __future__ import annotations
 
 import argparse
@@ -10,7 +16,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
 
 from slopekg.pipeline import DemoPipeline, PipelineAlreadyRunningError  # noqa: E402
-from slopekg.recognition_routes import RECOGNIZER_CHOICES, normalize_recognizer  # noqa: E402
+from slopekg.recognition.recognition_routes import RECOGNIZER_CHOICES, normalize_recognizer  # noqa: E402
 
 
 def main() -> None:

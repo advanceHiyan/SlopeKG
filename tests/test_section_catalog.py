@@ -1,10 +1,14 @@
 """Anonymous counterexamples for source-first subject reconciliation."""
 import unittest
 
-from slopekg.sections import numbered_headings, UNRESOLVED_SECTION
-from slopekg.extractors import extract_domain_candidates, station_section_segments, extract_structural_planes
-from slopekg.engineering import extract_engineering_tables
-from slopekg.source_candidates import build_processing_audit
+from slopekg.basic_scan.sections import numbered_headings, UNRESOLVED_SECTION
+from slopekg.basic_scan.extractors import (
+    extract_domain_candidates,
+    station_section_segments,
+    extract_structural_planes,
+)
+from slopekg.engineering.engineering import extract_engineering_tables
+from slopekg.basic_scan.source_candidates import build_processing_audit
 
 
 class SectionCatalogTests(unittest.TestCase):

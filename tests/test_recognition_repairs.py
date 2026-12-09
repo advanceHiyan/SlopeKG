@@ -7,14 +7,14 @@ import unittest
 
 import fitz
 
-from slopekg.knowledge_document import prepare_document, normalized_box
-from slopekg.knowledge_pipeline import KnowledgePipeline, partition_composition
-from slopekg.knowledge_settings import KnowledgeSettings
-from slopekg.model_client import ModelProfile, CompatibleVisionClient, ModelError
-from slopekg.model_limits import DEEPSEEK_MAX_OUTPUT_TOKENS, KIMI_CONTEXT_TOKENS
-from slopekg.parsers import PdfParser, GEOMETRY_VERSION
-from slopekg.storage import write_json
-from slopekg.visual_runtime import VisualRuntime
+from slopekg.knowledge_scan.knowledge_document import prepare_document, normalized_box
+from slopekg.knowledge_scan.knowledge_pipeline import KnowledgePipeline, partition_composition
+from slopekg.knowledge_scan.knowledge_settings import KnowledgeSettings
+from slopekg.models.model_client import ModelProfile, CompatibleVisionClient, ModelError
+from slopekg.models.model_limits import DEEPSEEK_MAX_OUTPUT_TOKENS, KIMI_CONTEXT_TOKENS
+from slopekg.basic_scan.parsers import PdfParser, GEOMETRY_VERSION
+from slopekg.core.storage import write_json
+from slopekg.visual_scan.visual_runtime import VisualRuntime
 from tests.test_knowledge_v3 import BatchModel
 from tests.test_knowledge_pipeline import document
 

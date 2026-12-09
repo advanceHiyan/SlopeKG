@@ -6,11 +6,16 @@ import unittest
 from unittest.mock import patch
 
 import fitz
-from slopekg.rule_extraction import RuleExtractionPipeline, select_rule_pages, validate_page_selection, extract_rule_page
-from slopekg.provenance import runtime_identity, source_revision, version_status
+from slopekg.assessment.rule_extraction import (
+    RuleExtractionPipeline,
+    select_rule_pages,
+    validate_page_selection,
+    extract_rule_page,
+)
+from slopekg.core.provenance import runtime_identity, source_revision, version_status
 from slopekg.pipeline import DemoPipeline
-from slopekg.storage import write_json, read_json
-from slopekg.extractors import merge_slope_candidates
+from slopekg.core.storage import write_json, read_json
+from slopekg.basic_scan.extractors import merge_slope_candidates
 from tests.support import workspace_paths
 
 
@@ -40,7 +45,7 @@ class IndependentClosureTests(unittest.TestCase):
             doc=dict(id='a',path=str(pdf.relative_to(paths.root)),pages=2,source_type='taxonomy_reference',
                      priority='supporting',code='anonymous',source_sha256='v1',target_pages=[],authority='reference')
             pipeline=RuleExtractionPipeline(paths)
-            with patch.object(pipeline,'catalog_documents',return_value=[copy.deepcopy(doc)]),patch('slopekg.rule_extraction.llm_status',return_value={}):
+            with patch.object(pipeline,'catalog_documents',return_value=[copy.deepcopy(doc)]),patch('slopekg.assessment.rule_extraction.llm_status',return_value={}):
                 pipeline.run(use_llm=False,include_unselected=True)
             library=read_json(paths.rules_json);result=library['documents'][0]
             self.assertEqual(result['selected_pages'],[1,2]);self.assertEqual(result['read_pages'],[1,2])

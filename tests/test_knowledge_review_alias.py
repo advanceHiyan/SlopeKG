@@ -1,5 +1,5 @@
 import unittest
-from slopekg.visual_contract import normalize_qualifier_verdict
+from slopekg.visual_scan.visual_contract import normalize_qualifier_verdict
 
 class ReviewAliasTests(unittest.TestCase):
     def test_only_explicit_unambiguous_boolean_alias_is_normalized(self):

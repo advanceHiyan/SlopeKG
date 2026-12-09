@@ -6,7 +6,12 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from slopekg.ocr import call_paddle_ocr_batch, resolve_paddle_device, title_block_render_plan, with_layout_groups
+from slopekg.basic_scan.ocr import (
+    call_paddle_ocr_batch,
+    resolve_paddle_device,
+    title_block_render_plan,
+    with_layout_groups,
+)
 
 
 class OcrRuntimeTests(unittest.TestCase):

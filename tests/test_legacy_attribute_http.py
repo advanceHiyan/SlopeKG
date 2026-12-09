@@ -34,7 +34,7 @@ class LegacyAttributeHttpTests(unittest.TestCase):
 
     def test_old_six_field_adoption_cannot_bypass_shared_service(self):
         handler = self.handler('POST', '/api/dossier-recognition', {'operation': 'adopt', 'slope_id': 's1'})
-        with patch('slopekg.dossier_recognition.adopt') as old:
+        with patch('slopekg.library.dossier_recognition.adopt') as old:
             handler._dossier_recognition(urlparse(handler.path))
         old.assert_not_called()
         self.assertEqual(handler.write_json.call_args.kwargs['status'], HTTPStatus.GONE)

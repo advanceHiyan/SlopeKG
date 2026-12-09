@@ -6,10 +6,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 from slopekg.config import PATHS
-from slopekg.extractors import extract_section_values, normalize_reference_station
-from slopekg.llm import deepseek_key_info
-from slopekg.ocr import normalize_paddle_result
-from slopekg.parsers import classify_page
+from slopekg.basic_scan.extractors import extract_section_values, normalize_reference_station
+from slopekg.models.llm import deepseek_key_info
+from slopekg.basic_scan.ocr import normalize_paddle_result
+from slopekg.basic_scan.parsers import classify_page
 
 
 class AdaptivePageStrategyTests(unittest.TestCase):
@@ -74,7 +74,7 @@ class LlmCandidateValidationTests(unittest.TestCase):
             root = Path(directory)
             (root / ".secrets").mkdir()
             (root / ".secrets" / "deepseek_api_key.txt").write_text("unit-test-placeholder", encoding="utf-8")
-            with patch("slopekg.llm.ROOT", root), patch.dict("os.environ", {"DEEPSEEK_API_KEY": "environment-placeholder"}):
+            with patch("slopekg.models.llm.ROOT", root), patch.dict("os.environ", {"DEEPSEEK_API_KEY": "environment-placeholder"}):
                 key, source = deepseek_key_info()
             self.assertEqual(key, "unit-test-placeholder")
             self.assertEqual(source, "project_secret_file")

@@ -7,7 +7,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from slopekg.config import PATHS
-from slopekg.assessment_rule_updates import apply_update, preview_update
+from slopekg.assessment.assessment_rule_updates import apply_update, preview_update
 
 
 def main():

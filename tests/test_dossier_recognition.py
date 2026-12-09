@@ -6,9 +6,15 @@ import unittest
 from uuid import uuid4
 
 from slopekg.config import PATHS
-from slopekg.dossier_recognition import DossierConflict, adopt, available_runs, dossier, link
-from slopekg.queries import find_slope
-from slopekg.storage import write_json
+from slopekg.library.dossier_recognition import (
+    DossierConflict,
+    adopt,
+    available_runs,
+    dossier,
+    link,
+)
+from slopekg.graph.queries import find_slope
+from slopekg.core.storage import write_json
 
 
 class DossierRecognitionTest(unittest.TestCase):

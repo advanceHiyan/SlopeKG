@@ -11,16 +11,17 @@ import sys
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'src'))
-from slopekg import knowledge_prompts, visual_prompts
-from slopekg.knowledge_composition import source_accounting
-from slopekg.knowledge_document import wire_chunks
-from slopekg.knowledge_settings import VERSION as KNOWLEDGE_VERSION
-from slopekg.model_client import ModelProfile
-from slopekg.provenance import runtime_identity
-from slopekg.visual_batching import verification_batches, compact
-from slopekg.visual_contract import FACT_KEYS, VERSION as VISUAL_VERSION
-from slopekg.visual_planning import plan_window
-from slopekg.visual_sources import fact_quality_issues, content_coverage
+from slopekg.knowledge_scan import knowledge_prompts
+from slopekg.visual_scan import visual_prompts
+from slopekg.knowledge_scan.knowledge_composition import source_accounting
+from slopekg.knowledge_scan.knowledge_document import wire_chunks
+from slopekg.knowledge_scan.knowledge_settings import VERSION as KNOWLEDGE_VERSION
+from slopekg.models.model_client import ModelProfile
+from slopekg.core.provenance import runtime_identity
+from slopekg.visual_scan.visual_batching import verification_batches, compact
+from slopekg.visual_scan.visual_contract import FACT_KEYS, VERSION as VISUAL_VERSION
+from slopekg.visual_scan.visual_planning import plan_window
+from slopekg.visual_scan.visual_sources import fact_quality_issues, content_coverage
 
 PRIOR=ROOT/'outputs/20261031_三路修复复测'
 OUT=ROOT/'outputs/20261031_识别流程复核'
@@ -88,7 +89,7 @@ def main():
     (OUT/'flow_review_summary.json').write_text(json.dumps(summary,ensure_ascii=False,indent=2),encoding='utf-8')
     (OUT/'same_candidate_batch_plan.json').write_text(json.dumps(after,ensure_ascii=False,indent=2),encoding='utf-8')
     snapshot=[]
-    paths=[*sorted((ROOT/'src/slopekg').glob('*.py')),
+    paths=[*sorted((ROOT/'src/slopekg').rglob('*.py')),
         *(ROOT/'config/models'/name for name in profiles),
         ROOT/'tests/test_recognition_flow.py',ROOT/'tests/test_knowledge_v3.py',Path(__file__)]
     for source in paths:

@@ -1,7 +1,11 @@
 import unittest
 
-from slopekg.engineering import calculation_subject_context, attach_engineering_records
-from slopekg.extractors import extract_section_values, extract_structural_planes, merge_slope_candidates
+from slopekg.engineering.engineering import calculation_subject_context, attach_engineering_records
+from slopekg.basic_scan.extractors import (
+    extract_section_values,
+    extract_structural_planes,
+    merge_slope_candidates,
+)
 
 
 class CalculationSubjectTests(unittest.TestCase):

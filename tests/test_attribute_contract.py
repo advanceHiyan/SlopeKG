@@ -1,7 +1,14 @@
 """The dictionary compiler is generic: maturity does not erase source wording."""
 import unittest
 
-from slopekg.attribute_contract import compile_dictionary, contract, normalize_value, resolve_field, recognition_metadata, recognition_prompt
+from slopekg.library.attribute_contract import (
+    compile_dictionary,
+    contract,
+    normalize_value,
+    resolve_field,
+    recognition_metadata,
+    recognition_prompt,
+)
 
 
 def dictionary():

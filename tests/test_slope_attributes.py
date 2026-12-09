@@ -5,9 +5,13 @@ import unittest
 from unittest.mock import patch
 from urllib.parse import urlparse
 
-from slopekg import slope_attributes as attrs, slope_library as lib, slope_identity as identity
-from slopekg.agent_gateway import dump
-from slopekg.slope_library_http import route
+from slopekg.library import (
+    slope_attributes as attrs,
+    slope_library as lib,
+    slope_identity as identity,
+)
+from slopekg.DSHscan.gateway import dump
+from slopekg.library.slope_library_http import route
 from tests.test_attribute_contract import dictionary
 from tests import test_slope_library as lifecycle
 

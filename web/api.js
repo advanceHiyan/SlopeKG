@@ -1,33 +1,36 @@
 (function () {
-  async function requestJson(path, { method = "GET", body } = {}) {
+  async function requestJson(path, { method = "GET", body, signal, timeoutMs = method.toUpperCase() === 'GET' ? 15000 : 0 } = {}) {
+    const controller = new AbortController();
+    const abort = () => controller.abort(signal?.reason);
+    if (signal?.aborted) abort(); else signal?.addEventListener('abort', abort, {once:true});
+    let timedOut = false;
+    const timer = timeoutMs > 0 ? setTimeout(() => {timedOut = true; controller.abort();}, timeoutMs) : null;
+    try {
     const response = await fetch(path, {
-      method, cache: "no-store",
+      method, cache: "no-store", signal:controller.signal,
       ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
     });
     let payload;
     try { payload = await response.json(); }
-    catch (_) { throw new Error(response.ok ? "接口返回格式异常，请重试" : `HTTP ${response.status}`); }
+    catch (error) { if (controller.signal.aborted) throw error; throw new Error(response.ok ? "接口返回格式异常，请重试" : `HTTP ${response.status}`); }
     if (!response.ok) {
       const error = new Error(payload.error || `HTTP ${response.status}`);
       error.status = response.status;
+      error.payload = payload;
+      if (payload.error_type === 'cleanup_pending')
+        document.dispatchEvent(new CustomEvent('cleanup-blocked', {detail:payload.pending_cleanup || []}));
       throw error;
     }
     return payload;
+    } catch (error) {
+      if (timedOut) throw new Error('读取超时，请点击刷新重试。');
+      throw error;
+    } finally { clearTimeout(timer); signal?.removeEventListener('abort', abort); }
   }
 
   async function getJson(path, fallback = null) {
-    try {
-      const response = await fetch(path, { cache: "no-store" });
-      if (!response.ok) {
-        const error = new Error(`HTTP ${response.status}`);
-        error.status = response.status;
-        throw error;
-      }
-      return await response.json();
-    } catch (error) {
-      if (fallback !== null) return fallback;
-      throw error;
-    }
+    try { return await requestJson(path); }
+    catch (error) { if (fallback !== null) return fallback; throw error; }
   }
 
   function escapeHtml(value) {

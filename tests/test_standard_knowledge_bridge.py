@@ -1,7 +1,11 @@
 import copy
 import unittest
 
-from slopekg.standard_assessment.knowledge_bridge import candidate,explicit_judgment_candidates,normalize_value
+from slopekg.standard_assessment.knowledge_bridge import (
+    candidate,
+    explicit_judgment_candidates,
+    normalize_value,
+)
 
 
 class KnowledgeBridgeTests(unittest.TestCase):

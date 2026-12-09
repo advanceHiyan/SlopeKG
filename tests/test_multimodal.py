@@ -4,7 +4,12 @@ import json
 from pathlib import Path
 import unittest
 
-from slopekg.multimodal import build_multimodal_outputs, discover_assets, multimodal_contract, validate_asset
+from slopekg.graph.multimodal import (
+    build_multimodal_outputs,
+    discover_assets,
+    multimodal_contract,
+    validate_asset,
+)
 
 
 TEST_TEMP_ROOT = Path(__file__).resolve().parents[1] / ".tmp" / "tests"

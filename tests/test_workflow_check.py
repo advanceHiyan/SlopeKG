@@ -4,7 +4,7 @@ from hashlib import sha256
 import unittest
 from unittest.mock import Mock
 
-from slopekg.workflow_check import run_workflow_checks
+from slopekg.evaluation.workflow_check import run_workflow_checks
 from scripts.check_workflow import LocalClient
 
 

@@ -3,9 +3,9 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from slopekg.visual_pipeline import VisualPipeline, VisualSettings
-from slopekg.visual_comparison import compare_independent
-from slopekg.visual_sources import fact_source_bindings
+from slopekg.visual_scan.visual_pipeline import VisualPipeline, VisualSettings
+from slopekg.visual_scan.visual_comparison import compare_independent
+from slopekg.visual_scan.visual_sources import fact_source_bindings
 from tests.test_visual_pipeline import ScriptedModel, make_pdf, source_read
 
 

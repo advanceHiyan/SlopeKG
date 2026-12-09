@@ -223,9 +223,17 @@ function render() {
   renderDetail();
 }
 
+function graphStats() {
+  const counts = {};
+  for (const node of state.graph.nodes) counts[node.type] = (counts[node.type] || 0) + 1;
+  return {nodes: state.graph.nodes.length, edges: state.graph.edges.length,
+    evidence: state.graph.nodes.filter(n => n.type === 'Evidence').length, node_type_counts: counts,
+    ...state.graph.meta?.stats};
+}
+
 function renderMeta() {
-  const meta = state.graph.meta;
-  $("#metaSummary").textContent = `${meta.stats.nodes} 个节点，${meta.stats.edges} 条关系，${meta.stats.evidence} 条证据。`;
+  const stats = graphStats();
+  $("#metaSummary").textContent = `${stats.nodes} 个节点，${stats.edges} 条关系，${stats.evidence} 条证据。`;
   const routeSummary = $("#routeSummary");
   if (routeSummary) {
     const routes = state.graph.nodes.filter((node) => node.type === "RouteSegment").map((node) => node.label);
@@ -234,9 +242,9 @@ function renderMeta() {
 }
 
 function renderPipeline() {
-  const status = state.status || state.graph.meta.pipeline || {};
-  const parsed = status.parsed || state.graph.meta.pipeline || {};
-  const deps = status.dependencies || state.graph.meta.dependencies || {};
+  const status = state.status || state.graph.meta?.pipeline || {};
+  const parsed = status.parsed || state.graph.meta?.pipeline || {};
+  const deps = status.dependencies || state.graph.meta?.dependencies || {};
   $("#pipelineStats").innerHTML = [
     pipelineStat(parsed.documents ?? "-", "文档"),
     pipelineStat(parsed.pages ?? "-", "页"),
@@ -260,7 +268,7 @@ function formatStatusCounts(counts) {
 }
 
 function renderMetrics() {
-  const stats = state.graph.meta.stats;
+  const stats = graphStats();
   const hazards = state.graph.nodes.filter((n) => n.type === "Slope").length;
   const visible = visibleGraph();
   $("#metrics").innerHTML = [
@@ -283,7 +291,7 @@ function metric(value, label) {
 }
 
 function renderTypeFilters() {
-  const counts = state.graph.meta.stats.node_type_counts;
+  const counts = graphStats().node_type_counts;
   const entries = Object.entries(counts).sort((a, b) => a[0].localeCompare(b[0]));
   $("#typeFilters").innerHTML = entries
     .map(([type, count]) => {

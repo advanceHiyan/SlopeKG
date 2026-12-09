@@ -34,17 +34,18 @@ test('source dossiers preserve candidate scope, confirm related objects, and sur
     return route.fulfill({status:404,body:'not found'});
   });
   await page.goto('http://slopekg.test/web/slope-library.html');
+  await page.locator('.library-originals > summary').click();
   await page.locator('[data-bind]').first().waitFor();
   assert.equal(posted.length,0);
   assert.equal(await page.locator('#detail script').count(),0);
   assert.match(await page.locator('#detail').innerText(),/坡脚局部/);
   await page.locator('[data-bind]').first().click();
   await page.locator('#actor').fill('核对人');await page.locator('#reason').fill('范围一致');await page.locator('#confirm').check();
-  await page.getByRole('button',{name:'保存归属',exact:true}).click();
+  await page.getByRole('button',{name:'确认关联',exact:true}).click();
   await page.locator('#bindDialog').waitFor({state:'hidden'});
   assert.equal(posted[0].operation,'bind');assert.equal(posted[0].include_related,true);
   assert.deepEqual(posted[0].related_revisions,{b1:0,b2:0});
-  await page.reload();await page.locator('#detail').getByText(/归属已核对/).first().waitFor();
+  await page.reload();await page.locator('.library-detail-heading').getByText('已建档',{exact:true}).waitFor();
   await page.setViewportSize({width:390,height:844});
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),true);
 });
@@ -68,22 +69,23 @@ test('unassigned material is saved before review and a master is created only af
         if(body.identity.external_id&&!body.identity.namespace)return route.fulfill({status:400,json:{error:'外部编号必须同时填写编号所属范围'}});
         created=true;attributes=body.identity;return route.fulfill({json:detail()});
       }
-      return route.fulfill({json:url.searchParams.has('binding_id')||url.searchParams.has('slope_id')?detail():{slopes:created?[slope()]:[],unassigned:created?[]:[source()],snapshots:[{id:'v1'}],receipts:[]}});
+      return route.fulfill({json:url.searchParams.has('binding_id')||url.searchParams.has('snapshot_id')||url.searchParams.has('slope_id')?detail():{slopes:created?[slope()]:[],unassigned:created?[]:[source()],snapshots:[{id:'v1',name:'survey.pdf',stage:created?'linked':'draft',label:created?'已关联边坡 · 属性待核对':'识别草稿 · 未核对',facts:0}],receipts:[]}});
     }
     if(url.pathname.startsWith('/web/')){const file=path.basename(url.pathname);return route.fulfill({contentType:file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':'text/html',body:await readFile(path.join(__dirname,'../../web',file))});}
     return route.fulfill({status:404,body:'not found'});
   });
   await page.goto('http://slopekg.test/web/slope-library.html');
-  await page.locator('[data-bind]').click();await page.locator('#identitySource').getByText('本来源的身份线索（尚未核对）').waitFor();
+  await page.locator('[data-bind]').click();await page.locator('#identitySource').getByText('从资料中提取的边坡信息').waitFor();
   assert.equal(posted.length,0);assert.equal(await page.locator('#bindTarget').inputValue(),'');
   await page.locator('#bindTarget').selectOption('__new');await page.locator('#saveBinding').waitFor({state:'visible'});
   await page.locator('#newName').fill('登记边坡');await page.locator('#new-external_id').fill('S-01');
   await page.locator('#actor').fill('核对人');await page.locator('#reason').fill('原件编号和位置核对');await page.locator('#confirm').check();
-  await page.getByRole('button',{name:'保存归属',exact:true}).click();
+  await page.getByRole('button',{name:'确认关联',exact:true}).click();
   await page.locator('#bindError').getByText('外部编号必须同时填写编号所属范围').waitFor();
-  await page.locator('#new-namespace').fill('单位A/G209');await page.getByRole('button',{name:'保存归属',exact:true}).click();
+  await page.locator('#new-namespace').fill('单位A/G209');await page.getByRole('button',{name:'确认关联',exact:true}).click();
   await page.locator('#bindDialog').waitFor({state:'hidden'});
-  await page.locator('#detail').getByText('永久系统 ID：',{exact:false}).waitFor();
+  await page.locator('#detail summary').filter({hasText:'修改记录'}).click();
+  await page.locator('#detail').getByText('系统编号：',{exact:false}).waitFor();
   assert.equal(posted.at(-1).slope_id,'');assert.equal(posted.at(-1).identity.namespace,'单位A/G209');
   assert.match(await page.locator('#detail').textContent(),/permanent-id/);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),true);

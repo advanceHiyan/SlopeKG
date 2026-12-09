@@ -9,6 +9,8 @@
   const query = new URL(location.href).searchParams;
   const initialCase = query.get('hybrid_case');
   const initialJob = query.get('hybrid_job');
+  // Responses started before a deletion must not restore the deleted case.
+  let pageRevision = 0;
   const labels = { macro: '宏观迹象', calculation: '解析计算', standard: '规范评价', scoring: '指标评分', monitoring: '监测资料', external: '外力资料', integration: '综合研判', natural: '天然工况', normal: '正常工况', rainfall: '降雨工况', other: '资料记载的其他工况', candidate: '待核对', context: '用于研判上下文', trial: '可试算', disabled: '已停用', completed: '候选研判', calculated: '计算回执', failed: '研判未完成', ok: '计算完成', missing_input: '缺少参数', invalid_input: '参数有误', nonconvergent: '未收敛', not_applicable: '工况不适用', unresolved_rule: '判据未解决', agree: '同意候选判断', disagree: '不同意', needs_evidence: '需补证' };
   const label = value => labels[value] || value || '';
   const list = values => (values || []).length ? `<ul class="ha-notes">${values.map(v => `<li>${esc(typeof v === 'object' ? JSON.stringify(v) : v)}</li>`).join('')}</ul>` : '';
@@ -154,11 +156,14 @@
     root.innerHTML = `<div id="haNotice" role="status" aria-live="polite" hidden></div><section class="ha-card"><div class="ha-toolbar"><h2>本次评价对象</h2><a id="haLibraryLink" href="./slope-library.html" target="_blank" rel="noopener">核对资料归属 ↗</a><a href="./rules.html" target="_blank" rel="noopener">阅读规则 ↗</a></div><label>边坡<select id="haSlope" data-busy><option value="">选择边坡</option>${state.slopes.map(s => `<option value="${esc(s.id)}">${esc(s.name || s.label || s.id)}</option>`).join('')}</select></label><p class="ha-muted">评价所选资料对应的时段。实时监测接入和外力动态推演暂不开展。</p><div id="haHistory"></div></section><div id="haCase"></div><div id="haSelection"></div><section class="ha-card"><details id="haStandalone"><summary>独立试算 · 不写入边坡研判</summary><p class="ha-muted">用于检查计算方法。示例是合成数值，参数需自行填写。</p><label>方法<select id="haTrialMethod"><option value="">选择方法</option>${state.methods.map(m => `<option value="${esc(m.id)}">${esc(m.title)}</option>`).join('')}</select></label><div id="haTrialInputs"></div><button type="button" class="button secondary" data-action="trial" data-busy>独立试算</button><div id="haTrialResult"></div></details></section>`;
   }
   async function loadHistory(slopeId) {
+    const revision = pageRevision;
     const data = await request(`${api}hybrid-history?slope_id=${encodeURIComponent(slopeId)}`);
+    if (revision !== pageRevision) return;
     state.history = data.cases || [];
     $('#haHistory').innerHTML = state.history.length ? `<label>已保存的评价版本<select id="haHistorySelect" data-busy><option value="">选择历史版本</option>${state.history.map(c => `<option value="${esc(c.case_id)}" ${c.case_id === state.current?.case.case_id ? 'selected' : ''}>${esc(dateText(c.created_at))} · ${esc((c.reason || '已保存评价').slice(0, 36))}${(c.reason || '').length > 36 ? '…' : ''}</option>`).join('')}</select></label>` : '<p class="ha-muted">尚无已保存的评价版本。</p>';
   }
   async function loadSlope(slopeId, preserveCase = false) {
+    const revision = pageRevision;
     saveDraft();
     state.selectedSlope = slopeId; state.sourceStatus = slopeId ? 'loading' : 'idle'; state.sources = null;
     state.history = []; $('#haHistory').innerHTML = ''; $('#haSelection').innerHTML = '';
@@ -171,11 +176,14 @@
     $('#haSelection').innerHTML = '<section class="ha-card"><p role="status">正在读取所选边坡的资料，读取成功后才能保存本次证据。</p></section>';
     try {
       const sources = await request(`${api}library-sources?slope_id=${encodeURIComponent(slopeId)}`);
+      if (revision !== pageRevision) return;
       if (sources.slope?.id !== slopeId) throw new Error('读取的资料与当前边坡不一致，请重试。');
       await loadHistory(slopeId);
+      if (revision !== pageRevision) return;
       state.sources = sources; state.sourceStatus = 'ready';
       renderSelection(); notice('');
     } catch (error) {
+      if (revision !== pageRevision) return;
       state.sources = null; state.sourceStatus = 'failed'; state.history = []; $('#haHistory').innerHTML = '';
       $('#haSelection').innerHTML = `<section class="ha-card"><p class="ha-error">所选边坡的资料尚未读取成功，暂不能保存本次证据。已有草稿仍按各自边坡保留，可切回后继续核对。</p><button type="button" class="button secondary" data-action="retry-sources" data-busy>重新读取当前边坡资料</button></section>`;
       throw error;
@@ -191,17 +199,17 @@
       <div class="ha-toolbar"><h2>${state.previous ? '补充核对 · 建立新评价' : '准备本次研判'}</h2>${state.previous ? '<button type="button" class="button ghost" data-action="cancel-version">返回已保存结果</button>' : ''}</div>
       <p id="haDraftStatus" class="ha-muted">选择和填写内容会保留在当前标签页；保存后才进入评价记录。</p>
       <nav class="ha-steps" aria-label="本次研判步骤"><a href="#haEvidenceStep">1 核对资料</a><a href="#haRuleStep">2 选择判断规则</a><a href="#haScopeStep">3 确认时段并开始</a></nav>
-      <section id="haEvidenceStep" class="ha-step"><h3>1. 本次依据哪些资料？</h3><p>核对来源后勾选。PDF 记录按文件页序定位；现场记录核对观察人、日期和原始描述。</p>
+      <section id="haEvidenceStep" class="ha-step"><h3>1. 本次依据哪些资料？</h3><p data-help="怎样核对资料">点击原页链接核对 PDF 内容；现场记录请核对记录人、日期和描述。</p>
       ${!data.evidence.length ? `<div class="ha-warning">还没有可用于本次研判的证据。<a href="${libraryURL()}" target="_blank" rel="noopener">去资料库关联资料或补录并核对属性</a>，完成后刷新此页。</div>` : ''}
       <div class="ha-filter-grid"><label>查找资料<input id="haEvidenceSearch" type="search" placeholder="部位、观察项、关键词或原文"/></label><label>原件页序<select id="haEvidencePage"><option value="">全部页</option>${pages.map(p => `<option value="${esc(p)}">第 ${esc(p)} 页</option>`).join('')}</select></label><label>查看范围<select id="haEvidenceFilter"><option value="">全部记录</option><option value="selected">已选</option><option value="unselected">可用但未选</option><option value="unavailable">待处理</option></select></label></div>
       <p id="haCoverage" class="ha-warning"></p><div class="ha-evidence-list" id="haEvidenceList">${data.evidence.map((e,i) => `<article class="ha-item" data-evidence-index="${i}" data-unavailable="${!e.admissible}"><label class="ha-check"><input type="checkbox" name="haEvidence" value="${esc(e.evidence_id)}" ${e.admissible ? '' : 'disabled'}/><span><strong>${esc(e.field)}：${esc(valueText(e.value))} ${esc(e.unit)}</strong><small>${e.source_kind === 'field_observation' ? '人工现场记录 · ' + esc(e.observed_at || e.source?.observed_at || '') : esc(e.label || e.document) + ' · 第 ' + esc(e.page ?? '?') + ' 页'}${e.admissible ? '' : ' · 归属或原文待核对，暂不可采用'}</small></span></label>${sourceDetails(e)}${e.admissible ? rangeEditor(e,i) : ''}${!e.admissible ? `<a href="${libraryURL()}" target="_blank" rel="noopener">处理资料归属（在新页打开）</a>` : ''}</article>`).join('')}<p id="haEvidenceEmpty" hidden>没有符合条件的记录，请更换关键词或查看范围。筛选不会取消已选项。</p></div></section>
-      <section id="haRuleStep" class="ha-step"><h3>2. 希望用这些资料判断什么？</h3><p>先看规则能回答的问题，再核对适用条件。规则可选择不代表资料已齐全；系统不会自动补出现场事实。</p>
+      <section id="haRuleStep" class="ha-step"><h3>2. 希望用这些资料判断什么？</h3><p data-help="怎样选择规则">选择符合本次问题和现场条件的规则。缺少哪些资料，会在评估结果中列出。</p>
       <div class="ha-filter-grid"><label>查找规则<input id="haRuleSearch" type="search" placeholder="例如：变形、发育程度、稳定系数"/></label><label>判断方向<select id="haBranch"><option value="">全部当前类别</option>${Object.entries({macro:'查看变形与破坏迹象',standard:'对照规范判断发育程度',calculation:'根据参数进行计算',scoring:'按指标取分',integration:'综合各项结果',monitoring:'监测资料（暂缓）',external:'外力资料（暂缓）'}).map(([key,text]) => `<option value="${key}">${text}</option>`).join('')}</select></label></div>
       ${unavailable ? `<p class="ha-warning">${unavailable} 条规则的来源文件暂不可用，不能选入。可打开规则查看缺失来源，由规则维护人员核对原件位置。</p>` : ''}
       <div class="ha-rule-cards" id="haRuleList">${state.rules.map((r,i) => r.kind === 'incomplete' || r.mode === 'disabled' ? '' : `<article class="ha-item" data-rule-index="${i}" data-branch="${esc(r.branch)}"><label class="ha-check"><input name="haRule" type="checkbox" value="${esc(r.id)}" ${usableRule(r) ? '' : 'disabled'}/><span><strong>${esc(r.title)}</strong><small>${esc(reading ? reading.modeLabel(r) : label(r.mode))} · 第 ${esc(r.revision)} 版${r.source_status !== 'current' ? ' · 原件待恢复' : ''}</small></span></label>
       <p class="ha-rule-output">可回答：${esc(r.output_text || '判据尚未完整，不能独立给出结论。')}</p><details><summary>采用前核对：条件、所需资料与限制</summary>${reading ? reading.renderConditions(r) : `<p class="ha-preserve">${esc(r.condition_text)}</p>`}<h4>需要的资料</h4>${list(r.input_requirements)}<h4>使用限制</h4>${reading ? reading.renderLimitations(r) : list(r.limitations)}${r.evaluation_policy ? `<p class="ha-muted">需逐项核对 ${r.evaluation_policy.conditions.length} 个条件；系统自动加入中高风险排查。缺证据或有冲突时不提出低风险候选。</p>` : ''}</details><a href="${ruleURL(r.id)}" target="_blank" rel="noopener">阅读完整规则与原文 ↗</a></article>`).join('')}</div></section>
       <details id="haCalculations"><summary>需要数值计算？添加参数与取值依据</summary><p class="ha-muted">先选择可试算规则，再填写本工点参数并绑定依据。规则内固定判据自动保留。</p><label>所选规则中的计算项<select id="haCalcRule"><option value="">先选定可试算规则</option></select></label><div id="haCalcInputs"></div><div id="haCalcEvidence"></div><label>参数取值依据<textarea id="haParameterBasis" placeholder="各参数来自哪一页、哪一段或哪项核对"></textarea></label><button type="button" class="button secondary" data-action="add-calculation">加入本次计算</button><div id="haCalcQueue"></div></details>
-      <section id="haScopeStep" class="ha-step"><h3>3. 本次评价对应什么时段、什么工况？</h3><p>这是本次评价的时间窗口，不代表每条资料的观测日期。每条原文的观测时间、报告时间和未知项在上方分别核对。</p><div class="ha-grid"><label>资料对应时段 · 开始<input type="date" name="start" required/></label><label>结束<input type="date" name="end" required/></label><label>评价工况<select name="scenario" required><option value="">请选择</option><option value="natural">天然工况</option><option value="normal">正常工况</option><option value="rainfall">降雨工况（仅按已有资料研判）</option><option value="other">资料记载的其他工况</option></select></label><label>核对人<input name="actor" required autocomplete="name"/></label></div><label>核对说明<textarea name="reason" required placeholder="例如：采用报告哪次调查、哪些部位的记录；为何适用这些规则。"></textarea></label><label class="ha-check"><input type="checkbox" name="reviewed" required/><span>已核对所选证据的真实来源、边坡对象和评价时段</span></label></section>
+      <section id="haScopeStep" class="ha-step"><h3>3. 本次评价对应什么时段、什么工况？</h3><p data-help="评价时段怎么填">填写这次要评价的时间范围，例如一次降雨过程。资料本身的观测日期请在上一步核对。</p><div class="ha-grid"><label>资料对应时段 · 开始<input type="date" name="start" required/></label><label>结束<input type="date" name="end" required/></label><label>评价工况<select name="scenario" required><option value="">请选择</option><option value="natural">天然工况</option><option value="normal">正常工况</option><option value="rainfall">降雨工况（仅按已有资料研判）</option><option value="other">资料记载的其他工况</option></select></label><label>核对人<input name="actor" required autocomplete="name"/></label></div><label>核对说明<textarea name="reason" required placeholder="例如：采用报告哪次调查、哪些部位的记录；为何适用这些规则。"></textarea></label><label class="ha-check"><input type="checkbox" name="reviewed" required/><span>已核对所选证据的真实来源、边坡对象和评价时段</span></label></section>
       <footer class="ha-selection-footer"><strong id="haSelectionCount" aria-live="polite"></strong><div class="ha-toolbar"><button type="submit" class="button" data-busy>保存证据并开始研判</button><button type="button" class="button secondary" data-action="create-only" data-busy>仅保存本次证据</button></div></footer></form></section>`;
     state.calculations = [];
     updateSelection(); renderCalcQueue();
@@ -336,7 +344,11 @@
     updateURL({ slope_id: data.case.slope_id, hybrid_case: data.case.case_id, editing: null });
     renderCase(); renderSelection(); await loadHistory(data.case.slope_id);
   }
-  async function fetchCase(caseId) { await setCase(await request(`${api}hybrid-case?case_id=${encodeURIComponent(caseId)}`)); }
+  async function fetchCase(caseId) {
+    const revision = pageRevision;
+    const data = await request(`${api}hybrid-case?case_id=${encodeURIComponent(caseId)}`);
+    if (revision === pageRevision) await setCase(data);
+  }
   async function create(run) {
     if (!selectionReady()) throw new Error('当前边坡与已读取资料不一致或资料尚未读取成功，请重新读取后再保存。');
     const form = $('#haCreateForm');
@@ -363,10 +375,13 @@
   }
   async function poll() {
     if (!state.job) return;
+    const revision = pageRevision;
     try {
       const job = await request(`${api}hybrid-job?job_id=${encodeURIComponent(state.job)}`);
+      if (revision !== pageRevision) return;
       if (job.status === 'running' || job.status === 'queued') { setTimeout(poll, 1200); return; }
       await fetchCase(job.case_id || state.current.case.case_id);
+      if (revision !== pageRevision) return;
       state.job = null; updateURL({ hybrid_job: null }); busy(false);
       root.querySelectorAll('[data-stale]').forEach(el => { el.disabled = true; });
       if (job.status === 'interrupted') notice('本次任务的最终状态未能确认，可能已有结果保存。请先核对下方已有结果，再决定是否重试。', true);
@@ -375,6 +390,7 @@
       const details = [job.error, job.persistence_warning].filter(Boolean);
       if (details.length) $('#haNotice').insertAdjacentHTML('beforeend', technicalDetails(details));
     } catch (error) {
+      if (revision !== pageRevision) return;
       if (error.status === 404) { state.job = null; updateURL({ hybrid_job: null }); busy(false); notice(`任务记录不可用：${error.message}。已保存案例仍可查看。`, true); }
       else { busy(true); notice(`暂时无法读取任务状态：${error.message}。正在重试同一任务查询；刷新页面也可恢复。`, true); setTimeout(poll, 5000); }
     }
@@ -449,19 +465,49 @@
       else if (form.id === 'haSupplement') { const body = Object.fromEntries(f); body.case_id = state.current.case.case_id; body.page = Number(body.page); body.source_reviewed = f.has('source_reviewed'); if (!body.evidence_id) delete body.evidence_id; await setCase(await request(`${api}hybrid-supplement`, { method: 'POST', body })); notice('已保存为新的评价版本。原记录保留，旧计算参数未沿用。'); }
     });
   });
+  document.addEventListener('record-deleted', event => {
+    const target = event.detail, params = new URL(location.href).searchParams;
+    if (target.kind !== 'assessment' || target.id !== (state.current?.case.case_id || params.get('hybrid_case')) || !$('#haSlope')) return;
+    event.preventDefault();
+    ++pageRevision;
+    const slopeId = state.selectedSlope || params.get('slope_id') || '';
+    try { sessionStorage.removeItem(`slopekg.assessment.draft.v1:${slopeId}:${target.id}`); } catch (_) {}
+    state.current = null; state.previous = null; state.job = null; state.sources = null; state.calculations = [];
+    updateURL({ hybrid_case: null, hybrid_job: null, editing: null,
+      ...(params.get('record_id') === target.id ? {record_id:null,record_kind:null,record_route:null} : {}) });
+    skeleton(); busy(false);
+    notice('评估已删除。可选择边坡重新开始，或查看其他评估记录。');
+  });
   async function init() {
+    const revision = pageRevision;
     if (query.has('case_id') || query.has('source_case') || ['1', 'true'].includes(query.get('legacy')) || location.hash === '#wsLegacy') document.getElementById('wsLegacy').open = true;
     try {
       const [slopes, rules, methods] = await Promise.all([request('/api/slope-library'), request('/api/rules/entries'), request(`${api}methods`)]);
+      if (revision !== pageRevision) return;
       state.slopes = slopes.slopes || []; state.rules = rules.entries || []; state.methods = methods.methods || []; skeleton(); busy(true);
-      if (initialCase) { const data = await request(`${api}hybrid-case?case_id=${encodeURIComponent(initialCase)}`); state.current = data; await loadSlope(data.case.slope_id, true); await setCase(data); }
+      if (initialCase) {
+        let data;
+        try { data = await request(`${api}hybrid-case?case_id=${encodeURIComponent(initialCase)}`); }
+        catch (error) {
+          if (revision !== pageRevision) return;
+          if (error.status !== 404) throw error;
+          updateURL({hybrid_case:null,hybrid_job:null,editing:null,
+            ...(query.get('record_id') === initialCase ? {record_id:null,record_kind:null,record_route:null} : {})});
+          notice('这条评估已删除或不存在。请选择边坡重新开始，或查看其他评估记录。');
+          return;
+        }
+        if (revision !== pageRevision) return;
+        state.current = data; await loadSlope(data.case.slope_id, true);
+        if (revision !== pageRevision) return;
+        await setCase(data);
+      }
       else if (query.get('slope_id')) await loadSlope(query.get('slope_id'));
       const directMethod = state.methods.find(m => m.id === query.get('method'));
       if (directMethod) { $('#haStandalone').open = true; $('#haTrialMethod').value = directMethod.id; $('#haTrialInputs').innerHTML = inputFields(directMethod, 'trial'); $('#haStandalone').scrollIntoView({ behavior: 'smooth' }); }
       if (query.get('editing') === '1' && initialCase && !initialJob) await beginRevision();
       if (initialJob && initialCase) { state.job = initialJob; busy(true); notice('正在恢复任务状态…'); await poll(); }
-    } catch (error) { if ($('#haNotice')) notice(error.message, true); else root.innerHTML = `<p class="ha-error">读取研判工作台失败：${esc(error.message)}</p>`; }
-    finally { if (!state.job) busy(false); }
+    } catch (error) { if (revision !== pageRevision) return; if ($('#haNotice')) notice(error.message, true); else root.innerHTML = `<p class="ha-error">读取研判工作台失败：${esc(error.message)}</p>`; }
+    finally { if (revision === pageRevision && !state.job) busy(false); }
   }
   init();
 })();

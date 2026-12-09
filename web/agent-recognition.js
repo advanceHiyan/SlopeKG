@@ -1,7 +1,7 @@
 (function(){
   'use strict';
   const {getJson,requestJson,escapeHtml:esc}=window.SlopeKGApi,$=id=>document.getElementById(id);
-  const stateNames={preparing:'准备资料',running:'正在识别',stopping:'正在停止',cancelled:'已停止',prepared:'资料已准备',ready:'预检通过',completed:'已完成',partial:'部分完成',failed:'失败',not_generated:'新任务'};
+  const stateNames={queued:'排队中',interrupted:'已中断',preparing:'准备资料',running:'正在识别',stopping:'正在停止',cancelled:'已停止',prepared:'资料已准备',ready:'预检通过',completed:'已完成',partial:'部分完成',failed:'失败',not_generated:'新任务'};
   const toolNames={list_files:'查看工作区文件',read_text:'读取资料文字',search_text:'搜索证据',view_image:'查看原图或裁图',write_text:'写入识别报告',write_json:'保存结构化结果',check_outputs:'检查交付文件'};
   const query=new URLSearchParams(location.search);
   if(!query.size){try{const saved=JSON.parse(sessionStorage.getItem('slopekg-agent-context')||'{}');if(saved.url){const u=new URL(saved.url,location.href);for(const [k,v] of u.searchParams)query.set(k,v);}}catch(_){}}
@@ -10,7 +10,7 @@
   function taskUrl(){const q=new URLSearchParams({run:runId,tab,stage:resultStage,document:documentId,offset:String(offset)});if($('pageSelect').value)q.set('source',$('pageSelect').value);if(!document.querySelector('.workspace').classList.contains('evidence-hidden'))q.set('evidence','1');return '/web/pdf-ingestion.html?'+q;}
   function remember() {
     if (draft || !runId) return;
-    const url = taskUrl();
+    const url = taskUrl()+(jobId?'&job='+encodeURIComponent(jobId):'');
     const links = document.querySelectorAll('.app-nav a[aria-current="location"], .method-nav a:not(.active), .sidebar-bottom a[href*="recognition-debug.html"]');
     for (const a of links) a.href = window.SlopeKGNav.withReturn(a.href, url);
     historyReplace(url);
@@ -19,42 +19,65 @@
   function assessmentUrl(url){return window.SlopeKGNav.withReturn(url,taskUrl());}
   function saveScroll(){if(!runId)return;try{sessionStorage.setItem('slopekg-agent-scroll:'+runId+':'+tab,String($('feed').scrollTop));}catch(_){}}
   let current={},workspace={},busy=false,sending=false,revision=0,detailRevision=0,timer,signature='',loadedImage='',globalJob={};
-  let pendingResume=null,resumeError='';
+  let jobId=query.get('job')||'',pendingResume=null,pendingStart=jobId&&runId?{jobId,runId}:null,resumeError='';
   const active=s=>['preparing','running','stopping'].includes(s);
   const number=v=>Number(v||0).toLocaleString('zh-CN');
   const shortDate=v=>v?new Date(v).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}):'';
   const artifact=(p,id=runId)=>'/api/agent-recognition/artifact?'+new URLSearchParams({run:id,path:p});
   const label=p=>p.split(/[\\/]/).pop();
   function error(message=''){ $('error').textContent=message;$('error').hidden=!message; }
+  let librarySaving=false;
+  function libraryActions(){
+    for(const button of document.querySelectorAll('[data-store],#nextLibrary')){
+      button.disabled=librarySaving;
+      button.textContent=librarySaving?'正在添加到资料库…':button.id==='nextLibrary'&&current.slope_library?.snapshots?.length?'选择边坡 / 核对属性 →':'添加到资料库核对 →';
+    }
+  }
+  async function openLibrary(){
+    if(librarySaving||!runId)return;
+    const sourceRun=runId,url=assessmentUrl('./slope-library.html?'+new URLSearchParams({route:'agent',run:sourceRun}));
+    if(current.slope_library?.snapshots?.length){location.href=url;return;}
+    librarySaving=true;libraryActions();error();
+    try{
+      const receipt=await requestJson('/api/slope-library',{method:'POST',body:{operation:'ingest',route:'agent',run:sourceRun}});
+      if(runId!==sourceRun)return;
+      if(receipt.errors?.length)throw Error(receipt.errors.map(x=>x.document+'：'+x.reason).join('；'));
+      location.href=url;
+    }catch(e){if(runId===sourceRun)error('添加到资料库失败：'+e.message+'。可再次点击重试。');}
+    finally{librarySaving=false;libraryActions();}
+  }
   function rich(text){return esc(text).replace(/^#{1,6} (.+)$/gm,'<h3>$1</h3>').replace(/\*\*([^*\n]+)\*\*/g,'<strong>$1</strong>').replace(/`([^`\n]+)`/g,'<code>$1</code>');}
   function updateActions(){
     const blocked=busy||sending,hasModel=profiles.some(p=>p.id===$('model').value);
-    $('run').disabled=blocked||!selected.size||!hasModel||!$('allow').checked;
+    $('run').disabled=blocked||!selected.size||!hasModel;
     $('prepare').disabled=blocked||!selected.size||!hasModel;
     $('instruction').disabled=$('model').disabled=$('chooseFiles').disabled=blocked;
     $('selectedCount').textContent=selected.size?`(${selected.size})`:'';$('dialogCount').textContent=`已选 ${selected.size} 份`;
-    $('selectedChips').innerHTML=[...selected].map(p=>`<span class="chip" title="${esc(p)}">▤ ${esc(label(p))}</span>`).join('');
+    $('selectedChips').innerHTML=[...selected].map(p=>{const file=files.find(f=>(f.source_ref||f.path)===p);return `<span class="chip" title="${esc(file?.path||p)}">▤ ${esc(label(file?.path||p))}</span>`;}).join('');
     const running=active(current.processing_status)&&!draft;$('runningBar').hidden=!running;
-    $('stop').disabled=sending||current.processing_status==='stopping';
+    $('stop').disabled=sending||!!pendingStart||!runId||current.processing_status==='stopping';
   }
-  function renderFiles(){const q=$('searchFiles').value.toLowerCase();$('files').innerHTML=files.filter(f=>f.path.toLowerCase().includes(q)).map(f=>`<label><input type="checkbox" value="${esc(f.source_ref||f.path)}" ${selected.has(f.source_ref||f.path)?'checked':''}><span>${esc(f.path)}</span></label>`).join('')||'<p class="muted">没有匹配的 PDF，可上传资料。</p>';updateActions();}
+  function renderFiles(){const q=$('searchFiles').value.toLowerCase();$('files').innerHTML=files.filter(f=>f.path.toLowerCase().includes(q)).map(f=>`<div class="pick-file"><label><input type="checkbox" value="${esc(f.source_ref||f.path)}" ${selected.has(f.source_ref||f.path)?'checked':''}><span>${esc(f.name||label(f.path))}</span></label><button type="button" data-preview-pdf="${esc(f.path)}">预览</button></div>`).join('')||'<p class="muted">没有匹配的 PDF，可上传资料。</p>';updateActions();}
   function endpoint(){const p=profiles.find(p=>p.id===$('model').value);$('endpoint').textContent=p?`${p.model} · ${p.endpoint}`:'模型列表暂不可读';updateActions();}
   async function catalog(){const [a,b]=await Promise.all([getJson('/api/recognition/profiles'),getJson('/api/recognition/documents')]);profiles=(a.profiles||[]).filter(p=>p.model==='deepseek-flash'&&p.endpoint==='https://api.deepseek.com');files=b.documents||[];const old=$('model').value;for(const p of selected)if(!files.some(f=>(f.source_ref||f.path)===p))selected.delete(p);$('model').innerHTML=profiles.map(p=>`<option value="${esc(p.id)}">${esc(p.name||p.id)} · ${esc(p.model)}</option>`).join('');$('model').value=profiles.some(p=>p.id===old)?old:profiles.some(p=>p.id==='deepseek-knowledge-max')?'deepseek-knowledge-max':profiles[0]?.id||'';endpoint();renderFiles();}
-  let historySignature='';
-  function history(){ const html=runs.map(r=>`<button data-run="${esc(r.run_id)}" class="${!draft&&r.run_id===runId?'active':''}" title="${esc(r.title)}"><strong>${esc(r.title)}</strong><small><span>${shortDate(r.started_at)}</span><span>${esc(stateNames[r.processing_status]||r.processing_status)}</span></small></button>`).join('')||'<p class="muted small">暂无任务，添加资料开始。</p>';if(html!==historySignature){$('history').innerHTML=html;historySignature=html;} }
-  function welcome(){if(selected.size)return `<div class="welcome"><div class="agent-avatar">▤</div><h2>已选 ${selected.size} 份资料</h2><p>在下方填写识别重点，确认资料发送范围后开始。<br>结果会按对象和原文证据保存。</p><button class="primary" data-choose>核对资料与发送范围</button></div>`;return '<div class="welcome"><div class="agent-avatar">✦</div><h2>让资料里的信息，变得清楚。</h2><p>添加 PDF，告诉 Agent 识别重点。<br>它会自行阅读、查找、放大原图，整理对象与证据。</p><button class="primary" data-choose>选择资料</button></div>';}
+  let historySignature='',runsLoaded=false;
+  function history(){ const html=runs.map(r=>`<div class="task-history-row"><button data-run="${esc(r.run_id)}" class="${!draft&&r.run_id===runId?'active':''}" title="${esc(r.title)}"><strong>${esc(r.title)}</strong><small><span>${shortDate(r.started_at)}</span><span>${esc(stateNames[r.processing_status]||r.processing_status)}</span></small>${r.library_counts?`<small>${r.library_counts.recognized_slopes??0} 处边坡 · 已建档 ${r.library_counts.linked_slopes??0} 处</small>`:""}</button><button class="task-delete" data-remove-kind="task" data-remove-id="${esc(r.run_id)}" data-remove-route="agent" aria-label="删除任务 ${esc(r.title)}">删除</button></div>`).join('')||`<p class="muted small">${runsLoaded?'暂无任务，添加资料开始。':'正在读取记录…'}</p>`;if(html!==historySignature){$('history').innerHTML=html;historySignature=html;} }
+  function welcome(){if(selected.size)return `<div class="welcome"><div class="agent-avatar">▤</div><h2>已选 ${selected.size} 份资料</h2><p>填写识别要求，点击开始识别。</p><button class="primary" data-choose>核对资料与发送范围</button></div>`;return '<div class="welcome"><div class="agent-avatar">✦</div><h2>选择资料，开始识别</h2><p>上传或选择 PDF，再填写识别要求。</p><button class="primary" data-choose>选择资料</button></div>';}
   function dossierLink() {
-    if (!['completed', 'partial', 'failed', 'cancelled'].includes(current.processing_status)) return '';
+    if (!['completed', 'partial', 'failed', 'cancelled','interrupted'].includes(current.processing_status)) return '';
     const params = new URLSearchParams({ route:'agent', run: runId });
     if (documentId) params.set('document', documentId);
-    return `<p>${esc(current.slope_library?.message||'已有识别记录可保存到边坡资料库。')}</p>${current.slope_library?.errors?.length?'<p class="error-banner">部分来源尚未入库，打开资料库查看原因并重试。</p>':''}<p><a class="button secondary" href="${esc(assessmentUrl('./slope-library.html?' + params))}">查看已入库资料 / 核对归属</a></p>`;
+    const sources=current.slope_library?.snapshots||[],stored=!!sources.length,counts=current.slope_library?.counts;
+    if(!stored && !(current.summary?.facts > 0)) return '<p>本次没有可核对的识别结果。</p><button class="button secondary" data-delete-task>删除任务…</button>';
+    const state=counts?`${counts.recognized_slopes??0} 处边坡 · 已建档 ${counts.linked_slopes??0} 处 · 已采用 ${counts.adopted_fields??0} 项属性`:`已保存 ${sources.length} 份识别资料，属性仍需逐项核对`;
+    return `<p>${stored?state:'结果已保存在本任务中，尚未添加到资料库。'}</p><p>${stored?`<a class="button" href="${esc(assessmentUrl('./slope-library.html?' + params))}">选择边坡 / 核对属性 →</a>`:'<button class="button" data-store>添加到资料库核对 →</button>'} <button class="button secondary" data-delete-task>删除任务…</button></p>`;
   }
   function recoveryAction() {
     if (!current.can_resume) return '';
     const waiting = pendingResume?.source === runId;
-    return `<p>${current.delivery_repair_attempted ? 'Agent 已尝试修正，仍有问题需要核对。' : '已保存原页、候选和本次校验问题。'}
-      可从这些草稿继续识别，已有资料可先保存到边坡资料库。</p>
-      <button type="button" class="button secondary" data-resume ${waiting || busy || sending ? 'disabled' : ''}>${waiting ? '正在启动接续任务…' : '继续识别与核对'}</button>
+    const facts = current.summary?.facts || 0;
+    return `<p>${facts ? '可沿用已有识别内容继续处理。' : '尚无识别结果；将沿用原资料和识别要求重新发起任务。'}</p>
+      <button type="button" class="button secondary" data-resume ${waiting || busy || sending ? 'disabled' : ''}>${waiting ? '正在启动…' : facts ? '继续识别' : '使用原资料重试'}</button>
       ${resumeError ? `<p role="alert">${esc(resumeError)}</p>` : ''}`;
   }
   function errorLabel(error) {
@@ -63,11 +86,13 @@
       .replace(/^Unknown fact role:/, '事实类别未通过校验：');
   }
   function reviewPanel() {
+    if (!(current.summary?.facts > 0)) return '';
     if (!current.run_id || active(current.processing_status)) return '';
     const review=current.candidate_review, check=review?.validation;
-    return `<section class="assessment-handoff"><h3>候选归属核对${review?.revision ? ` · 版本 ${review.revision}` : ''}</h3>
+    if(!review?.revision&&!ownershipIds(current.errors||[]).length)return '';
+    return `<section class="assessment-handoff"><h3>识别内容归属纠错${review?.revision ? ` · 版本 ${review.revision}` : ''}</h3>
       <p>${check ? check.valid ? `本地校验通过；${check.deferred||0} 条暂不采用。原识别状态和记录保持不变。` : '更正已保存，仍有校验问题需要处理。' : '可逐条核对原页、更正所属对象；无法确认的记录可标为暂不采用。'}</p>
-      ${current.handoff_ready ? '<button data-intake>继续交接已核对版本（不重新识别）</button>' : ''}
+      ${current.handoff_ready ? '<button data-store-reviewed>保存已核对版本</button>' : ''}
       ${check&&!check.valid?`<p>${ownershipIds(check.errors).map(id=>`<button data-review-fact="${esc(id)}">定位并处理 ${esc(id)}</button>`).join(' ')}</p>`:''}
       ${review?.revision ? `<details><summary>核对记录与原始问题</summary>${review.history.map(h=>`<p>版本 ${h.revision} · ${esc(h.reviewer)} · ${esc(h.reason)}</p>`).join('')}
       <p>${(review.original_errors||[]).map(errorLabel).map(esc).join('<br>')}</p></details>` : ''}</section>`;
@@ -78,7 +103,7 @@
     try {
       const [review, rows] = await Promise.all([
         getJson('/api/agent-recognition/corrections?'+new URLSearchParams({run:ownerRun})), conflictRows(ownerRun,[id])]);
-      const row=rows[0];if(!row)throw Error('候选已变化，请刷新后重试');
+      const row=rows[0];if(!row)throw Error('这条识别值已变化，请刷新后重试');
       const fact=row.record, spans=Array.isArray(fact.evidence)?fact.evidence:[fact.evidence];
       const groups=[];
       spans.forEach((span,index)=>{if(!span)return;const doc=span.document_id||row.document_id;
@@ -104,14 +129,14 @@
             ...(groups.length>1?{field:form.elements['field-'+i].value,value:form.elements['value-'+i].value}:{})}));
           const saved=await requestJson('/api/agent-recognition/corrections',{method:'POST',body:{run_id:ownerRun,
             expected_revision:review.revision,reviewer:form.elements.reviewer.value,reason:form.elements.reason.value,changes:[change]}});
-          $('detailBody').innerHTML=`<p role="status">已保存核对版本 ${saved.revision}。${saved.validation.valid?'本地校验通过，可以继续交接。':'仍有问题需处理，原始记录已保留。'}</p>
-            ${saved.validation.errors.length?`<ul>${saved.validation.errors.map(e=>`<li>${esc(errorLabel(e))}</li>`).join('')}</ul>`:''}<button data-close-review>返回候选列表</button>`;
+          $('detailBody').innerHTML=`<p role="status">已保存核对版本 ${saved.revision}。${saved.validation.valid?'本地校验通过，可以保存到资料库。':'仍有问题需处理，原始记录已保留。'}</p>
+            ${saved.validation.errors.length?`<ul>${saved.validation.errors.map(e=>`<li>${esc(errorLabel(e))}</li>`).join('')}</ul>`:''}<button data-close-review>返回识别结果</button>`;
           $('detailBody').querySelector('[data-close-review]').onclick=()=>$('detailDialog').close();
           await refresh();
         }catch(e){$('candidateReviewStatus').textContent=e.message;button.disabled=false;}};
     }catch(e){error(e.message);refresh();}
   }
-  function libraryHTML(){return `<section class="assessment-handoff"><h3>识别结果 → 边坡资料库</h3><p>识别完成后先保存原件、候选事实和图片，再按实际边坡核对归属。</p>${dossierLink()}<p class="small muted">资料库保留不同来源和识别版本。字段值仍待核对，图片仅归档；扫描表的文字、勾选项和数值继续识别。</p>${recoveryAction()}</section>`;}
+  function libraryHTML(){return `<section class="assessment-handoff"><h3>资料库核对</h3>${dossierLink()}</section>`;}
   function ownershipIds(errors) {
     return [...new Set(errors.filter(item => typeof item === 'string')
       .map(item => /^(?:Fact\/object document mismatch|Fact\/evidence document mismatch|Unknown fact object|Invalid evidence): (.+)$/.exec(item)?.[1]).filter(Boolean))];
@@ -144,58 +169,16 @@
   }
 
   function assessmentHTML(){
-    if(current.handoff_ready && current.workflow!=='recognition_to_library') {
-      const cases=current.assessment?.cases||[];
-      return `<section class="assessment-handoff"><h3>${cases.length?'已有待复核预评估':current.assessment?.error?'未形成评估：评估输入需重新核对':'候选归属已核对，等待评估交接'}</h3>
-        ${cases.map(c=>`<p><a href="${esc(assessmentUrl(c.url))}">${esc(c.label)} · 查看预评估</a></p>`).join('')}
-        ${current.assessment?.error?`<p>${esc(current.assessment.error)}</p><p>识别事实已保留；打开资料库核对评估所需的对象与证据。</p>`:''}${dossierLink()}</section>`;
-    }
-    if(current.workflow==='recognition_to_library') {
-      const running = active(current.processing_status);
-      return `<section class="assessment-handoff"><h3>${running ? '正在识别，尚无研判结果' : '按边坡查看研判结果'}</h3>
-        <p>${running ? '已读取的候选和原页可在识别结果中查看。' : '先核对资料所属边坡，再到风险研判中选择该边坡，查看已有评估或准备评估。'}</p>
-        ${dossierLink()}<a class="button secondary" href="${esc(assessmentUrl('./slope-assessment.html'))}">打开风险研判</a></section>`;
-    }
-    const status = current.processing_status;
-    if (status !== 'completed') {
-      const errors = workspace.errors || [];
-      const coverageBlocked = errors.some(message => /^(Declared incomplete page|Coverage must|Original page images)/.test(message));
-      const otherErrors = errors.filter(message => !message.startsWith('Declared incomplete page:'));
-      const facts = current.summary?.facts || 0;
-      const conflicts = ownershipIds(errors);
-      const resultLink = stage => './pdf-ingestion.html?' + new URLSearchParams({run:runId, tab:'results', stage});
-      const message = active(status) ? current.delivery_repair_attempted ?
-        'Agent 正在核对交接问题，修正后会重新校验。' : '识别完成并通过校验后，将自动交接风险评估。' :
-        '识别结果还未通过交接校验。';
-      return `<section class="assessment-handoff"><h3>${active(status) ? '等待识别完成' : conflicts.length ? `未评估：${conflicts.length} 条候选的资料归属有冲突` : '暂未进入风险评估'}</h3><p>${message}</p>
-        ${conflicts.length ? `<p>已保存 ${number(facts)} 条候选。请核对以下记录的原文和所属对象，归属明确前暂不采用。</p>
-        ${ownershipDetails(current.conflictRows || [])}
-        ${(current.conflictRows || []).length < conflicts.length ? `<p>待定位记录：${esc(conflicts.filter(id => !current.conflictRows?.some(r => r.record.id === id)).join('、'))}</p>` : ''}` : ''}
-        ${coverageBlocked ? '<p>有页面未通过覆盖检查。可以在逐页记录里核对尚未读清的内容。</p>' : ''}
-        ${otherErrors.length ? `<details><summary>查看校验问题</summary><ul>${otherErrors.map(error => `<li>${esc(errorLabel(error))}</li>`).join('')}</ul></details>` : ''}
-        ${facts ? `<div class="record-links"><a href="${esc(resultLink('facts'))}">查看已保存的 ${number(facts)} 条候选和原页</a>
-          ${coverageBlocked ? `<a href="${esc(resultLink('coverage'))}">查看哪些页面还待核对</a>` : ''}</div>` : ''}
-        ${recoveryAction()}${!active(status)&&!current.can_resume ?
-          '<p>当前任务没有可接续的识别草稿。可以重新选择资料创建任务。</p><button type="button" class="button secondary" data-new-task>重新选择资料</button>' : ''}
-        ${dossierLink()}</section>`;
-    }
-    const assessment=current.assessment||{},cases=assessment.cases||[];
-    const caseLinks = cases.map(c => {
-      const dossier = './slope-assessment.html?' + new URLSearchParams({source_workspace:'debug',source_case:c.case_id});
-      return `<p><a class="button secondary" href="${esc(assessmentUrl(c.url))}">${esc(c.label)} · 查看预评估 →</a>
-        <a href="${esc(assessmentUrl(dossier))}">关联到评估工作台</a></p>`;
-    }).join('');
-    const retryIntake=assessment.status&&assessment.status!=='imported'&&!current.can_resume;
-    return `<section class="assessment-handoff"><h3>风险预评估</h3><p class="muted small">Agent 自主整理对象、时期、工况与依据。把同一滑坡的资料归入同一个档案后，可选择同期资料一起评估。</p>${dossierLink()}${caseLinks}${assessment.error?`<p>评估数据尚未接入：${esc(assessment.error)}</p>`:''}${recoveryAction()}${retryIntake?'<button data-intake>重试接收 Agent 提交（不重新识别）</button>':''}<div class="record-links">${(current.documents||[]).map(d=>`<a href="${esc(assessmentUrl('./assessment-debug.html?'+new URLSearchParams({route:'agent',run:runId,document:d.id})))}">${esc(d.name)} · 选择对象 / 查看来源</a>`).join('')}</div><p class="muted small">${cases.length?'原始提交和来源快照已保存。候选结果待复核。':'已有识别事实可以接收。旧任务若未提交评估语义，会明确显示缺口。'}</p></section>`;
+    return `<section class="assessment-handoff"><h3>风险研判</h3><p>采用已核对的边坡属性后，再进行风险研判。</p>${dossierLink()}<a class="button secondary" href="${esc(assessmentUrl('./slope-assessment.html'))}">打开风险研判</a></section>`;
   }
-  function runErrors(){return (workspace.errors||[]).map(e=>current.assessment?.status==='imported'&&String(e).startsWith('Agent评估数据尚未接入：')?`<details class="small"><summary>评估数据已重新接收；查看首次交接记录</summary><p>${esc(e)}</p></details>`:`<p class="small">${esc(e)}</p>`).join('');}
-  function summary(){const s=current.summary||{};return `<div class="run-summary compact-summary"><div class="stats">${[['pages','资料页'],['facts','候选事实'],['objects','识别对象']].map(([k,l])=>`<div><b>${number(s[k])}</b><small>${l}</small></div>`).join('')}</div><div class="summary-context"><p>${active(current.processing_status)?'正在处理资料，结果持续保存':'历史运行结果 · 候选内容待复核'}</p><details><summary>运行记录 · ${shortDate(current.started_at)}</summary><p>${esc(current.model?.model||'')} · ${current.elapsed_seconds!=null?`${(current.elapsed_seconds/60).toFixed(1)} 分钟`:''}</p>${runErrors()}${current.resumed_from?`<p>从中断任务接续。<a href="?run=${encodeURIComponent(current.resumed_from)}">查看原任务与用量</a></p>`:''}</details></div></div>`;}
+  function runErrors(){return (workspace.errors||[]).map(e=>`<p class="small">${esc(e)}</p>`).join('');}
+  function summary(){const s=current.summary||{};return `<div class="run-summary compact-summary"><div class="stats">${[['pages','资料页'],['facts','识别值'],['objects','识别对象']].map(([k,l])=>`<div><b>${number(s[k])}</b><small>${l}</small></div>`).join('')}</div><div class="summary-context"><p>${active(current.processing_status)?'正在处理资料，结果持续保存':s.facts?'识别内容已保存，属性尚需人工核对':'本次没有可核对的识别值'}</p><details><summary>运行记录 · ${shortDate(current.started_at)}</summary><p>${esc(current.model?.model||'')} · ${current.elapsed_seconds!=null?`${(current.elapsed_seconds/60).toFixed(1)} 分钟`:''}</p>${runErrors()}${current.resumed_from?`<p>从中断任务接续。<a href="?run=${encodeURIComponent(current.resumed_from)}">查看原任务与用量</a></p>`:''}</details></div></div>`;}
   function traceHTML(){let lastStep;const rows=workspace.rows||[];
     if(tab==='chat'){
       const messages=rows.filter(r=>r.kind==='assistant');
       const tools=rows.filter(r=>r.kind==='tool');
       const latestTools=(active(current.processing_status)?tools.slice(-6):tools).map(r=>`<div class="tool-row"><span class="tool-icon">${r.status==='complete'?'✓':'↳'}</span><div class="tool-main"><button data-event="${r.detail_seq}">${esc(toolNames[r.tool]||r.tool)}</button><code>${esc(r.path||r.tool)}</code></div><span class="tool-status ${esc(r.status)}">${r.status==='complete'?'完成':r.status==='error'?'失败':'执行中'}</span></div>`).join('');
-      return (active(current.processing_status)?latestTools:'')+messages.map(r=>`<article class="message assistant"><div class="message-label">✦ Agent${r.streaming?' · 输出中':''}</div><div class="message-body">${rich(r.text)}</div></article>`).join('')+(!messages.length?'<p class="muted small">Agent 正在阅读和整理，操作记录可在轨迹中查看。</p>':'')+(!active(current.processing_status)?`<details><summary class="muted small">展开最近的工具操作</summary>${latestTools}</details>`:'')+`<button class="load-more" data-tab="trace">查看完整操作轨迹 · ${workspace.count||0} 条消息与操作</button>`;
+      return (active(current.processing_status)?latestTools:'')+messages.map(r=>`<article class="message assistant"><div class="message-label">✦ Agent${r.streaming?' · 输出中':''}</div><div class="message-body">${rich(r.text)}</div></article>`).join('')+(!messages.length?`<p class="muted small">${active(current.processing_status)?'正在处理资料…':'本次没有保存对话内容。'}</p>`:'')+(!active(current.processing_status)?`<details><summary class="muted small">展开最近的工具操作</summary>${latestTools}</details>`:'')+`<button class="load-more" data-tab="trace">查看完整操作轨迹 · ${workspace.count||0} 条消息与操作</button>`;
     }
     let html=traceOffset===-1&&workspace.offset>0?`<button class="load-more" data-earlier="${Math.max(0,workspace.offset-40)}">查看更早步骤 · 共有 ${workspace.count} 条记录</button>`:'';
     for(const r of rows){
@@ -211,7 +194,7 @@
     return html;
   }
   function resultsHTML(){
-    const controls=tab==='results'?`<div class="result-toolbar"><select id="resultStage" aria-label="结果类型">${[['facts','候选事实'],['objects','对象与关系'],['coverage','逐页覆盖'],['errors','缺口与错误']].map(([k,l])=>`<option value="${k}" ${k===resultStage?'selected':''}>${l}</option>`).join('')}</select><select id="resultDocument" aria-label="筛选结果文档"><option value="">全部文档</option>${(current.documents||[]).map(d=>`<option value="${esc(d.id)}" ${d.id===documentId?'selected':''}>${esc(d.name)}</option>`).join('')}</select></div>`:'<p class="muted small">查看每次模型调用的用量、耗时和截断状态。新任务只保存调用回执。</p>';
+    const controls=tab==='results'?`<div class="result-toolbar"><span data-help="识别值说明">这里显示模型从原文提取的内容。保存资料后，还需选择所属边坡，核对字段、数值与原文并确认采用，才成为边坡属性。</span><select id="resultStage" aria-label="结果类型">${[['facts','识别值'],['objects','对象与关系'],['coverage','逐页覆盖'],['errors','缺口与错误']].map(([k,l])=>`<option value="${k}" ${k===resultStage?'selected':''}>${l}</option>`).join('')}</select><select id="resultDocument" aria-label="筛选结果文档"><option value="">全部文档</option>${(current.documents||[]).map(d=>`<option value="${esc(d.id)}" ${d.id===documentId?'selected':''}>${esc(d.name)}</option>`).join('')}</select></div>`:'<p class="muted small">查看每次模型调用的用量、耗时和截断状态。新任务只保存调用回执。</p>';
     const records=(current.rows||[]).map(({document_id,record:r,artifacts:links})=>{
       if (tab === 'results' && resultStage === 'coverage') {
         const document = (current.documents || []).find(item => item.id === document_id);
@@ -234,9 +217,9 @@
           (v.document_id||document_id)===page.document_id).map(v=>v.quote).filter(Boolean).join('\n');
         return `<button data-source="${esc(p)}" data-quote="${esc(excerpts)}">核对原文 · ${esc(page.name)} 第 ${esc(page.page)} 页</button>`;
       }).join('');
-      return `<article class="record-card"><h3>${esc(title)}</h3><p class="muted">${esc(r.condition||r.error||'')} ${r.status==='pending'?'· 待核候选':''}</p>
+      return `<article class="record-card"><h3>${esc(title)}</h3>${r.condition||r.error?`<p class="muted">${esc(r.condition||r.error)}</p>`:''}
         ${r.review_disposition==='deferred'?'<p>人工核对后暂不采用，原文保留。</p>':''}
-        ${r.attribute_mapping_review?`<p>字典对应${r.attribute_mapping_review==='conflict'?'有分歧':'待核对'}；合法编码不代表含义已确认。</p>`:''}
+        ${r.attribute_mapping_review==='conflict'?'<p class="library-warning">识别出的属性名称与字典不一致，需要对照原文重新选择。</p>':''}
         ${r.validation_errors?.length?`<p>${r.validation_errors.map(errorLabel).map(esc).join('<br>')}</p>`:''}
         ${quote?`<blockquote class="fact-quote">${esc(quote)}</blockquote>`:''}<details><summary>完整字段、归属与证据</summary><pre>${esc(JSON.stringify(r,null,2))}</pre></details><div class="record-links">${sourceButtons}
         ${tab==='results'&&resultStage==='facts'&&r.id&&!active(current.processing_status)?`<button data-review-fact="${esc(r.id)}">更正归属 / 暂不采用</button>`:''}</div></article>`;
@@ -244,15 +227,17 @@
     return controls+(tab==='results'?dossierLink():'')+records+`<div class="pagination"><button data-page="${Math.max(0,offset-30)}" ${offset===0?'disabled':''}>上一页</button><span>${current.count?offset+1:0}–${Math.min(offset+30,current.count||0)} / ${current.count||0}</span><button data-page="${offset+30}" ${offset+30>=(current.count||0)?'disabled':''}>下一页</button></div>`;
   }
   function render(){
-    $('taskTitle').textContent=draft?'新建智能识别任务':(current.documents||[]).map(d=>d.name.replace(/\.pdf$/i,'')).join('、')||'选择资料，开始识别';$('taskTitle').title=$('taskTitle').textContent;
+    $('taskTitle').textContent=draft?'新建智能识别任务':(current.documents||[]).map(d=>d.name.replace(/\.pdf$/i,'')).join('、')||(active(current.processing_status)?'正在准备所选资料':'选择资料，开始识别');$('taskTitle').title=$('taskTitle').textContent;
     $('runStatus').textContent=draft?'新任务':stateNames[current.processing_status]||'新任务';$('runStatus').className='status '+(current.processing_status||'');
     document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab));document.querySelector('.task-more>summary').textContent=tab==='trace'?'执行轨迹 ▾':tab==='calls'?'模型调用 ▾':'过程详情';
     const recovery=tab!=='assessment'&&current.can_resume?`<section class="assessment-handoff"><h3>识别待处理</h3>${recoveryAction()}</section>`:'';
-    const html=draft||!current.run_id?welcome():summary()+reviewPanel()+recovery+(tab==='library'?libraryHTML():tab==='assessment'?assessmentHTML():tab==='chat'||tab==='trace'?traceHTML():resultsHTML());
+    const transportErrors=[...new Set([...(current.errors||[]),...(workspace.errors||[]),...(globalJob.run_id===runId&&globalJob.error?[globalJob.error]:[])])];
+    const html=pendingStart?`<p role="status">${esc(globalJob.run_id===runId?globalJob.message:'任务已启动，正在准备所选资料…')}</p>`:draft||!current.run_id?welcome():summary()+(transportErrors.length?`<div class="error-banner" role="alert">${transportErrors.map(e=>esc(e)).join('<br>')}</div>`:'')+reviewPanel()+recovery+(tab==='library'?libraryHTML():tab==='assessment'?assessmentHTML():tab==='chat'||tab==='trace'?traceHTML():resultsHTML());
     if(signature!==html){const feed=$('feed'),wasBottom=feed.scrollHeight-feed.scrollTop-feed.clientHeight<70,oldTop=feed.scrollTop;const open=[...feed.querySelectorAll('details[open]')].map((d)=>d.parentElement?.querySelector('h3')?.textContent);feed.innerHTML=html;signature=html;for(const d of feed.querySelectorAll('details'))if(open.includes(d.parentElement?.querySelector('h3')?.textContent)&&d.parentElement?.querySelector('h3'))d.open=true;feed.scrollTop=active(current.processing_status)&&wasBottom?feed.scrollHeight:oldTop;}
-    const u=current.usage||{};$('usage').textContent=current.run_id&&!draft?`输入 ${number(u.prompt_tokens)} · 输出 ${number(u.completion_tokens)}`:'过程与结果自动保存';$('usage').title=`缓存命中 ${number(u.prompt_cache_hit_tokens)} · 新输入 ${number(u.prompt_cache_miss_tokens)}`;
-    $('activity').textContent=globalJob.stage==='agent_repair'?'Agent 正在修正交接问题':workspace.active?`正在执行第 ${workspace.active.step} 步 · 已请求 ${current.summary?.calls||0} 次`:`Agent 自主处理中 · 已请求 ${current.summary?.calls||0} 次`;
-    history();updateActions();$('taskComposer').hidden=!draft&&!!current.run_id&&!active(current.processing_status);$('finishedActions').hidden=draft||!current.run_id||active(current.processing_status);document.querySelector('.tabs').hidden=draft||!current.run_id;remember();if(restoreScroll&&current.run_id){restoreScroll=false;try{$('feed').scrollTop=Number(sessionStorage.getItem('slopekg-agent-scroll:'+runId+':'+tab))||0;}catch(_){}}
+    const u=current.usage||{};$('usage').textContent=current.run_id&&!draft?`输入 ${number(u.prompt_tokens)} · 输出 ${number(u.completion_tokens)}`:'';$('usage').title=`缓存命中 ${number(u.prompt_cache_hit_tokens)} · 新输入 ${number(u.prompt_cache_miss_tokens)}`;
+    $('activity').textContent=globalJob.run_id===runId&&globalJob.message?globalJob.message:workspace.active?`正在执行第 ${workspace.active.step} 步 · 已请求 ${current.summary?.calls||0} 次`:`正在处理资料 · 已请求 ${current.summary?.calls||0} 次`;
+    $('finishedActions').querySelector('span').textContent=current.summary?.facts?(current.slope_library?.snapshots?.length?'资料已添加，下一步核对属性':'结果已保存在本任务，尚未添加到资料库'):'本次没有可核对的识别值';$('nextLibrary').hidden=!current.summary?.facts;$('nextLibrary').textContent=current.slope_library?.snapshots?.length?'选择边坡 / 核对属性 →':'添加到资料库核对 →';
+    history();updateActions();libraryActions();$('taskComposer').hidden=!draft&&!!current.run_id&&!active(current.processing_status);$('finishedActions').hidden=draft||!current.run_id||active(current.processing_status);document.querySelector('.tabs').hidden=draft||!current.run_id;remember();if(restoreScroll&&current.run_id){restoreScroll=false;try{$('feed').scrollTop=Number(sessionStorage.getItem('slopekg-agent-scroll:'+runId+':'+tab))||0;}catch(_){}}
   }
   function side(){
     const pages=workspace.pages||[],previous=$('pageSelect').value;
@@ -268,19 +253,20 @@
   }
   function image(){const p=$('pageSelect').value,items=workspace.pages||[],i=items.findIndex(x=>x.path===p),key=runId+':'+p;$('pagePosition').textContent=i<0?'—':`${i+1} / ${items.length}`;$('pagePrev').disabled=i<=0;$('pageNext').disabled=i<0||i>=items.length-1;if(key===loadedImage)return;loadedImage=key;$('fullImage').hidden=!p;$('fullImage').href=p?artifact(p):'#';$('imageBox').innerHTML=p?`<img src="${artifact(p)}" alt="${esc(items[i]?.name)} 物理第${items[i]?.page}页" data-file="${esc(p)}">`:'<p>选择任务后查看原图</p>';$('imageBox').querySelector('img')?.addEventListener('error',()=>{$('imageBox').innerHTML='<p>原页加载失败，请刷新或打开完整原图。</p>';});}
   async function refresh(){clearTimeout(timer);const seq=++revision;try{
-    const [list,job]=await Promise.all([getJson('/api/agent-recognition/runs'),getJson('/api/pipeline/jobs/latest')]);if(seq!==revision)return;runs=list.runs||[];globalJob=job;busy=['running','queued'].includes(job.status)||runs.some(r=>active(r.processing_status));
-    if(pendingResume){
-      const next=runs.find(r=>r.resumed_from===pendingResume.source&&!pendingResume.known.has(r.run_id));
-      if(next){
-        if(runId===pendingResume.source){runId=next.run_id;tab='library';offset=0;traceOffset=-1;documentId='';}
-        pendingResume=null;
-      }else if(job.id===pendingResume.jobId&&!['queued','running'].includes(job.status)){
-        if(runId===pendingResume.source)resumeError=job.error||'接续未能启动，请检查原资料后再试。';
-        pendingResume=null;
+    const [list,latest]=await Promise.all([getJson('/api/agent-recognition/runs').then(list=>{
+      if(seq===revision){runs=list.runs||[];runsLoaded=true;history();}return list;
+    }),getJson('/api/pipeline/jobs/latest')]);if(seq!==revision)return;
+    const job=jobId&&latest.id!==jobId?await getJson('/api/pipeline/jobs/'+encodeURIComponent(jobId)):latest;if(seq!==revision)return;
+    runs=list.runs||[];globalJob=job;busy=['running','queued'].includes(latest.status);
+    if(pendingStart){
+      const next=runs.find(r=>r.run_id===pendingStart.runId);
+      if(next){runId=next.run_id;pendingStart=null;tab='chat';}
+      else if(job.id===pendingStart.jobId&&!['queued','running'].includes(job.status)){
+        pendingStart=null;current={run_id:runId,processing_status:job.status,errors:[job.error||job.message]};workspace={};render();return;
       }
     }
-    if(!draft&&!runId)runId=list.latest_id||'';
-    if(!draft&&runId){const query=new URLSearchParams({run:runId,stage:tab==='calls'?'calls':resultStage,document:documentId,offset:String(offset),limit:'30'});const [data,trace]=await Promise.all([getJson('/api/agent-recognition?'+query),getJson('/api/agent-recognition/workspace?'+new URLSearchParams({run:runId,offset:String(traceOffset),limit:'40'}))]);if(seq!==revision)return;
+    if(!draft&&!runId&&!pendingStart)runId=list.latest_id||'';
+    if(!draft&&runId&&!pendingStart){if(job.run_id===runId&&!runs.some(r=>r.run_id===runId)){render();return;}const query=new URLSearchParams({run:runId,stage:tab==='calls'?'calls':resultStage,document:documentId,offset:String(offset),limit:'30'});const [data,trace]=await Promise.all([getJson('/api/agent-recognition?'+query),getJson('/api/agent-recognition/workspace?'+new URLSearchParams({run:runId,offset:String(traceOffset),limit:'40'}))]);if(seq!==revision)return;
       const conflicts = ownershipIds(trace.errors || []);
       if(tab === 'assessment' && conflicts.length) {
         const key = JSON.stringify([runId, conflicts, data.finished_at, data.summary?.facts, data.candidate_review?.revision]);
@@ -293,12 +279,17 @@
     render();error();
   }catch(e){if(seq===revision)error('读取失败：'+e.message);}finally{if(seq===revision)timer=setTimeout(refresh,busy?1600:6000);}}
   function choose(){if(!$('filesDialog').open)$('filesDialog').showModal();}
-  function pickRun(id){saveScroll();$('sourceQuote').hidden=true;$('feed').textContent='正在读取任务…';sourceToRestore='';pageToRestore=0;draft=false;tab='auto';restoreScroll=true;runId=id;offset=0;traceOffset=-1;documentId='';workspace={};current={};loadedImage='';signature='';$('feed').scrollTop=0;error();document.querySelector('.workspace').classList.remove('show-tasks');const url=new URL(location.href);url.searchParams.set('run',id);historyReplace(url);refresh();}
+  function pickRun(id){jobId='';pendingStart=null;saveScroll();$('sourceQuote').hidden=true;$('feed').textContent='正在读取任务…';sourceToRestore='';pageToRestore=0;draft=false;tab='auto';restoreScroll=true;runId=id;offset=0;traceOffset=-1;documentId='';workspace={};current={};loadedImage='';signature='';$('feed').scrollTop=0;error();document.querySelector('.workspace').classList.remove('show-tasks');const url=new URL(location.href);url.searchParams.set('run',id);historyReplace(url);refresh();}
   function historyReplace(url) {
     window.history.replaceState(null, '', url);
-    document.querySelector('.method-nav a.active').href = location.href;
+    const activeLink=document.querySelector('.method-nav a.active');
+    if(activeLink)activeLink.href=location.href;
   }
-  async function start(prepareOnly){if(busy||sending)return;sending=true;updateActions();error();try{const j=await requestJson('/api/pipeline/jobs',{method:'POST',body:{recognizer:'agent',input_pdfs:[...selected],model_profile:$('model').value,prepare_only:prepareOnly,allow_external:!prepareOnly&&$('allow').checked,agent_settings:{task_instruction:$('instruction').value}}});draft=false;tab='chat';runId='';offset=0;traceOffset=-1;documentId='';signature='';busy=true;current={processing_status:'preparing'};$('feed').innerHTML='<p class="muted">任务已启动，正在准备资料…</p>';await refresh();}catch(e){error(e.status===409?'已有任务运行，完成或停止后再开始。':e.message);}finally{sending=false;updateActions();}}
+  function enterJob(job){
+    if(!job.run_id)throw Error('服务未返回新任务编号，请刷新服务版本后再试');
+    jobId=job.id;runId=job.run_id;pendingStart={jobId,runId};pendingResume=null;draft=false;tab='chat';offset=0;traceOffset=-1;documentId='';signature='';busy=true;current={run_id:runId,processing_status:'preparing',documents:(job.options?.input_pdfs||[...selected]).map(p=>({name:files.find(f=>(f.source_ref||f.path)===p)?.name||'所选资料'}))};globalJob=job;workspace={};render();
+  }
+  async function start(prepareOnly){if(busy||sending)return;sending=true;updateActions();error();$('feed').textContent='正在提交本次任务…';try{const j=await requestJson('/api/pipeline/jobs',{method:'POST',body:{recognizer:'agent',input_pdfs:[...selected],model_profile:$('model').value,prepare_only:prepareOnly,allow_external:!prepareOnly,agent_settings:{task_instruction:$('instruction').value}}});enterJob(j);await refresh();}catch(e){signature='';render();error(e.message);}finally{sending=false;updateActions();}}
   async function resume(){
     if(busy||sending||pendingResume||!current.can_resume)return;
     const source=runId,known=new Set(runs.map(r=>r.run_id));
@@ -311,7 +302,7 @@
     try{
       const job=await requestJson('/api/pipeline/jobs',{method:'POST',
         body:{recognizer:'agent',resume_run:source,prepare_only:false,allow_external:true}});
-      pendingResume={source,known,jobId:job.id};
+      enterJob(job);
       await refresh();
     }catch(e){
       if(runId===source)resumeError=e.status===409?'已有任务正在处理，请完成或停止后再接续。':e.message;
@@ -320,13 +311,33 @@
   async function detail(title,loader){const seq=++detailRevision;$('detailTitle').textContent=title;$('detailBody').textContent='正在读取…';if(!$('detailDialog').open)$('detailDialog').showModal();try{const html=await loader();if(seq===detailRevision)$('detailBody').innerHTML=html;}catch(e){if(seq===detailRevision)$('detailBody').textContent='读取失败：'+e.message;}}
   function previewFile(path){const id=runId,url=artifact(path,id);detail(label(path),async()=>{if(/\.(png|jpg|jpeg|webp)$/i.test(path))return `<img src="${url}" alt="${esc(label(path))}">`;const response=await fetch(url);if(!response.ok)throw Error('HTTP '+response.status);const size=Number(response.headers.get('Content-Length'));if(size>2*1024*1024){await response.body?.cancel();return `<p>完整文件 ${(size/1024/1024).toFixed(1)} MB，包含全部原始内容。</p><p><a href="${url}" target="_blank" rel="noopener" download>下载完整文件</a> · <a href="${url}" target="_blank" rel="noopener">在新页打开完整内容</a></p>`;}const text=await response.text();return `<p><a href="${url}" target="_blank" rel="noopener" download>下载完整文件</a></p>${path.endsWith('.md')?`<div class="message-body">${rich(text)}</div>`:`<pre>${esc(text)}</pre>`}`;});}
   document.addEventListener('click',e=>{const b=e.target.closest('button,a,img');if(!b)return;if(b.dataset.run)pickRun(b.dataset.run);if(b.hasAttribute('data-choose'))choose();if(b.hasAttribute('data-new-task'))$('newTask').click();if(b.dataset.tab){saveScroll();tab=b.dataset.tab;restoreScroll=false;document.querySelector('.task-more').open=false;offset=0;signature='';$('feed').scrollTop=0;refresh();}if(b.hasAttribute('data-earlier')){traceOffset=Number(b.dataset.earlier);signature='';refresh();}if(b.hasAttribute('data-page')){offset=Number(b.dataset.page);signature='';$('feed').scrollTop=0;refresh();}if(b.dataset.file)previewFile(b.dataset.file);if(b.dataset.event){const id=runId;detail('Agent 工具操作 · 完整输入与返回',async()=>`<pre>${esc(JSON.stringify((await getJson('/api/agent-recognition/workspace?'+new URLSearchParams({run:id,event:b.dataset.event}))).event,null,2))}</pre>`);}if(b.dataset.source){$('pageSelect').value=b.dataset.source;$('sourceQuote').textContent=b.dataset.quote||'';$('sourceQuote').hidden=!b.dataset.quote;showSide(false);document.querySelector('.workspace').classList.remove('evidence-hidden');document.querySelector('.workspace').classList.add('show-evidence');image();remember();}});
-  $('feed').addEventListener('click',async e=>{const b=e.target.closest('[data-intake]');if(!b)return;b.disabled=true;try{await requestJson('/api/agent-recognition/assessment',{method:'POST',body:{run_id:runId,candidate_revision:current.candidate_review?.revision||0}});await refresh();}catch(err){error(err.message);}finally{b.disabled=false;}});
+  $('feed').addEventListener('click',async e=>{const b=e.target.closest('[data-store-reviewed]');if(!b)return;b.disabled=true;try{await requestJson('/api/agent-recognition/store',{method:'POST',body:{run_id:runId,candidate_revision:current.candidate_review?.revision||0}});await refresh();}catch(err){error(err.message);}finally{b.disabled=false;}});
   $('feed').addEventListener('click',e=>{const b=e.target.closest('[data-review-fact]');if(b)reviewFact(b.dataset.reviewFact);});
   $('feed').addEventListener('click',e=>{if(e.target.closest('[data-resume]'))resume();});
+  $('feed').addEventListener('click',e=>{
+    const store=e.target.closest('[data-store]'),del=e.target.closest('[data-delete-task]');
+    if(del){window.SlopeKGDeletion.open({kind:'task',id:runId,route:'agent'});return;}
+    if(store)openLibrary();
+  });
   $('feed').addEventListener('change',e=>{if(e.target.id==='resultStage'){resultStage=e.target.value;offset=0;refresh();}if(e.target.id==='resultDocument'){documentId=e.target.value;offset=0;refresh();}});
-  $('files').addEventListener('change',e=>{if(e.target.type==='checkbox'){if(e.target.checked)selected.add(e.target.value);else selected.delete(e.target.value);$('allow').checked=false;updateActions();}});
-  $('chooseFiles').onclick=choose;$('confirmFiles').onclick=()=>{$('filesDialog').close();updateActions();};$('searchFiles').oninput=renderFiles;$('allow').onchange=updateActions;$('model').onchange=()=>{$('allow').checked=false;endpoint();};
-  $('newTask').onclick=()=>{saveScroll();$('sourceQuote').hidden=true;draft=true;restoreScroll=false;clearTimeout(timer);revision++;tab='chat';runId='';current={};workspace={};selected.clear();$('allow').checked=false;$('instruction').value='';signature='';document.querySelector('.workspace').classList.remove('show-tasks');const url=new URL(location.href);url.search='?new=1';historyReplace(url);side();render();choose();};
+  $('files').addEventListener('change',e=>{if(e.target.type==='checkbox'){if(e.target.checked)selected.add(e.target.value);else selected.delete(e.target.value);updateActions();}});
+  $('chooseFiles').onclick=choose;$('confirmFiles').onclick=()=>{if(!selected.size){$('uploadStatus').textContent='请先选择至少一份 PDF';return;}draft=true;runId='';jobId='';pendingStart=null;current={};workspace={};signature='';historyReplace('/web/pdf-ingestion.html?new=1');$('filesDialog').close();render();$('instruction').focus();};$('searchFiles').oninput=renderFiles;$('model').onchange=()=>{endpoint();};
+  $('newTask').onclick=()=>{jobId='';pendingStart=null;saveScroll();$('sourceQuote').hidden=true;draft=true;restoreScroll=false;clearTimeout(timer);revision++;tab='chat';runId='';current={};workspace={};selected.clear();$('instruction').value='';signature='';document.querySelector('.workspace').classList.remove('show-tasks');const url=new URL(location.href);url.search='?new=1';historyReplace(url);side();render();choose();refresh();};
+  $('nextLibrary').onclick=openLibrary;
+  $('deleteTask').onclick=()=>window.SlopeKGDeletion.open({kind:'task',id:runId,route:'agent'});
+  document.addEventListener('record-deleted',e=>{
+    const target=e.detail;if(target.kind!=='task'||target.route!=='agent')return;
+    e.preventDefault();clearTimeout(timer);revision++;
+    runs=runs.filter(r=>r.run_id!==target.id);runsLoaded=true;
+    if(runId===target.id){
+      runId='';jobId='';pendingStart=null;pendingResume=null;draft=true;tab='chat';
+      current={};workspace={};signature='';loadedImage='';restoreScroll=false;
+      sourceToRestore='';pageToRestore=0;documentId='';offset=0;traceOffset=-1;
+      selected.clear();$('instruction').value='';
+      historyReplace('/web/pdf-ingestion.html?new=1');side();
+    }
+    render();error();refresh();
+  });
   $('refresh').onclick=()=>{catalog().catch(e=>error(e.message));refresh();};$('run').onclick=()=>start(false);$('prepare').onclick=()=>start(true);
   $('stop').onclick=async()=>{sending=true;updateActions();try{await requestJson('/api/agent-recognition/stop',{method:'POST',body:{run_id:runId}});await refresh();}catch(e){error(e.message);}finally{sending=false;updateActions();}};
   $('pageSelect').onchange=()=>{$('sourceQuote').hidden=true;image();remember();};$('pagePrev').onclick=()=>{$('pageSelect').selectedIndex--;$('sourceQuote').hidden=true;image();remember();};$('pageNext').onclick=()=>{$('pageSelect').selectedIndex++;$('sourceQuote').hidden=true;image();remember();};
@@ -335,8 +346,9 @@
   $('detailDialog').addEventListener('close',()=>{detailRevision++;refresh();});
   $('toggleTasks').onclick=()=>document.querySelector('.workspace').classList.toggle('show-tasks');
   $('closeEvidence').onclick=()=>{const w=document.querySelector('.workspace');w.classList.remove('show-evidence');w.classList.add('evidence-hidden');remember();};
-  $('upload').onclick=()=>$('uploadInput').click();$('uploadInput').onchange=async()=>{const chosen=[...$('uploadInput').files];if(!chosen.length)return;const data=new FormData();chosen.forEach(f=>data.append('files',f,f.name));$('upload').disabled=true;$('uploadStatus').textContent='正在上传并建立本地资料索引…';try{const response=await fetch('/api/documents/upload',{method:'POST',body:data}),result=await response.json();if(!response.ok)throw Error(result.error||response.status);await catalog();for(const f of result.files||[])selected.add(f.source_document_id&&f.source_sha256?f.source_document_id+'@'+f.source_sha256:files.find(x=>x.name===f.file_name)?.source_ref||f.file_name);$('allow').checked=false;renderFiles();$('uploadStatus').textContent=result.message;refresh();}catch(e){$('uploadStatus').textContent=e.message;}finally{$('upload').disabled=false;$('uploadInput').value='';}};
+  $('upload').onclick=()=>$('uploadInput').click();$('uploadInput').onchange=async()=>{const chosen=[...$('uploadInput').files];if(!chosen.length)return;const data=new FormData();chosen.forEach(f=>data.append('files',f,f.name));$('upload').disabled=true;$('uploadStatus').textContent='正在上传并建立本地资料索引…';try{const response=await fetch('/api/documents/upload',{method:'POST',body:data}),result=await response.json();if(!response.ok)throw Error(result.error||response.status);await catalog();for(const f of result.files||[])selected.add(f.source_document_id&&f.source_sha256?f.source_document_id+'@'+f.source_sha256:files.find(x=>x.name===f.file_name)?.source_ref||f.file_name);renderFiles();$('uploadStatus').textContent=result.message;refresh();}catch(e){$('uploadStatus').textContent=e.message;}finally{$('upload').disabled=false;$('uploadInput').value='';}};
   if(query.get('evidence')==='1'){document.querySelector('.workspace').classList.remove('evidence-hidden');document.querySelector('.workspace').classList.add('show-evidence');}
   $('feed').addEventListener('scroll',saveScroll,{passive:true});window.addEventListener('pagehide',saveScroll);
+  render();
   catalog().then(()=>{if(draft){render();}}).catch(e=>error(e.message));refresh();
 })();

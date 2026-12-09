@@ -1,3 +1,8 @@
+"""将已保存图谱导出为单个离线 HTML，供脱离 web/ 服务查看与交付。
+
+模板和打包逻辑在 slopekg.graph.exporter；默认输出位置由该模块定义，可用 --output
+指定。导出文件是可分享成果，不能仅因位于 output/ 就当缓存清理。
+"""
 from __future__ import annotations
 
 import argparse
@@ -8,7 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from slopekg.exporter import DEFAULT_OUTPUT, export_standalone_html  # noqa: E402
+from slopekg.graph.exporter import DEFAULT_OUTPUT, export_standalone_html  # noqa: E402
 
 
 def main() -> None:

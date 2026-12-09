@@ -8,8 +8,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from slopekg.risk_evaluation import evaluate_risk_screening  # noqa: E402
-from slopekg.storage import read_json, write_json  # noqa: E402
+from slopekg.engineering.risk_evaluation import evaluate_risk_screening  # noqa: E402
+from slopekg.core.storage import read_json, write_json  # noqa: E402
 
 
 def main() -> None:

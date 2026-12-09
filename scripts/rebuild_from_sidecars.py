@@ -9,10 +9,15 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from slopekg.config import PATHS
-from slopekg.extractors import extract_domain_candidates
-from slopekg.pipeline import DemoPipeline, pipeline_run_guard, source_file_matches_record, ocr_result_is_current
-from slopekg.ocr import with_layout_groups
-from slopekg.storage import read_jsonl
+from slopekg.basic_scan.extractors import extract_domain_candidates
+from slopekg.pipeline import (
+    DemoPipeline,
+    pipeline_run_guard,
+    source_file_matches_record,
+    ocr_result_is_current,
+)
+from slopekg.basic_scan.ocr import with_layout_groups
+from slopekg.core.storage import read_jsonl
 
 
 def main():

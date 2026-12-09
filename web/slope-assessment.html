@@ -17,14 +17,14 @@
       <div>
         <p class="workbench-kicker">资料证据 · 规则 · 计算 · 人工复核</p>
         <h1>风险研判</h1>
-        <p>核对本次资料与规则，查看有出处的候选判断，并围绕结果继续追问。</p>
+
       </div>
       <div class="workbench-actions">
         <details class="workbench-more"><summary class="button secondary">相关操作</summary><div class="workbench-actions"><a class="button ghost" id="wsIngest" href="./pdf-ingestion.html">上传或识别 PDF</a>
         <a class="button ghost" href="./risk.html?legacy=1">历次评估与 P1—P4 筛查</a>
         <small id="wsRuleVersion"></small><a class="button ghost" href="./overview.html#export">导出离线成果</a></div></details>
       </div>
-    </div>
+    </div><details open class="local-records" data-record-kinds="assessment,assessment_run"><summary>评估记录</summary><div data-record-list role="region" aria-label="评估记录">正在读取…</div></details>
     <section id="hybridAssessment" class="assessment-app" aria-label="资料与规则研判"><p role="status">正在读取规则与资料…</p></section>
     <details id="wsLegacy" class="assessment-legacy"><summary>既有国标评估与历史</summary>
     <div id="wsTestBanner" class="notice" hidden>模拟验收工作区。本页的资料、评估和人工复核仅用于本次测试。</div>
@@ -68,5 +68,5 @@
   <script src="./rule-reading.js?v=20261203-rules"></script>
   <script src="./evidence-scope.js?v=20261202"></script>
 <script src="./assessment-hybrid.js?v=20261203-rules"></script>
-</body>
+<script src="./deletion.js"></script><script src="./record-actions.js"></script></body>
 </html>

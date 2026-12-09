@@ -7,14 +7,20 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from slopekg import knowledge_prompts as prompts
-from slopekg.knowledge_batching import (fit_groups, pack_chunks, prompt_chars, split_chunk,
-                                       replace_chunks, RequestCapacityError)
-from slopekg.knowledge_document import wire_chunks
-from slopekg.knowledge_pipeline import KnowledgePipeline
-from slopekg.knowledge_recovery import recovery_package
-from slopekg.knowledge_settings import KnowledgeSettings
-from slopekg.visual_batching import compact
+from slopekg.knowledge_scan import knowledge_prompts as prompts
+from slopekg.knowledge_scan.knowledge_batching import (
+    fit_groups,
+    pack_chunks,
+    prompt_chars,
+    split_chunk,
+    replace_chunks,
+    RequestCapacityError,
+)
+from slopekg.knowledge_scan.knowledge_document import wire_chunks
+from slopekg.knowledge_scan.knowledge_pipeline import KnowledgePipeline
+from slopekg.knowledge_scan.knowledge_recovery import recovery_package
+from slopekg.knowledge_scan.knowledge_settings import KnowledgeSettings
+from slopekg.visual_scan.visual_batching import compact
 from tests.test_knowledge_pipeline import document
 from tests.test_knowledge_v3 import BatchModel
 
@@ -104,13 +110,13 @@ class CapacityTests(unittest.TestCase):
     def test_dense_metadata_pipeline_visits_all_sources_before_composition(self):
         with tempfile.TemporaryDirectory() as tmp:
             path=Path(tmp)/'source.pdf';document(path)
-            from slopekg.knowledge_document import prepare_document
+            from slopekg.knowledge_scan.knowledge_document import prepare_document
             settings=KnowledgeSettings(max_prompt_chars=16000,batch_chars=6000,synthesis_chars=6000,
                 max_calls=80,review_mode='none',max_review_calls=0,model_concurrency=3)
             doc=prepare_document(path,settings)
             for unit in doc['units']:unit['cells']=['Metadata '+('Q'*2800)]
             old=deepcopy(doc['units']);model=BatchModel()
-            with patch('slopekg.knowledge_pipeline.prepare_document',return_value=doc):
+            with patch('slopekg.knowledge_scan.knowledge_pipeline.prepare_document',return_value=doc):
                 result=KnowledgePipeline(model,Path(tmp)/'out',settings=settings).run([path])
             final=result['documents'][0]
             self.assertFalse(final['errors'])

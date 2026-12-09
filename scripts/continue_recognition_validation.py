@@ -3,17 +3,22 @@
 Visual continuation targets wholly unread pages, retaining previous readings.
 Neither route automatically resends uncertain/failed historical transactions.
 """
-import argparse,asyncio,hashlib,json,sys
+import argparse, asyncio, hashlib, json, sys
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT/'src'))
-from slopekg.storage import read_json,write_json,write_jsonl
-from slopekg.model_client import ModelProfile,CompatibleVisionClient
-from slopekg.knowledge_pipeline import KnowledgePipeline
-from slopekg.knowledge_settings import KnowledgeSettings
-from slopekg.visual_pipeline import VisualPipeline,VisualSettings,consolidate,resolve_conflicts
-from slopekg.pipeline_lock import pipeline_run_guard
-from slopekg.provenance import runtime_identity
-from slopekg.knowledge_render import render_knowledge
+from slopekg.core.storage import read_json, write_json, write_jsonl
+from slopekg.models.model_client import ModelProfile, CompatibleVisionClient
+from slopekg.knowledge_scan.knowledge_pipeline import KnowledgePipeline
+from slopekg.knowledge_scan.knowledge_settings import KnowledgeSettings
+from slopekg.visual_scan.visual_pipeline import (
+    VisualPipeline,
+    VisualSettings,
+    consolidate,
+    resolve_conflicts,
+)
+from slopekg.core.pipeline_lock import pipeline_run_guard
+from slopekg.core.provenance import runtime_identity
+from slopekg.knowledge_scan.knowledge_render import render_knowledge
 
 def transactions(folder):
     return sum(max(1,len(read_json(path).get('attempts',[]))) for path in folder.glob('*.json'))

@@ -9,7 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from slopekg.fact_evaluation import evaluate_graph_facts
+from slopekg.evaluation.fact_evaluation import evaluate_graph_facts
 
 
 def main():

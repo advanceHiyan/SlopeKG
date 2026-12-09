@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from slopekg.pipeline import DemoPipeline
-from slopekg.recognition_routes import normalize_recognizer, recognition_route
+from slopekg.recognition.recognition_routes import normalize_recognizer, recognition_route
 from slopekg.server import SlopeKGHandler
 from tests.support import workspace_paths
 
@@ -24,17 +24,17 @@ class RecognitionRouteNamesTests(unittest.TestCase):
     def test_dispatch_and_default_keep_their_original_implementations(self):
         with TemporaryDirectory() as directory:
             pipeline = DemoPipeline(workspace_paths(Path(directory)))
-            with patch('slopekg.legacy_pipeline.LegacyPipeline.run', return_value={'marker': 'local'}) as basic:
+            with patch('slopekg.basic_scan.legacy_pipeline.LegacyPipeline.run', return_value={'marker': 'local'}) as basic:
                 self.assertEqual(pipeline.run()['route']['id'], 'basic')
                 self.assertEqual(pipeline.run(recognizer='legacy')['marker'], 'local')
                 self.assertEqual(basic.call_count, 2)
-            with patch('slopekg.recognition.run_visual_recognition', return_value={'marker': 'image'}) as visual:
+            with patch('slopekg.recognition.recognition.run_visual_recognition', return_value={'marker': 'image'}) as visual:
                 for value in ('visual', 'multimodal'):
                     result = pipeline.run(recognizer=value, input_pdfs=['not-read.pdf'], model_profile='not-read.json')
                     self.assertEqual(result['route']['label'], '视读 Visual')
                     self.assertEqual(result['marker'], 'image')
                 self.assertEqual(visual.call_count, 2)
-            with patch('slopekg.knowledge_service.run_knowledge_recognition', return_value={'marker': 'text'}) as knowledge:
+            with patch('slopekg.knowledge_scan.knowledge_service.run_knowledge_recognition', return_value={'marker': 'text'}) as knowledge:
                 result = pipeline.run(recognizer='knowledge', input_pdfs=['not-read.pdf'], model_profile='not-read.json')
                 self.assertEqual(result['route']['label'], '知联 Knowledge')
                 knowledge.assert_called_once()

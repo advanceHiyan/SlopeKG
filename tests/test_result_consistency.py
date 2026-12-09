@@ -9,12 +9,17 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from slopekg.exporter import export_standalone_html, export_risk_standalone_html
-from slopekg.manual import save_slope_override
-from slopekg.pipeline import DemoPipeline, graph_matches_documents, mark_cached_ocr_tasks, source_file_matches_record
-from slopekg.risk_evaluation import evaluate_risk_screening
-from slopekg.storage import write_json, write_jsonl
-from slopekg.parsers import GEOMETRY_VERSION
+from slopekg.graph.exporter import export_standalone_html, export_risk_standalone_html
+from slopekg.library.manual import save_slope_override
+from slopekg.pipeline import (
+    DemoPipeline,
+    graph_matches_documents,
+    mark_cached_ocr_tasks,
+    source_file_matches_record,
+)
+from slopekg.engineering.risk_evaluation import evaluate_risk_screening
+from slopekg.core.storage import write_json, write_jsonl
+from slopekg.basic_scan.parsers import GEOMETRY_VERSION
 from tests.support import workspace_paths, sample_graph
 from scripts import run_pipeline
 

@@ -1,7 +1,13 @@
 from copy import deepcopy
 import unittest
 
-from slopekg.risk_dataset import case_digest, label_gate, make_scenarios, quantity, validate_cases
+from slopekg.engineering.risk_dataset import (
+    case_digest,
+    label_gate,
+    make_scenarios,
+    quantity,
+    validate_cases,
+)
 
 
 def case():

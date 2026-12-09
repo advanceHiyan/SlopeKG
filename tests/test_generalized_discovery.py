@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from slopekg.extractors import extract_slope_registry, mark_station_resolution
+from slopekg.basic_scan.extractors import extract_slope_registry, mark_station_resolution
 
 
 def block(doc_id: str, page: int, block_id: str, text: str, x0: float = 10.0) -> dict:

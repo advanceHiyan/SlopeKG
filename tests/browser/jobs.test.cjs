@@ -15,7 +15,7 @@ async function jobPage(t, kind, failure, initialStatus = 'running') {
   t.after(async () => { await page.close(); assert.deepEqual(errors, []); });
   const state = { polls: 0, status: initialStatus };
   const prefix = kind === 'rules' ? '/api/rules/jobs' : '/api/pipeline/jobs';
-  const job = () => ({ id: 'sample', status: state.status, progress: state.status === 'completed' ? 100 : 10, message: 'sample', options: {}, result: {}, ...state.extra });
+  const job = () => ({ id: 'sample', status: state.status, progress: state.status === 'completed' ? 100 : 10, message: 'sample', options: kind === 'visual' ? {recognizer:'visual'} : {}, result: {}, ...state.extra });
   await page.route('**/*', async route => {
     const pathname = new URL(route.request().url()).pathname;
     if (pathname === prefix + '/latest') return route.fulfill({ json: job() });
@@ -35,7 +35,7 @@ async function jobPage(t, kind, failure, initialStatus = 'running') {
     }
     return route.fulfill({ status: 404, body: 'Not found' });
   });
-  await page.goto(`http://slopekg.test/web/${kind === 'rules' ? 'rule-sources' : 'recognition-methods'}.html`);
+  await page.goto(`http://slopekg.test/web/${kind === 'rules' ? 'rule-sources' : kind === 'visual' ? 'visual-recognition' : 'basic-recognition'}.html`);
   return { page, state };
 }
 
@@ -47,8 +47,8 @@ test('an existing PDF job disables every processing action', async t => {
 
 test('a missing PDF task stops polling and allows processing again', async t => {
   const { page } = await jobPage(t, 'pdf', 404);
-  await page.waitForFunction(() => document.querySelector('#jobStatus').textContent === '失败', null, { timeout: 5000 });
-  assert.match(await page.locator('#jobError').textContent(), /任务记录不存在/);
+  await page.waitForFunction(() => document.querySelector('#jobStatus').textContent === '已中断', null, { timeout: 5000 });
+  assert.match(await page.locator('#jobError').textContent(), /任务记录已不存在/);
   for (const id of ['rerunBtn', 'reextractBtn']) assert.equal(await page.locator('#' + id).isDisabled(), false);
 });
 
@@ -63,6 +63,7 @@ test('PDF upload sends the selected settings including zero OCR pages', async t 
     state.status = 'completed';
     return route.fulfill({ status: 201, json: { count: 1, job: { id: 'sample', status: 'completed', progress: 100, options: selected } } });
   });
+  await page.locator('.parsing-settings > summary').click();
   await page.locator('#ocrPages').fill('0');
   await page.locator('#ocrDevice').selectOption('cpu');
   await page.locator('#ocrWorkers').fill('2');
@@ -74,13 +75,12 @@ test('PDF upload sends the selected settings including zero OCR pages', async t 
   assert.deepEqual([selected.ocr_pages, selected.ocr_device, selected.ocr_workers, selected.ocr_batch_size, selected.force_ocr], [0, 'cpu', 2, 3, true]);
 });
 
-test('partial visual processing stops polling and releases basic actions', async t => {
-  const { page, state } = await jobPage(t, 'pdf', 0);
+test('partial visual processing shows saved results and stops polling', async t => {
+  const { page, state } = await jobPage(t, 'visual', 0);
   state.nextStatus = 'partial';
   state.extra = { stage: 'visual_partial', message: '部分区域未完成', options: { recognizer: 'multimodal' }, result: { summary: { facts: 5, verified_model: 2, pending: 3 } } };
   await page.waitForFunction(() => document.querySelector('#jobStatus').textContent === '部分完成');
-  assert.match(await page.locator('#jobDetails').textContent(), /待定3条/);
-  assert.equal(await page.locator('#rerunBtn').isDisabled(), false);
+  assert.match(await page.locator('#jobDetails').textContent(), /待核对 3 条/);
   const polls = state.polls;
   await page.waitForTimeout(1100);
   assert.equal(state.polls, polls);

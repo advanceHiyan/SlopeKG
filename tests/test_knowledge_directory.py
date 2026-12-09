@@ -5,12 +5,12 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from slopekg import knowledge_prompts as prompts
-from slopekg.knowledge_directory import request_directory
-from slopekg.knowledge_batching import pack_chunks,prompt_chars
-from slopekg.knowledge_document import wire_chunks
-from slopekg.knowledge_pipeline import KnowledgePipeline
-from slopekg.knowledge_settings import KnowledgeSettings
+from slopekg.knowledge_scan import knowledge_prompts as prompts
+from slopekg.knowledge_scan.knowledge_directory import request_directory
+from slopekg.knowledge_scan.knowledge_batching import pack_chunks, prompt_chars
+from slopekg.knowledge_scan.knowledge_document import wire_chunks
+from slopekg.knowledge_scan.knowledge_pipeline import KnowledgePipeline
+from slopekg.knowledge_scan.knowledge_settings import KnowledgeSettings
 from tests.test_knowledge_pipeline import document
 from tests.test_knowledge_v3 import BatchModel
 
@@ -49,7 +49,7 @@ class DirectoryTests(unittest.TestCase):
         self.assertEqual(groups[0][0]['unit_ids'],['s'])
 
     def test_small_inputs_remain_byte_identical(self):
-        from slopekg.visual_batching import compact
+        from slopekg.visual_scan.visual_batching import compact
         context=anonymous_context(2);bound,receipt=request_directory(context,20000)
         self.assertIs(bound,context)
         self.assertIsNone(receipt)

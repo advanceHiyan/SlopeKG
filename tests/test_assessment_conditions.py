@@ -2,9 +2,14 @@
 import copy
 import unittest
 
-from slopekg.assessment_agent import validate_packet, validate_submission, _json
-from slopekg.assessment_conditions import (LOW_RULE_ID, LOW_LABEL, SOURCE_SHA256,
-                                          SCREENING_RULE_IDS, get_policy)
+from slopekg.assessment.assessment_agent import validate_packet, validate_submission, _json
+from slopekg.assessment.assessment_conditions import (
+    LOW_RULE_ID,
+    LOW_LABEL,
+    SOURCE_SHA256,
+    SCREENING_RULE_IDS,
+    get_policy,
+)
 
 
 def packet():

@@ -10,7 +10,14 @@ from unittest.mock import patch
 
 import fitz
 
-from slopekg.standard_assessment.contract import CONTRACT_VERSION, VersionConflict, enumeration, fact_record, identity, number
+from slopekg.standard_assessment.contract import (
+    CONTRACT_VERSION,
+    VersionConflict,
+    enumeration,
+    fact_record,
+    identity,
+    number,
+)
 from slopekg.standard_assessment.service import StandardAssessmentService
 from slopekg.standard_assessment.workspace_cases import compose_case
 from slopekg.standard_assessment.workspace_review import save_evidence

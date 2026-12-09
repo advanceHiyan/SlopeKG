@@ -4,8 +4,13 @@ import unittest
 from unittest.mock import Mock, patch
 from openpyxl import Workbook
 
-from slopekg.inspection_history import (
-    SOURCE, build_inspection_history, history_catalog, history_interfaces, history_payload, history_source,
+from slopekg.monitoring.inspection_history import (
+    SOURCE,
+    build_inspection_history,
+    history_catalog,
+    history_interfaces,
+    history_payload,
+    history_source,
 )
 from slopekg.server import SlopeKGHandler
 from tests.support import workspace_paths

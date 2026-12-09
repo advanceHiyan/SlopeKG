@@ -3,7 +3,7 @@ from __future__ import annotations
 import unittest
 from datetime import date, timedelta
 
-from slopekg.risk import build_risk_screening
+from slopekg.engineering.risk import build_risk_screening
 
 
 def graph_with(stability: dict | None = None, *, body_type: str | None = None, props: dict | None = None) -> dict:

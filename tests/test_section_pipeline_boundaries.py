@@ -1,8 +1,8 @@
 """Exercise the public extraction/graph entry points with independent layouts."""
 import unittest
 
-from slopekg.extractors import extract_domain_candidates
-from slopekg.graph_builder import build_automatic_graph
+from slopekg.basic_scan.extractors import extract_domain_candidates
+from slopekg.graph.graph_builder import build_automatic_graph
 
 
 class SectionPipelineBoundaryTests(unittest.TestCase):

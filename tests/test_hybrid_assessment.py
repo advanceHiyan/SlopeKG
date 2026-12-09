@@ -7,8 +7,8 @@ from unittest.mock import patch
 
 import fitz
 
-from slopekg import slope_library as library
-from slopekg.hybrid_assessment import HybridAssessment, get_job
+from slopekg.library import slope_library as library
+from slopekg.assessment.hybrid_assessment import HybridAssessment, get_job
 from slopekg.standard_assessment.contract import VersionConflict
 from tests.support import workspace_paths
 
@@ -37,7 +37,7 @@ class HybridLifecycleTests(unittest.TestCase):
         self.rule = {'id': 'R1', 'revision': 1, 'title': '测试定性判据', 'kind': 'qualitative',
                      'mode': 'context', 'condition_text': '有原文', 'allowed_outputs': ['中变形可能']}
         self.addCleanup(patch.stopall)
-        patch('slopekg.assessment_rule_library.get_entry', side_effect=lambda *a: deepcopy(self.rule)).start()
+        patch('slopekg.assessment.assessment_rule_library.get_entry', side_effect=lambda *a: deepcopy(self.rule)).start()
         self.api = HybridAssessment(self.paths, runner=lambda *a, **k: {
             'status': 'completed', 'assessment': {'decision': 'abstain', 'summary': '测试缺项',
                 'support': [], 'counterevidence': [], 'missing': ['缺联动资料'], 'judgments': []}})
@@ -80,13 +80,18 @@ class HybridLifecycleTests(unittest.TestCase):
         self.assertEqual(self.api.get(case['case_id'])['case']['packet']['rules'][0]['revision'], 1)
 
     def test_low_rule_automatically_freezes_five_prerequisites_and_tracks_changes(self):
-        from slopekg.assessment_conditions import LOW_RULE_ID, LOW_LABEL, SOURCE_SHA256, SCREENING_RULE_IDS
+        from slopekg.assessment.assessment_conditions import (
+            LOW_RULE_ID,
+            LOW_LABEL,
+            SOURCE_SHA256,
+            SCREENING_RULE_IDS,
+        )
         low = {**self.rule, 'id': LOW_RULE_ID, 'revision': 2, 'allowed_outputs': [LOW_LABEL],
                'sources': [{'sha256': SOURCE_SHA256}]}
         current = {LOW_RULE_ID: low, **{rid: {**self.rule, 'id': rid, 'revision': 2,
                    'snapshot_hash': 'frozen-' + rid} for rid in SCREENING_RULE_IDS}}
         body = {**self.body, 'rule_refs': [{'id': LOW_RULE_ID, 'revision': 2}]}
-        with patch('slopekg.assessment_rule_library.get_entry', side_effect=lambda _, rid: deepcopy(current[rid])):
+        with patch('slopekg.assessment.assessment_rule_library.get_entry', side_effect=lambda _, rid: deepcopy(current[rid])):
             case = self.api.create(body)['case']
             frozen = case['packet']['rules']
             self.assertEqual([r['rule_id'] for r in frozen], [LOW_RULE_ID, *SCREENING_RULE_IDS])
@@ -98,12 +103,17 @@ class HybridLifecycleTests(unittest.TestCase):
             self.assertEqual(frozen[-1]['revision'], 2)
 
     def test_low_rule_cannot_freeze_unavailable_prerequisite(self):
-        from slopekg.assessment_conditions import LOW_RULE_ID, LOW_LABEL, SOURCE_SHA256, SCREENING_RULE_IDS
+        from slopekg.assessment.assessment_conditions import (
+            LOW_RULE_ID,
+            LOW_LABEL,
+            SOURCE_SHA256,
+            SCREENING_RULE_IDS,
+        )
         current = {LOW_RULE_ID: {**self.rule, 'id': LOW_RULE_ID, 'allowed_outputs': [LOW_LABEL],
                                 'sources': [{'sha256': SOURCE_SHA256}]},
                    **{rid: {**self.rule, 'id': rid} for rid in SCREENING_RULE_IDS}}
         current[SCREENING_RULE_IDS[-1]]['source_status'] = 'unavailable'
-        with patch('slopekg.assessment_rule_library.get_entry', side_effect=lambda _, rid: deepcopy(current[rid])):
+        with patch('slopekg.assessment.assessment_rule_library.get_entry', side_effect=lambda _, rid: deepcopy(current[rid])):
             with self.assertRaisesRegex(ValueError, '前置中高风险规则不可用'):
                 self.api.create({**self.body, 'rule_refs': [{'id': LOW_RULE_ID, 'revision': 1}]})
 
@@ -171,7 +181,7 @@ class HybridLifecycleTests(unittest.TestCase):
         self.assertEqual(revised['packet']['calculation_requests'], [])
         self.assertNotEqual(revised['packet_hash'], case['packet_hash'])
         self.assertEqual(revised['packet']['evidence'][0]['supersedes_evidence_id'], row['evidence_id'])
-        from slopekg import slope_attributes
+        from slopekg.library import slope_attributes
         record = slope_attributes.view(self.paths, self.slope['id'])['records'][0]
         self.assertEqual(record['status'], 'adopted')
         self.assertEqual(revised['packet']['evidence'][0]['attribute_record_id'], record['record_id'])
@@ -195,7 +205,7 @@ class HybridLifecycleTests(unittest.TestCase):
             self.api.supplement({**body, 'source_hash': '0' * 64})
 
     def test_rule_constants_cannot_be_overridden_and_question_keeps_exact_agent_packet(self):
-        from slopekg.assessment_agent import packet_hash
+        from slopekg.assessment.assessment_agent import packet_hash
         self.rule.update(kind='deterministic', mode='trial', method_id='stability_gb', executable=True,
                          method_parameters={'fst': 1.1})
         request = {'method_id': 'stability_gb', 'inputs': {'fs': 1, 'fst': 2},
@@ -225,7 +235,7 @@ class HybridLifecycleTests(unittest.TestCase):
             self.api.create(body)
 
     def test_case_window_never_becomes_observation_date(self):
-        from slopekg.evidence_contract import PROTOCOL_VERSION, normalize_fact_scope
+        from slopekg.assessment.evidence_contract import PROTOCOL_VERSION, normalize_fact_scope
         case = self.create()
         evidence = case['packet']['evidence'][0]
         self.assertEqual(case['packet']['protocol_version'], PROTOCOL_VERSION)
@@ -245,8 +255,8 @@ class HybridLifecycleTests(unittest.TestCase):
                 evidence['evidence_id']: {'confirmed': False, 'fact_scope': scope}}})
 
     def test_adopted_field_observation_enters_case_without_pdf(self):
-        from slopekg import slope_attributes
-        from slopekg.evidence_contract import normalize_fact_scope
+        from slopekg.library import slope_attributes
+        from slopekg.assessment.evidence_contract import normalize_fact_scope
         current = slope_attributes.view(self.paths, self.slope['id'])
         saved = slope_attributes.append_record(self.paths, {
             'slope_id': self.slope['id'], 'version': current['version'],

@@ -20,3 +20,7 @@
 .attribute-history { font-size: .9rem; }
 .attribute-empty { padding: .6rem 0; color: #52677c; }
 [data-attribute-editor] { padding-top: .5rem; }
+.attribute-tabs{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}.attribute-tabs button{padding:8px 12px;border:1px solid #cadbd4;border-radius:6px;background:white;color:#31554b;cursor:pointer}.attribute-tabs button[aria-pressed=true]{background:#e1f0e9;border-color:#0f766e;font-weight:600}
+
+.attribute-section > h4 {margin:1rem 0 .5rem;padding:.6rem .8rem;background:#eef5f2;border-left:3px solid #267b70;}
+.attribute-section > h4 small {font-weight:normal;}

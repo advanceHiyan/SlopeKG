@@ -14,8 +14,8 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
-from slopekg.source_catalog import catalog_path, digest_file, key, safe_path
-from slopekg.pipeline_lock import pipeline_run_guard
+from slopekg.library.source_catalog import catalog_path, digest_file, key, safe_path
+from slopekg.core.pipeline_lock import pipeline_run_guard
 
 SPEC = {
     'old_id': 'src_adffc0018002465c8719ab13cfea8404',

@@ -8,10 +8,14 @@ import unittest
 import fitz
 from PIL import Image, ImageDraw
 
-from slopekg.visual_contract import LAYOUT, READ, VERIFY, reading, ContractError
-from slopekg.visual_document import VisualDocument
-from slopekg.visual_geometry import contain_source_cells, recovery_bounds, image_line_cells
-from slopekg.visual_pipeline import VisualPipeline, VisualSettings
+from slopekg.visual_scan.visual_contract import LAYOUT, READ, VERIFY, reading, ContractError
+from slopekg.visual_scan.visual_document import VisualDocument
+from slopekg.visual_scan.visual_geometry import (
+    contain_source_cells,
+    recovery_bounds,
+    image_line_cells,
+)
+from slopekg.visual_scan.visual_pipeline import VisualPipeline, VisualSettings
 from tests.test_visual_pipeline import ScriptedModel, make_pdf, source_read
 
 

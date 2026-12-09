@@ -2,9 +2,9 @@
 from copy import deepcopy
 import unittest
 
-from slopekg.attribute_contract import compile_dictionary, recognition_metadata
-from slopekg.document_contract import consolidate, extract_claims
-from slopekg.document_workflow import apply_review
+from slopekg.library.attribute_contract import compile_dictionary, recognition_metadata
+from slopekg.document_scan.document_contract import consolidate, extract_claims
+from slopekg.document_scan.document_workflow import apply_review
 from tests.test_document_pipeline import block, claim, group
 
 

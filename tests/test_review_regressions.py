@@ -9,8 +9,8 @@ import unittest
 from unittest.mock import Mock, patch
 
 from slopekg import server
-from slopekg.manual import save_slope_override
-from slopekg.risk import evaluate_condition, maximum_number
+from slopekg.library.manual import save_slope_override
+from slopekg.engineering.risk import evaluate_condition, maximum_number
 from slopekg.jobs import PdfDirectoryWatcher
 from tests.support import workspace_paths
 

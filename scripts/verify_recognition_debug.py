@@ -19,9 +19,9 @@ if '--output-dir' in sys.argv:
 sys.path.insert(0, str(ROOT / 'src'))
 if len(sys.argv) > 1 and sys.argv[1] == 'before' and (OUT / 'before/source/src').is_dir():
     sys.path.insert(0, str(OUT / 'before/source/src'))
-from slopekg.knowledge_pipeline import KnowledgePipeline
-from slopekg.knowledge_settings import KnowledgeSettings
-from slopekg.storage import read_json, write_json
+from slopekg.knowledge_scan.knowledge_pipeline import KnowledgePipeline
+from slopekg.knowledge_scan.knowledge_settings import KnowledgeSettings
+from slopekg.core.storage import read_json, write_json
 
 OPEN = ROOT / 'outputs/20261101_知联目录容量修复/after/G359/knowledge'
 
@@ -78,7 +78,7 @@ def main():
             'kind': 'Fixed open G359 cached whole-input replay; not a new model or hidden evaluation'})
     # No OCR inference or model downloads: use the original saved OCR evidence.
     from unittest.mock import patch
-    with patch('slopekg.ocr.OcrRunner.run', side_effect=AssertionError('OCR inference forbidden')):
+    with patch('slopekg.basic_scan.ocr.OcrRunner.run', side_effect=AssertionError('OCR inference forbidden')):
         result = KnowledgePipeline(CacheOnly(run['model']), target, settings=settings,
             root=ROOT, parsed_dir=ROOT / 'output/demo/parsed').run([source])
     # Volatile producer/accounting/input-capture metadata is deliberately excluded.

@@ -10,13 +10,28 @@ from unittest.mock import Mock, patch
 from urllib.request import Request, ProxyHandler, build_opener
 
 from slopekg.jobs import PipelineJobManager
-from slopekg.model_client import CompatibleVisionClient, ModelProfile
+from slopekg.models.model_client import CompatibleVisionClient, ModelProfile
 from slopekg.pipeline import DemoPipeline
-from slopekg.recognition import profile_catalog, recognition_documents, recognition_payload, visual_job_options
-from slopekg.storage import write_json
-from slopekg.visual_contract import REVIEW_CHECKS, ContractError, reading, review_result, resolve_conflicts
-from slopekg.visual_pipeline import VisualPipeline, VisualSettings
-from slopekg.visual_sources import content_coverage, fact_quality_issues, related_sources
+from slopekg.recognition.recognition import (
+    profile_catalog,
+    recognition_documents,
+    recognition_payload,
+    visual_job_options,
+)
+from slopekg.core.storage import write_json
+from slopekg.visual_scan.visual_contract import (
+    REVIEW_CHECKS,
+    ContractError,
+    reading,
+    review_result,
+    resolve_conflicts,
+)
+from slopekg.visual_scan.visual_pipeline import VisualPipeline, VisualSettings
+from slopekg.visual_scan.visual_sources import (
+    content_coverage,
+    fact_quality_issues,
+    related_sources,
+)
 from tests.support import workspace_paths
 from tests.test_visual_pipeline import ScriptedModel, make_pdf, source_read
 
@@ -142,7 +157,7 @@ class RecognitionServiceTests(unittest.TestCase):
         self.assertEqual(result['processing_status'],'prepared');self.assertEqual(result['summary']['calls'],0)
 
     def test_legacy_positional_arguments_remain_compatible(self):
-        with patch('slopekg.legacy_pipeline.LegacyPipeline.run',return_value={'ok':True}) as legacy:
+        with patch('slopekg.basic_scan.legacy_pipeline.LegacyPipeline.run',return_value={'ok':True}) as legacy:
             result = DemoPipeline(self.paths).run(0,False,parse_mode='basic')
             self.assertTrue(result['ok'])
             self.assertEqual(result['route']['id'], 'basic')

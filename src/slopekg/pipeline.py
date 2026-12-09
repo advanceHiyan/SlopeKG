@@ -1,20 +1,34 @@
-"""Named entry points: 基读 Basic, 知联 Knowledge, 视读 Visual, 整读 Document."""
-from .basic_pipeline import BasicPipeline
-from .recognition_routes import normalize_recognizer, recognition_route
-from .legacy_pipeline import (LegacyPipeline, graph_matches_documents, mark_cached_ocr_tasks,
-                              source_file_matches_record, ocr_result_is_current)
-from .pipeline_lock import (PipelineAlreadyRunningError, single_pipeline_run, pipeline_run_guard,
-                            read_pipeline_lock, process_is_running)
+"""五路识别的统一入口，以及识别返回后的资料库交接。
+
+Basic 的本地实现仍来自 basic_scan/legacy_pipeline；Agent 的实现位于 DSHscan/。
+本层负责选择路线，不负责模型如何阅读原页。识别只保存任务结果，入库由用户显式触发。
+"""
+from .basic_scan.basic_pipeline import BasicPipeline
+from .recognition.recognition_routes import normalize_recognizer, recognition_route
+from .basic_scan.legacy_pipeline import (
+    LegacyPipeline,
+    graph_matches_documents,
+    mark_cached_ocr_tasks,
+    source_file_matches_record,
+    ocr_result_is_current,
+)
+from .core.pipeline_lock import (
+    PipelineAlreadyRunningError,
+    single_pipeline_run,
+    pipeline_run_guard,
+    read_pipeline_lock,
+    process_is_running,
+)
 
 
 class DemoPipeline(BasicPipeline):
-    """Dispatch Basic / Knowledge / Visual / Document; accept historical aliases."""
+    """分发 Basic / Knowledge / Visual / Document / Agent，兼容历史路线别名。"""
 
     def run(self, *args, recognizer="basic", input_pdfs=None, model_profile=None, review_profile=None,
             visual_settings=None, knowledge_settings=None, document_settings=None, agent_settings=None,
-            prepare_only=False, resume_from=None, page_selections=None, source_references=None, **options):
+            prepare_only=False, resume_from=None, page_selections=None, source_references=None, task_run_id=None, **options):
         if source_references is not None:
-            from .source_catalog import resolve
+            from .library.source_catalog import resolve
             if not input_pdfs or len(source_references) != len(input_pdfs):
                 raise ValueError('资料编号清单与任务输入不一致')
             resolved = [str(resolve(self.paths.root, ref)) for ref in source_references]
@@ -25,22 +39,16 @@ class DemoPipeline(BasicPipeline):
             model_profile=model_profile, review_profile=review_profile, visual_settings=visual_settings,
             knowledge_settings=knowledge_settings, document_settings=document_settings,
             agent_settings=agent_settings, prepare_only=prepare_only, resume_from=resume_from,
-            page_selections=page_selections, **options)
+            page_selections=page_selections, task_run_id=task_run_id, **options)
         if not prepare_only:
-            from .recognition_scope import IMAGE_POLICY
+            from .recognition.recognition_scope import IMAGE_POLICY
             result['image_policy'] = IMAGE_POLICY
-            from .slope_library import ingest
-            import sqlite3
-            try:
-                result['slope_library'] = ingest(self.paths, result, route=normalize_recognizer(recognizer))
-            except (OSError, ValueError, sqlite3.Error) as exc:
-                result['slope_library'] = {'status': 'failed', 'errors': [str(exc)],
-                    'message': '识别结果已保存，资料入库失败，可从原任务重试'}
+            result['slope_library'] = {'status': 'not_stored', 'message': '识别结果已保存，核对后可手动入库'}
         return result
 
     def _recognize(self, *args, recognizer="basic", input_pdfs=None, model_profile=None, review_profile=None,
             visual_settings=None, knowledge_settings=None, document_settings=None, agent_settings=None,
-            prepare_only=False, resume_from=None, page_selections=None, **options):
+            prepare_only=False, resume_from=None, page_selections=None, task_run_id=None, **options):
         if any(key in options for key in ('use_llm', 'llm_model')):
             raise ValueError("旧文字deep参数已移除；多模态模型请使用model_profile")
         recognizer = normalize_recognizer(recognizer)
@@ -57,16 +65,16 @@ class DemoPipeline(BasicPipeline):
         if recognizer == 'agent':
             if any(v is not None for v in (visual_settings,knowledge_settings,document_settings,review_profile)):
                 raise ValueError('自主 Agent 不能混用其他路线或复核模型设置')
-            from .agent_service import run_agent_recognition
+            from .DSHscan.service import run_agent_recognition
             return {**run_agent_recognition(self.paths,input_pdfs=input_pdfs,model_profile=model_profile,
-                agent_settings=agent_settings,prepare_only=prepare_only,progress_callback=options.get('progress_callback'),
+                agent_settings=agent_settings,prepare_only=prepare_only,progress_callback=options.get('progress_callback'),task_run_id=task_run_id,
                 resume_from=resume_from,page_selections=page_selections),
                 'route':recognition_route('agent').payload()}
         if agent_settings is not None:raise ValueError('自主设置需要选择自主 Agent')
         if recognizer == 'document':
             if visual_settings is not None or knowledge_settings is not None:
                 raise ValueError('整读 Document 不能混用其他路线设置')
-            from .document_service import run_document_recognition
+            from .document_scan.document_service import run_document_recognition
             return {**run_document_recognition(self.paths,input_pdfs=input_pdfs,model_profile=model_profile,
                 review_profile=review_profile,document_settings=document_settings,prepare_only=prepare_only,
                 progress_callback=options.get('progress_callback')),'route':recognition_route('document').payload()}
@@ -89,12 +97,12 @@ class DemoPipeline(BasicPipeline):
 
     def run_knowledge(self, **options):
         """知联 Knowledge: document-wide discovery, ownership and reorganization."""
-        from .knowledge_service import run_knowledge_recognition
+        from .knowledge_scan.knowledge_service import run_knowledge_recognition
         return {**run_knowledge_recognition(self.paths, **options),
                 'route': recognition_route('knowledge').payload()}
 
     def run_visual(self, **options):
         """视读 Visual: source-page images, regions, reading and verification."""
-        from .recognition import run_visual_recognition
+        from .recognition.recognition import run_visual_recognition
         return {**run_visual_recognition(self.paths, **options),
                 'route': recognition_route('visual').payload()}

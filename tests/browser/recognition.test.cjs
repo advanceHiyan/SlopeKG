@@ -44,7 +44,7 @@ async function workspace(t) {
     }
     return route.fulfill({status:404,body:'not found'});
   });
-  await page.goto('http://slopekg.test/web/recognition-methods.html');
+  await page.goto('http://slopekg.test/web/visual-recognition.html');
   await page.locator('#recognitionFiles input').waitFor();
   return {page,requests,state};
 }
@@ -85,7 +85,9 @@ test('candidate results preserve units, page links and untrusted source text',as
   await row.locator('summary').click();assert.match(await row.textContent(),/<script>source<\/script>/);
   await page.locator('#recognitionStatusFilter').selectOption('pending');
   await page.waitForFunction(()=>document.querySelector('#recognitionRows').textContent.includes('墙体') && !document.querySelector('#recognitionRows').textContent.includes('材料X'));
-  assert.match(await page.locator('#recognitionResultNote').textContent(),/不是人工准确率/);
+  assert.match(await page.locator('#recognitionResultNote').textContent(),/待人工核对/);
+  await page.getByRole('button',{name:'结果状态说明',exact:true}).click();
+  await page.getByRole('tooltip').getByText(/仍需人工核对/).waitFor();
 });
 
 test('workbench stays usable at narrow widths and exports a visual QA screenshot',async t=>{

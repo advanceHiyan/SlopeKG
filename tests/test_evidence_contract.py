@@ -6,9 +6,13 @@ model or an engineering risk label.
 from copy import deepcopy
 import unittest
 
-from slopekg.assessment_agent import validate_packet, validate_submission
-from slopekg.evidence_contract import (PROTOCOL_VERSION, check_reference_scope,
-                                       normalize_fact_scope, validate_fact_scope)
+from slopekg.assessment.assessment_agent import validate_packet, validate_submission
+from slopekg.assessment.evidence_contract import (
+    PROTOCOL_VERSION,
+    check_reference_scope,
+    normalize_fact_scope,
+    validate_fact_scope,
+)
 from tests.test_assessment_agent import packet as old_packet, answer as old_answer
 from tests.test_assessment_agent import add_calculation
 from tests.test_assessment_conditions import packet as low_packet, answer as low_answer, condition

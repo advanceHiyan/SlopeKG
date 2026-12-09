@@ -10,8 +10,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from slopekg.extractors import extract_domain_candidates
-from slopekg.storage import read_json, read_jsonl, write_json
+from slopekg.basic_scan.extractors import extract_domain_candidates
+from slopekg.core.storage import read_json, read_jsonl, write_json
 
 
 def evaluate(records, cases):

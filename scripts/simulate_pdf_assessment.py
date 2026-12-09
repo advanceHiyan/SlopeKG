@@ -38,9 +38,9 @@ def prepare():
  c.save();save(OUT/'预冻结清单.json',{'pdf_sha256':sha(PDF),'expectations_sha256':sha(OUT/'识别前锁定的预期.json'),'source_pdf':str(PDF.relative_to(ROOT)),'synthetic':True})
  print('prepared',PDF,flush=True)
 def recognize():
- from slopekg.knowledge_pipeline import KnowledgePipeline
- from slopekg.knowledge_settings import KnowledgeSettings
- from slopekg.model_client import CompatibleVisionClient,ModelProfile
+ from slopekg.knowledge_scan.knowledge_pipeline import KnowledgePipeline
+ from slopekg.knowledge_scan.knowledge_settings import KnowledgeSettings
+ from slopekg.models.model_client import CompatibleVisionClient, ModelProfile
  profile=ModelProfile.load(ROOT/'config/models/deepseek-knowledge.json')
  assert profile.max_output_tokens==393216
  pipeline=KnowledgePipeline(CompatibleVisionClient(profile,ROOT),WORK/'knowledge',
@@ -51,7 +51,13 @@ def recognize():
 def assess():
  from slopekg.config import PATHS
  from slopekg.standard_assessment import StandardAssessmentService
- from slopekg.standard_assessment.contract import CONTRACT_VERSION,enumeration,number,fact_record,identity
+ from slopekg.standard_assessment.contract import (
+     CONTRACT_VERSION,
+     enumeration,
+     number,
+     fact_record,
+     identity,
+ )
  run=load(WORK/'knowledge/run.json');expected=load(OUT/'识别前锁定的预期.json')['cases']
  service=StandardAssessmentService(replace(PATHS,output_dir=WORK))
  results=[];bridge=[]

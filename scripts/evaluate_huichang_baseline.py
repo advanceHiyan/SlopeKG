@@ -4,7 +4,7 @@ import argparse
 from pathlib import Path
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from slopekg.monitoring_baseline import build_baseline_experiment, export_baseline_report
+from slopekg.monitoring.monitoring_baseline import build_baseline_experiment, export_baseline_report
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)

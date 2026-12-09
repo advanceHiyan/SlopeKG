@@ -6,9 +6,9 @@ import unittest
 from unittest.mock import patch
 import fitz
 
-from slopekg import slope_library as lib
-from slopekg.agent_gateway import dump
-from slopekg.agent_pipeline import validate_outputs
+from slopekg.library import slope_library as lib
+from slopekg.DSHscan.gateway import dump
+from slopekg.DSHscan.pipeline import validate_outputs
 from slopekg.pipeline import DemoPipeline
 from tests.support import workspace_paths
 
@@ -37,8 +37,7 @@ class SlopeLibraryTests(unittest.TestCase):
 
     def test_rerun_and_refresh_do_not_duplicate_or_depend_on_assessment(self):
         run = self.run_data()
-        with patch('slopekg.standard_assessment.agent_bridge.validate_submission', side_effect=AssertionError('No assessment')):
-            a=lib.ingest(self.paths,run);b=lib.ingest(self.paths,run)
+        a=lib.ingest(self.paths,run);b=lib.ingest(self.paths,run)
         self.assertEqual(a['snapshots'], b['snapshots'])
         catalog=lib.catalog(self.paths)
         self.assertEqual(len(catalog['slopes']), 0)
@@ -124,22 +123,23 @@ class SlopeLibraryTests(unittest.TestCase):
         image=lib.figure_image(self.paths,receipt['snapshots'][0]['id'],0)
         self.assertTrue(image.startswith(b'\x89PNG'))
 
-    def test_dispatch_stores_partial_results_and_prepare_does_not_store(self):
+    def test_dispatch_requires_explicit_intake_and_prepare_does_not_store(self):
         run=self.run_data();run['processing_status']='partial'
         pipeline=DemoPipeline(self.paths)
         with patch.object(pipeline,'_recognize',side_effect=lambda *a, **k: deepcopy(run)):
-            self.assertEqual(pipeline.run(recognizer='agent')['slope_library']['status'],'stored')
+            self.assertEqual(pipeline.run(recognizer='agent')['slope_library']['status'],'not_stored')
+            self.assertFalse((self.paths.output_dir/'slope-library/library.sqlite3').exists())
             self.assertNotIn('slope_library',pipeline.run(recognizer='agent',prepare_only=True))
 
     def test_basic_recognition_does_not_execute_or_overwrite_risk_assessment(self):
         self.run_data()
         risk=self.paths.output_dir/'risk/screening.json'
         dump(risk,{'historical_result':'keep'})
-        with (patch('slopekg.legacy_pipeline.assess_graph',side_effect=AssertionError('No assessment')),
-              patch('slopekg.legacy_pipeline.export_risk_standalone_html',side_effect=AssertionError('No risk export'))):
+        with (patch('slopekg.basic_scan.legacy_pipeline.assess_graph',side_effect=AssertionError('No assessment')),
+              patch('slopekg.basic_scan.legacy_pipeline.export_risk_standalone_html',side_effect=AssertionError('No risk export'))):
             result=DemoPipeline(self.paths).run(ocr_pages=0)
         self.assertEqual(result['assessment_status'],'not_requested')
-        self.assertEqual(result['slope_library']['status'],'stored')
+        self.assertEqual(result['slope_library']['status'],'not_stored')
         self.assertIn('keep',risk.read_text(encoding='utf-8'))
 
     def test_new_agent_delivery_needs_no_assessment_and_accepts_archived_only_page(self):

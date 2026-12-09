@@ -1,7 +1,7 @@
-import asyncio,tempfile,unittest
+import asyncio, tempfile, unittest
 from pathlib import Path
 from tests.test_knowledge_ownership import fixture,ReviewModel
-from slopekg.knowledge_pipeline import KnowledgePipeline
+from slopekg.knowledge_scan.knowledge_pipeline import KnowledgePipeline
 
 class OwnerDedupTests(unittest.TestCase):
     def test_existing_identical_concrete_assertion_links_topic_without_new_request(self):

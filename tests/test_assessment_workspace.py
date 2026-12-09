@@ -11,10 +11,16 @@ import fitz
 
 from slopekg.config import PATHS
 from slopekg.server import SlopeKGHandler
-from slopekg.standard_assessment.contract import CONTRACT_VERSION, VersionConflict, enumeration, fact_record, number
+from slopekg.standard_assessment.contract import (
+    CONTRACT_VERSION,
+    VersionConflict,
+    enumeration,
+    fact_record,
+    number,
+)
 from slopekg.standard_assessment.service import StandardAssessmentService
 from slopekg.standard_assessment.workspace import AssessmentWorkspace
-from slopekg.storage import write_json
+from slopekg.core.storage import write_json
 from tests.support import sample_graph, workspace_paths
 
 

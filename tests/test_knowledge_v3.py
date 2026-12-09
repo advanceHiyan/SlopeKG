@@ -10,13 +10,17 @@ from unittest.mock import patch
 
 import fitz
 
-from slopekg import knowledge_prompts as prompts
-from slopekg.knowledge_document import prepare_document
-from slopekg.knowledge_composition import prepare_bindings, gate_ownership, concrete_subject
-from slopekg.knowledge_pipeline import KnowledgePipeline
-from slopekg.knowledge_settings import KnowledgeSettings, VERSION
-from slopekg.parsers import PdfParser
-from slopekg.storage import read_json, write_json
+from slopekg.knowledge_scan import knowledge_prompts as prompts
+from slopekg.knowledge_scan.knowledge_document import prepare_document
+from slopekg.knowledge_scan.knowledge_composition import (
+    prepare_bindings,
+    gate_ownership,
+    concrete_subject,
+)
+from slopekg.knowledge_scan.knowledge_pipeline import KnowledgePipeline
+from slopekg.knowledge_scan.knowledge_settings import KnowledgeSettings, VERSION
+from slopekg.basic_scan.parsers import PdfParser
+from slopekg.core.storage import read_json, write_json
 from tests.test_knowledge_pipeline import KnowledgeModel, document
 from tests.test_knowledge_ownership import fixture
 
@@ -234,7 +238,7 @@ class KnowledgeSourceReuseTests(unittest.TestCase):
                 'page': 2, 'text': 'Archive Sample C retained for 12 months.', 'source_sha256': task['source_sha256'],
                 'confidence': .98, 'bbox': [20, 20, 300, 60], 'bbox_coordinate_space': 'image_pixels'}]
             cache = root / 'parsed.json'; write_json(cache, parsed)
-            with patch('slopekg.knowledge_document.PdfParser.parse', side_effect=AssertionError('must reuse')):
+            with patch('slopekg.knowledge_scan.knowledge_document.PdfParser.parse', side_effect=AssertionError('must reuse')):
                 doc = prepare_document(pdf, KnowledgeSettings(), parsed_dir=cache)
             self.assertEqual(doc['source_adapter'], 'basic_cache')
             self.assertEqual(doc['source_inventory']['ocr_rows_reused'], 1)

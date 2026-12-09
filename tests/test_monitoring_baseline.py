@@ -6,8 +6,15 @@ import unittest
 from unittest.mock import Mock, patch
 from urllib.parse import urlparse
 
-from slopekg.monitoring_baseline import evaluate_component, build_baseline_experiment, baseline_payload, experiment_dir, baseline_interfaces, export_baseline_report
-from slopekg.monitoring import build_huichang_pilot, PILOT_FILES
+from slopekg.monitoring.monitoring_baseline import (
+    evaluate_component,
+    build_baseline_experiment,
+    baseline_payload,
+    experiment_dir,
+    baseline_interfaces,
+    export_baseline_report,
+)
+from slopekg.monitoring.monitoring import build_huichang_pilot, PILOT_FILES
 from slopekg.server import SlopeKGHandler
 from tests.support import workspace_paths
 from tests.test_monitoring import write_sample
@@ -119,7 +126,7 @@ class PublishedBaselineTests(unittest.TestCase):
     def test_modified_report_is_rejected_and_failed_run_keeps_active_pointer(self):
         build_baseline_experiment(self.paths)
         pointer = (experiment_dir(self.paths) / 'catalog.json').read_bytes()
-        with patch('slopekg.monitoring_baseline.evaluate_component', side_effect=RuntimeError('failed')):
+        with patch('slopekg.monitoring.monitoring_baseline.evaluate_component', side_effect=RuntimeError('failed')):
             with self.assertRaises(RuntimeError):
                 build_baseline_experiment(self.paths)
         self.assertEqual((experiment_dir(self.paths) / 'catalog.json').read_bytes(), pointer)
@@ -151,7 +158,7 @@ class PublishedBaselineTests(unittest.TestCase):
         for name in ('pages.css', 'monitoring.css', 'api.js', 'monitoring-baseline.html', 'monitoring-baseline.js'):
             shutil.copyfile(Path(__file__).resolve().parents[1] / 'web' / name, self.paths.web_dir / name)
         destination = self.paths.output_dir / 'report.html'
-        with patch('slopekg.monitoring_baseline.baseline_payload', return_value=report):
+        with patch('slopekg.monitoring.monitoring_baseline.baseline_payload', return_value=report):
             export_baseline_report(destination, self.paths)
         content = destination.read_text(encoding='utf-8')
         self.assertIn('window.BASELINE_OFFLINE=', content)

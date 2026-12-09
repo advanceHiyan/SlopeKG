@@ -26,6 +26,43 @@ function completed() {
   return { result_id: 'result1', status: 'completed', created_at: '2026-11-25', assessment: { summary: '存在发展迹象 <script>evil()</script>', judgments: [{ rule_id: 'r1', revision: 1, label: '待核查迹象', reason: '有后缘裂缝记录' }], support: [{ evidence_id: 'e1', quote: evidence.quote, reason: '直接记录' }], counterevidence: [], missing: ['缺少前后对照'] }, calculations: [] };
 }
 async function waitFor(fn) { for (let i = 0; i < 200; i++) { if (fn()) return; await sleep(8); } throw new Error('未观察到预期页面状态'); }
+
+test('deleted assessment link recovers without showing internal IDs or restoring a job', async t => {
+  const ui = setup(t, 'slope-assessment.html', '?hybrid_case=c1&hybrid_job=job1&editing=1&slope_id=s1', req =>
+    req.operation === 'hybrid-case' ? {statusCode:404,payload:{error:"'c1'"}} : undefined);
+  await waitFor(() => ui.find('#haNotice')?.textContent.includes('已删除或不存在'));
+  const params = new URL(ui.window.location.href).searchParams;
+  for (const key of ['hybrid_case','hybrid_job','editing']) assert.equal(params.has(key), false);
+  assert.equal(params.get('slope_id'), 's1');
+  assert.equal(ui.find('#haSlope').disabled, false);
+  assert.equal(ui.requests.some(req => req.operation === 'hybrid-job'), false);
+});
+
+test('deleting the current assessment resets in place and permits a new selection', async t => {
+  const ui = setup(t, 'slope-assessment.html', '?hybrid_case=c1');
+  await waitFor(() => ui.find('#haCase')?.textContent.includes('原页已核') && !ui.find('#haSlope').disabled);
+  const event = new ui.window.CustomEvent('record-deleted', {detail:{kind:'assessment',id:'c1'},cancelable:true});
+  ui.document.dispatchEvent(event);
+  assert.equal(event.defaultPrevented, true);
+  assert.equal(ui.find('#haCase').textContent, '');
+  assert.match(ui.find('#haNotice').textContent, /评估已删除/);
+  assert.equal(new URL(ui.window.location.href).searchParams.has('hybrid_case'), false);
+  ui.set('#haSlope', 's1');
+  await waitFor(() => ui.find('#haCreateForm') && !ui.find('#haSlope').disabled);
+});
+
+test('late assessment response cannot restore a deleted assessment', async t => {
+  let finish;
+  const ui = setup(t, 'slope-assessment.html', '?hybrid_case=c1', req =>
+    req.operation === 'hybrid-case' ? new Promise(resolve => {finish=resolve;}) : undefined);
+  await waitFor(() => !!finish);
+  ui.document.dispatchEvent(new ui.window.CustomEvent('record-deleted', {detail:{kind:'assessment',id:'c1'},cancelable:true}));
+  finish(caseData());
+  await sleep(20);
+  assert.equal(ui.find('#haCase').textContent, '');
+  assert.equal(new URL(ui.window.location.href).searchParams.has('hybrid_case'), false);
+  assert.equal(ui.find('#haSlope').disabled, false);
+});
 function setup(t, page, suffix = '', custom = () => undefined, storage = {}) {
   const faults = [], requests = [], console = new VirtualConsole();
   console.on('jsdomError', error => faults.push(error.message));

@@ -7,11 +7,17 @@ import io
 import unittest
 from unittest.mock import Mock, patch
 
-from slopekg.recognition_debug import debug_catalog, debug_records, debug_call, debug_source, DENIED_HASHES
-from slopekg.knowledge_settings import KnowledgeSettings
-from slopekg.model_client import CompatibleVisionClient, ModelError, ModelProfile
-from slopekg.visual_runtime import VisualRuntime
-from slopekg.storage import write_json, write_jsonl, read_json
+from slopekg.debug.recognition_debug import (
+    debug_catalog,
+    debug_records,
+    debug_call,
+    debug_source,
+    DENIED_HASHES,
+)
+from slopekg.knowledge_scan.knowledge_settings import KnowledgeSettings
+from slopekg.models.model_client import CompatibleVisionClient, ModelError, ModelProfile
+from slopekg.visual_scan.visual_runtime import VisualRuntime
+from slopekg.core.storage import write_json, write_jsonl, read_json
 from slopekg.server import SlopeKGHandler
 from tests.support import workspace_paths
 
@@ -104,6 +110,7 @@ class DebugReadTests(unittest.TestCase):
 
     def test_http_dispatch_returns_errors_without_falling_back_to_static_files(self):
         handler = object.__new__(SlopeKGHandler)
+        handler.command = 'GET'
         handler.path = '/api/recognition-debug?route=knowledge&document=doc&limit=999'
         handler.write_json = Mock()
         with patch('slopekg.server.PATHS', self.paths):
@@ -163,7 +170,7 @@ class ExchangeCaptureTests(unittest.TestCase):
                 root=Path(temp);model=self.model({},[]);model.transport=None
                 opener=Mock();opener.open.return_value=io.BytesIO(body.encode('utf-8'))
                 runtime=VisualRuntime(model,model,root,KnowledgeSettings(record_model_inputs=True))
-                with patch('slopekg.model_client.urllib.request.build_opener',return_value=opener), patch.object(model,'_key',return_value='NEVER_LOG_THIS_SECRET'):
+                with patch('slopekg.models.model_client.urllib.request.build_opener',return_value=opener), patch.object(model,'_key',return_value='NEVER_LOG_THIS_SECRET'):
                     if body.startswith('invalid'):
                         with self.assertRaises(ModelError):runtime.ask('http','prompt',{},[],lambda value:value)
                     else:

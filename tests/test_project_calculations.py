@@ -4,7 +4,7 @@ import json
 import math
 import unittest
 
-from slopekg.assessment_calculations import calculate, methods
+from slopekg.assessment.assessment_calculations import calculate, methods
 
 
 CIRCULAR = "circular_project_20261127"

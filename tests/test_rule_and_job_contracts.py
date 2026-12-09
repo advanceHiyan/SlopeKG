@@ -7,11 +7,16 @@ import unittest
 from unittest.mock import Mock, patch
 
 from slopekg.jobs import PipelineJobManager, PdfDirectoryWatcher
-from slopekg.manual import apply_slope_overrides, normalize_rule_value, save_manual_rule, save_slope_override
-from slopekg.queries import document_inventory
-from slopekg.risk import evaluate_condition
+from slopekg.library.manual import (
+    apply_slope_overrides,
+    normalize_rule_value,
+    save_manual_rule,
+    save_slope_override,
+)
+from slopekg.graph.queries import document_inventory
+from slopekg.engineering.risk import evaluate_condition
 from slopekg.server import SlopeKGHandler
-from slopekg.storage import write_json
+from slopekg.core.storage import write_json
 from tests.support import workspace_paths, sample_graph
 
 

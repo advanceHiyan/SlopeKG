@@ -9,12 +9,22 @@ from pathlib import Path
 import uuid
 
 from .adapters import PilotAdapter, clean, knowledge_candidates, sha
-from .contract import (ADAPTER_VERSION, CONTRACT_VERSION, VersionConflict, applicability,
-                       encoded, enumeration, fact_record, identity, literal, validate_fact)
+from .contract import (
+    ADAPTER_VERSION,
+    CONTRACT_VERSION,
+    VersionConflict,
+    applicability,
+    encoded,
+    enumeration,
+    fact_record,
+    identity,
+    literal,
+    validate_fact,
+)
 from .rules import coefficient_axis, load_rules, table15, table17
 from .store import AssessmentStore
 from .workflow import AssessmentWorkflow
-from ..provenance import source_revision
+from ..core.provenance import source_revision
 
 PACKAGE_LOADED_REVISION=source_revision(Path(__file__).parent)
 
@@ -330,7 +340,7 @@ class StandardAssessmentService(AssessmentWorkflow):
                 for cid in fact['evidence_refs']:
                     ctx = contexts.get(cid) or self.store.get('evidence_context',cid,db)
                     ctx.setdefault('requested_fact_ids',[]).append(fid)
-                    from ..source_catalog import resolve
+                    from ..library.source_catalog import resolve
                     path = resolve(self.paths.root, ctx, must_exist=False)
                     ctx['snapshot_matches_current_source'] = path.is_file() and sha(path)==ctx['source_sha256']
                     contexts[cid] = ctx

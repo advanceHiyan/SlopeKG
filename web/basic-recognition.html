@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>基读识别 - SlopeKG</title><link rel="stylesheet" href="./pages.css"><link rel="stylesheet" href="./recognition.css"><link rel="stylesheet" href="./navigation.css"></head>
+<body class="portal-body"><header class="site-header"></header><main class="page-main">
+<nav class="method-nav" aria-label="识别方法"></nav><div class="page-heading"><h1>基读识别<span data-help="基读说明">在本地提取 PDF 文字、表格和扫描页，不调用大模型。解析结果会更新图谱。</span></h1><button id="refreshBtn" class="button secondary" type="button">刷新</button></div>
+<details open class="local-records" data-record-kinds="task" data-record-route="basic"><summary>识别任务</summary><div data-record-list role="region" aria-label="识别任务">正在读取…</div></details>
+      <section class="grid ingest-layout" id="basicMethod">
+        <div class="card">
+          <h2>上传资料</h2>
+          <div id="dropZone" class="pdf-drop-zone" tabindex="0" role="button" aria-label="选择或拖入PDF文件">
+            <strong>拖入PDF，或点击选择文件</strong>
+            <span>支持多文件；单个文件不超过256 MB，本次请求不超过512 MB</span>
+            <input id="pdfInput" type="file" accept="application/pdf,.pdf" multiple hidden />
+          </div>
+          <div id="selectedFiles" class="selected-files"><div class="detail-empty">尚未选择文件。</div></div>
+          <button id="uploadOnlyBtn" class="button" type="button" disabled>上传并基读更新</button>
+          <details class="parsing-settings"><summary>解析设置</summary>
+          <div class="ingest-options">
+            <label><span>本次最多执行 OCR 页数<span data-help="OCR 页数">设为 0 时只整理文字和待识别页面，不执行 OCR。</span></span><input id="ocrPages" type="number" min="0" max="1000" value="1000" /></label>
+            <label><span>OCR计算设备</span><select id="ocrDevice"><option value="auto">自动（GPU优先）</option><option value="gpu">仅GPU</option><option value="cpu">仅CPU</option></select></label>
+            <label><span>页面渲染并发</span><input id="ocrWorkers" type="number" min="1" max="16" value="4" /></label>
+            <label><span>GPU 批量页数<span data-help="批量页数">设为 0 时自动选择：CPU 逐页处理，GPU 每批处理 4 页。</span></span><input id="ocrBatchSize" type="number" min="0" max="32" value="0" /></label>
+            <label class="check-option"><input id="forceOcr" type="checkbox" /><span>重新执行已处理过的OCR任务</span></label>
+          </div>
+
+          <div class="action-row"><button id="rerunBtn" class="button ghost" type="button">基读全部资料</button><button id="reextractBtn" class="button ghost" type="button">基于现有文本重新抽取</button></div>
+
+          </details>
+        </div>
+
+        <aside class="card job-card">
+          <div class="card-title-row"><h2>处理任务</h2><span id="jobStatus" class="badge">暂无任务</span></div>
+          <div class="job-progress-head"><strong id="jobPercent">0%</strong><span id="jobStage">等待开始</span></div>
+          <div class="job-progress-track" role="progressbar" aria-label="PDF处理进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="jobProgressBar"></span></div>
+          <p id="jobMessage" class="job-message">选择 PDF 后点击“上传并基读更新”。</p>
+          <details><summary>处理详情</summary><div id="jobDetails" class="detail-list compact"><div class="detail-row"><small>说明</small>任务在后台运行，离开本页面不会中断。</div></div></details>
+          <div id="jobError" class="notice error" hidden></div>
+        </aside>
+      </section>
+
+      <section class="card" style="margin-top:16px">
+        <div class="card-title-row"><div><h2>PDF资料与解析状态</h2></div><span id="documentSummary" class="badge">加载中</span></div>
+        <div class="table-wrap"><table class="data-table document-table"><thead><tr><th>文件</th><th>大小</th><th>类型 / 页数</th><th>逐页策略</th><th>抽取产物</th><th>状态</th></tr></thead><tbody id="documentRows"><tr><td colspan="6">加载中…</td></tr></tbody></table></div>
+      </section>
+    <p id="artifactVersion" class="notice" aria-live="polite">正在核对成果版本…</p></main><script src="./navigation.js"></script><script src="./api.js"></script><script src="./recognition-job.js"></script><script src="./basic-recognition.js"></script><script src="./deletion.js"></script><script src="./record-actions.js"></script></body></html>

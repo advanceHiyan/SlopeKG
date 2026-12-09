@@ -1,9 +1,9 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>识别调试工作台 - SlopeKG</title><link rel="stylesheet" href="./pages.css?v=20261102-nav3"><link rel="stylesheet" href="./recognition-debug.css?v=20261109-ui1"><link rel="stylesheet" href="./navigation.css?v=20261109-ui1"></head>
-<body class="portal-body"><header class="site-header"><div class="site-header-inner"><a class="site-brand" href="./index.html">SlopeKG<small>识别过程与原始证据</small></a><nav class="site-nav"><a class="nav-debug active" href="./recognition-debug.html">识别调试</a><a href="./recognition-methods.html">识别方法</a><a href="./graph.html">正式图谱</a></nav></div></header>
+<body class="portal-body"><header class="site-header"><div class="site-header-inner"><a class="site-brand" href="./index.html">SlopeKG<small>识别过程与原始证据</small></a><nav class="site-nav"><a class="nav-debug active" href="./recognition-debug.html">识别调试</a><a href="./pdf-ingestion.html">识别任务</a><a href="./graph.html">正式图谱</a></nav></div></header>
 <main class="page-main debug-main">
-<div class="page-heading"><div><p class="eyebrow">开发工具</p><h1>识别过程检查</h1><p>从一页原件追到一条候选，逐步检查文字、证据、模型输入输出和校验分支。</p></div><button id="refresh" class="button secondary">刷新记录</button></div>
+<div class="page-heading"><div><p class="eyebrow">开发工具</p><h1>识别过程检查</h1></div><button id="refresh" class="button secondary">刷新记录</button></div>
 <p id="error" class="notice error" role="alert" hidden></p>
 <details class="method-section method-explanation"><summary>识别方法说明</summary>
 <div class="method-cards" id="methodCards">
@@ -76,4 +76,4 @@
 </dialog>
 <dialog id="callDialog"><div class="dialog-heading"><div><p class="eyebrow">MODEL EXCHANGE</p><h2>大模型完整输入输出</h2></div><button id="closeCall" class="button ghost">关闭</button></div><p id="callNotes" class="notice"></p><div class="debug-actions"><button id="downloadCall" class="button">下载本次完整输入输出</button><button id="copyCall" class="button ghost">复制完整JSON</button></div><div id="callBody"></div></dialog>
 <div id="toast" role="status" hidden></div>
-<script src="./navigation.js?v=20261109-ui1"></script><script src="./api.js?v=20261102"></script><script src="./recognition-debug.js?v=20261109-ui1"></script><script src="./document-debug.js?v=20261109-ui1"></script><script src="./recognition-debug-tests.js?v=20261109-ui1"></script><script src="./recognition-assessment-link.js?v=20261102-1"></script></body></html>
+<script src="./navigation.js?v=20261109-ui1"></script><script src="./api.js?v=20261102"></script><script src="./recognition-debug.js?v=20261109-ui1"></script><script src="./document-debug.js?v=20261109-ui1"></script><script src="./recognition-debug-tests.js?v=20261109-ui1"></script><script src="./recognition-library-link.js?v=20261102-1"></script></body></html>

@@ -5,8 +5,8 @@ from unittest.mock import Mock, patch
 
 from slopekg.jobs import PipelineJobManager, PdfDirectoryWatcher
 from slopekg.pipeline import DemoPipeline
-from slopekg.storage import read_jsonl, write_jsonl
-from slopekg.parsers import GEOMETRY_VERSION
+from slopekg.core.storage import read_jsonl, write_jsonl
+from slopekg.basic_scan.parsers import GEOMETRY_VERSION
 from tests.support import workspace_paths
 
 

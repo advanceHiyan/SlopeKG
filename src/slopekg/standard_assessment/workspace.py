@@ -8,14 +8,21 @@ import re
 from urllib.parse import urlencode
 from uuid import uuid4
 
-from ..storage import read_json
+from ..core.storage import read_json
 from .adapters import PilotAdapter
 from .contract import CONTRACT_VERSION, VersionConflict, identity
 from .service import StandardAssessmentService
 from .workspace_cases import SCENARIO_LABELS, compose_case, scenario_key, supported_case
 from .workspace_sources import (
-    ORIGIN_DATABASES, allowed_origin, archived_origin, document_names, legacy_url,
-    origin_service, read_origin, source_subject, verified_context_pdf,
+    ORIGIN_DATABASES,
+    allowed_origin,
+    archived_origin,
+    document_names,
+    legacy_url,
+    origin_service,
+    read_origin,
+    source_subject,
+    verified_context_pdf,
 )
 
 

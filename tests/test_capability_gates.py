@@ -1,5 +1,9 @@
 import unittest
-from slopekg.risk import formal_risk_gate, stability_calculation_readiness, build_risk_screening
+from slopekg.engineering.risk import (
+    formal_risk_gate,
+    stability_calculation_readiness,
+    build_risk_screening,
+)
 
 
 class CapabilityGateTests(unittest.TestCase):

@@ -1,49 +1,33 @@
 (function(){
   'use strict';
-  const {getJson,requestJson,escapeHtml:e}=window.SlopeKGApi,el=id=>document.getElementById(id);
-  const query=new URLSearchParams(location.search),base='/api/assessment-debug/',version='slopekg.standard-assessment/0.3.0-review';
+  const {getJson,escapeHtml:e}=window.SlopeKGApi,el=id=>document.getElementById(id);
+  const query=new URLSearchParams(location.search),base='/api/assessment-debug/';
   let context={route:query.get('route')||'knowledge',run_id:query.get('run')||'live',document:query.get('document')||''};
   let workspaceMode=query.get('workspace')==='main'?'main':'debug';
-  let data=null,catalog=null,stage=query.get('stage')||'source',offset=Math.max(0,Number(query.get('offset'))||0),busy=false,generation=0,pageGeneration=0,caseGeneration=0,pagination=null;
+  let data=null,stage=query.get('stage')||'source',offset=Math.max(0,Number(query.get('offset'))||0),busy=false,generation=0,pageGeneration=0,caseGeneration=0,pagination=null;
   if(['25','50','100'].includes(query.get('limit')))el('flowLimit').value=query.get('limit');
   const variableLabels={development:'发育程度',harm:'危害程度',assessment_basis:'灾情/险情',threatened_people:'受威胁人数',potential_loss_wan:'潜在经济损失',direct_loss_wan:'直接经济损失',deaths:'死亡人数',observations:'观察记录',geological_context:'地质环境'};
   const states={ready_for_review:'已有候选等级，待人工复核',needs_evidence:'关键依据尚未齐',needs_resolution:'存在冲突或多个可能结果，等待处理',invalid_request:'当前对象不适用滑坡现状评估',reviewed:'已有人工复核记录'};
   function status(text){el('flowStatus').textContent=text;}
   function error(err){el('flowError').hidden=!err;el('flowError').textContent=err?.message||String(err||'');}
-  function buttons(){el('flowPrepare').disabled=busy||!catalog;el('flowJudge').disabled=busy||!data?.case.hazard_type_supported||!data?.selected_result?.is_current;if(pagination){el('flowPrevious').disabled=busy||pagination.previous;el('flowNext').disabled=busy||pagination.next;}}
-  async function action(fn){if(busy)return;busy=true;document.querySelectorAll('button').forEach(b=>b.disabled=true);error();try{await fn();}catch(err){error(err);status('操作未完成，已保存记录不受影响。');}finally{busy=false;document.querySelectorAll('button').forEach(b=>b.disabled=false);buttons();}}
+  function buttons(){if(pagination){el('flowPrevious').disabled=busy||pagination.previous;el('flowNext').disabled=busy||pagination.next;}}
+
   const pretty=v=>JSON.stringify(v,null,2);
   function value(v){if(v==null)return '未知';if(v.kind==='enum')return v.label;if(v.kind==='number')return v.value+' '+({person:'人','10k_CNY':'万元','1':''}[v.unit]??v.unit);if(v.kind==='interval')return `${v.lower??'…'}～${v.upper??'…'} ${v.unit==='person'?'人':v.unit}`;return v.text??pretty(v);}
   function recognitionLink(targetStage='facts',page){if(context.route==='agent')return './pdf-ingestion.html?'+new URLSearchParams({run:data?.case.recognition_lineage?.agent_run_id||context.run_id,tab:targetStage==='calls'?'calls':targetStage==='tools'?'trace':'results',stage:targetStage==='pages'&&!page?'coverage':'facts',document:context.document||'',...(page?{page:String(page),evidence:'1'}:{})});const q=new URLSearchParams({route:context.route,run:context.run_id,document:context.document,stage:targetStage});if(data)q.set('assessment_case',data.case.case_id);if(page)q.set('page',page);return './recognition-debug.html?'+q;}
-  function showAgentScope(){if(context.route!=='agent')return;const s=catalog?.subjects.find(s=>s.id===el('flowSubject').value);el('flowDate').innerHTML=`<option value="${e(s?.time?.start||'')}">${e(s?.time?.raw||'来源时期待Agent整理')}</option>`;el('flowScenario').innerHTML=`<option value="${e(s?.scenario?.code||'unspecified')}">${e(s?.scenario?.raw||'来源工况待Agent整理')}</option>`;}
-  async function loadCatalog(){
-    if(!context.document)return;
-    catalog=await getJson(base+'catalog?'+new URLSearchParams(context));
-    el('sourceName').textContent=catalog.source_name+' · '+(window.SlopeKGNav.methodLabels[context.route]||context.route)+' · 识别快照 '+catalog.recognition_run_hash.slice(0,12);
-    el('flowSubject').innerHTML=catalog.subjects.map(s=>`<option value="${e(s.id)}">${e(s.label)}${s.supported?'':'（保留资料，不强套滑坡表）'}</option>`).join('');
-    el('flowDate').innerHTML='<option value="">时期尚未明确，保留待核</option>'+catalog.dates.map(d=>`<option value="${e(d)}">${e(d)}</option>`).join('');
-    if(catalog.dates.length===1)el('flowDate').value=catalog.dates[0];
-    el('flowPrepare').disabled=false;
-    const agent=context.route==='agent';el('flowDate').disabled=agent;el('flowScenario').disabled=agent;
-    el('flowPrepare').textContent=agent?'接收 Agent 数据并查看预评估':'衔接识别，执行预评估';
-    if(agent)showAgentScope();
-    el('linkedCases').innerHTML=catalog.linked_cases.map(c=>`<a href="?${e(new URLSearchParams({case:c.case_id,...(window.SlopeKGNav.returnTo?{return_to:window.SlopeKGNav.returnTo}:{})}))}">${e(c.subject_label)} · ${e(c.scope.time.raw)} · ${e(c.scope.scenario.raw)} · 第${c.resolution_version}版${c.same_recognition_snapshot?'':'（同PDF的另一识别快照）'}</a>`).join('');
-    el('recognitionBack').href=window.SlopeKGNav.returnTo||recognitionLink('facts');
-  }
-  function args(){return {contract_version:version,...(workspaceMode==='debug'?{workspace:'debug'}:{}),case_id:data.case.case_id,expected_resolution_version:data.case.resolution_version};}
   async function loadCase(id,resultId){
     const caseToken=++caseGeneration;
     const params=new URLSearchParams({case_id:id,workspace:workspaceMode,...(resultId?{result_id:resultId}:{})});
     const previousSource=JSON.stringify(context),next=await getJson(base+'flow?'+params);if(caseToken!==caseGeneration)return;data=next;const lineage=data.case.recognition_lineage;context=lineage?.source_context||{};
-    if(previousSource!==JSON.stringify(context)){catalog=null;pageGeneration++;const image=el('flowPageImage');if(image.dataset.blob)URL.revokeObjectURL(image.dataset.blob);image.hidden=true;el('flowPageInRecognition').hidden=true;el('flowPageStatus').textContent='来源快照已变化，请重新定位本次证据原页。';}
+    if(previousSource!==JSON.stringify(context)){pageGeneration++;const image=el('flowPageImage');if(image.dataset.blob)URL.revokeObjectURL(image.dataset.blob);image.hidden=true;el('flowPageInRecognition').hidden=true;el('flowPageStatus').textContent='来源快照已变化，请重新定位本次证据原页。';}
     buttons();
     const r=data.selected_result,grade=r?.table17_result?.grade;
     el('flowWorkspace').hidden=false;el('flowGrade').textContent=grade?grade+'（待复核格值）':r?.table17_result?.possible_grades?.length?'保留多个可能等级，尚未唯一确定':'尚未形成危险性等级';
     el('flowSummary').textContent=`${lineage?.subject_label||data.case.target_ref} · ${r?.assessment_scope?.time?.raw||data.case.scope.time.raw} · ${states[r?.workflow_status]||r?.workflow_status||'尚未计算'} · 所看结果第${r?.resolution_version??'…'}版（案例当前第${data.case.resolution_version}版）`;
     el('flowLineage').textContent=pretty({识别历史:lineage||'本既有案例尚未绑定识别历史，未补造上游记录',评估案例:id,工作区:workspaceMode,所看结果:r?.result_id,规则版本:r?.rule_version,输入快照:r?.input_snapshot_hash});
     el('flowRecognition').hidden=!lineage;if(lineage){el('flowRecognition').href=window.SlopeKGNav.returnTo||recognitionLink('facts');el('recognitionBack').href=el('flowRecognition').href;}
-    el('flowStart').hidden=!lineage;el('flowOriginalPdf').closest('.flow-original').hidden=!lineage;
-    if(!lineage)el('sourceName').textContent='此既有评估尚未绑定识别历史；已保存的评估来源、规则计算、模型建议与复核版本仍可查看。';
+    el('flowOriginalPdf').closest('.flow-original').hidden=!lineage;
+
     el('flowRisk').href=window.SlopeKGNav.withReturn('./risk.html#case='+encodeURIComponent(id)+(workspaceMode==='debug'?'&workspace=debug':''));
     el('flowDossier').href = window.SlopeKGNav.withReturn('./slope-assessment.html?' + new URLSearchParams({source_workspace:workspaceMode,source_case:id}));
     el('flowExport').href=base+'export?case_id='+encodeURIComponent(id)+'&workspace='+workspaceMode;
@@ -96,15 +80,11 @@
     const params=new URLSearchParams({route:context.route,run:context.run_id,document:context.document,page:number});
     try{const response=await fetch('/api/recognition-debug/page.png?'+params);if(!response.ok)throw Error('原页读取失败（'+response.status+'）');const blob=await response.blob();if(token!==pageGeneration)return;const image=el('flowPageImage'),old=image.dataset.blob;image.src=URL.createObjectURL(blob);image.dataset.blob=image.src;if(old)URL.revokeObjectURL(old);image.hidden=false;el('flowPage').value=number;el('flowOriginalPdf').href=el('flowOriginalPdf').href.split('#')[0]+'#page='+number;el('flowPageInRecognition').hidden=false;el('flowPageInRecognition').href=recognitionLink('pages',number);el('flowPageStatus').textContent='PDF物理第'+number+'页 · 来源历史 '+data.case.recognition_lineage.history_id;image.scrollIntoView({block:'nearest'});}catch(err){if(token===pageGeneration){el('flowPageStatus').textContent=err.message;error(err);}}
   }
-  async function syncCaseCatalog(){if(data.case.recognition_lineage){await loadCatalog();el('flowSubject').value=data.case.recognition_lineage.subject_id;if(context.route==='agent')showAgentScope();else{el('flowDate').value=data.case.scope.time.start||'';el('flowScenario').value=data.case.scope.scenario.code;}}}
-  el('flowSubject').onchange=showAgentScope;
-  el('flowStart').onsubmit=ev=>{ev.preventDefault();action(async()=>{workspaceMode='debug';status('正在保存识别快照、整理输入并执行国标查表…');const result=await requestJson(base+'prepare',{method:'POST',body:{...context,subject_id:el('flowSubject').value,assessment_date:el('flowDate').value,scenario:el('flowScenario').value,expected_recognition_hash:catalog.recognition_run_hash}});await loadCase(result.case.case_id);await syncCaseCatalog();});};
-  el('flowJudge').onclick=()=>action(async()=>{if(!data.selected_result?.is_current)throw Error('请先切换到当前评估结果版本。');if(!el('flowAllowModel').checked)throw Error('请先允许发送相关证据片段；只查看过程无需授权。');status('正在运行单模型发育建议，保留支持、反证和弃答结果…');await requestJson('/api/standard-assessment/judge',{method:'POST',body:{...args(),allow_model:true}});await loadCase(data.case.case_id);await requestJson('/api/standard-assessment/evaluate',{method:'POST',body:args()});await loadCase(data.case.case_id);stage='judgment';offset=0;await loadCase(data.case.case_id);});
   el('flowSteps').onclick=ev=>{const b=ev.target.closest('[data-stage]');if(b){stage=b.dataset.stage;offset=0;loadCase(data.case.case_id,data.selected_result?.result_id).catch(error);}};
   el('flowRecords').onclick=ev=>{const b=ev.target.closest('[data-page]');if(b)showPage(Number(b.dataset.page));};
   el('flowVersion').onchange=()=>{offset=0;loadCase(data.case.case_id,el('flowVersion').value).catch(error);};
   el('flowLimit').onchange=()=>{offset=0;loadRows().catch(error);};
   el('flowPrevious').onclick=()=>{offset=Math.max(0,offset-Number(el('flowLimit').value));loadRows().catch(error);};el('flowNext').onclick=()=>{offset+=Number(el('flowLimit').value);loadRows().catch(error);};
   el('flowShowPage').onclick=()=>showPage(Number(el('flowPage').value));
-  (async()=>{try{if(query.get('case')){await loadCase(query.get('case'),query.get('result_id'));await syncCaseCatalog();}else if(context.document){el('assessmentSetup').open=true;await loadCatalog();status('来源已核对。选择已有对象和适用范围后，将自动整理输入并查表。');}}catch(err){error(err);status('读取失败，请检查识别快照是否完整。');}})();
+  (async()=>{try{if(query.get('case'))await loadCase(query.get('case'),query.get('result_id'));else status('请选择已保存的评估记录。');}catch(err){error(err);status('记录读取失败。');}})();
 })();

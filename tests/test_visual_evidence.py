@@ -4,9 +4,20 @@ import copy
 import tempfile
 import unittest
 
-from slopekg.visual_contract import reading, ContractError
-from slopekg.visual_evidence import canonical, field_parts_error, field_is_supported, align_quote
-from slopekg.visual_pipeline import VisualPipeline, VisualSettings, literal_supported, source_contains, verification_batches
+from slopekg.visual_scan.visual_contract import reading, ContractError
+from slopekg.visual_scan.visual_evidence import (
+    canonical,
+    field_parts_error,
+    field_is_supported,
+    align_quote,
+)
+from slopekg.visual_scan.visual_pipeline import (
+    VisualPipeline,
+    VisualSettings,
+    literal_supported,
+    source_contains,
+    verification_batches,
+)
 from tests.test_visual_pipeline import ScriptedModel, make_pdf, source_read
 
 

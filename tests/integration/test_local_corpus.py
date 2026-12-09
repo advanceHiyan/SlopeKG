@@ -2,10 +2,10 @@
 from __future__ import annotations
 import unittest
 from slopekg.config import PATHS
-from slopekg.storage import read_json, read_jsonl
-from slopekg.extractors import extract_domain_candidates
-from slopekg.graph_builder import build_automatic_graph
-from slopekg.schema import build_completeness
+from slopekg.core.storage import read_json, read_jsonl
+from slopekg.basic_scan.extractors import extract_domain_candidates
+from slopekg.graph.graph_builder import build_automatic_graph
+from slopekg.graph.schema import build_completeness
 from scripts.evaluate_engineering_extraction import evaluate
 from scripts.evaluate_page_extraction import evaluate as evaluate_pages
 

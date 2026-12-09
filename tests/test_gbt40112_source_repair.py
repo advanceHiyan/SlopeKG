@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from scripts import repair_gbt40112_source as repair
-from slopekg.source_catalog import add_alias, catalog_path, digest_file, register, resolve
+from slopekg.library.source_catalog import add_alias, catalog_path, digest_file, register, resolve
 
 
 class GbtSourceRepairTests(unittest.TestCase):

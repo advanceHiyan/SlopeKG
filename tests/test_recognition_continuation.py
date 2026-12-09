@@ -1,5 +1,5 @@
 """Continuation preserves source identity and never schedules read pages again."""
-import copy,importlib.util
+import copy, importlib.util
 from pathlib import Path
 import unittest
 from unittest.mock import patch

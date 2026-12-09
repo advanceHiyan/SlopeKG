@@ -10,8 +10,8 @@ import unittest
 from PIL import Image
 
 from slopekg.config import PATHS
-from slopekg.graph_builder import attach_visual_assets
-from slopekg.multimodal import build_multimodal_outputs, describe_asset, validate_asset
+from slopekg.graph.graph_builder import attach_visual_assets
+from slopekg.graph.multimodal import build_multimodal_outputs, describe_asset, validate_asset
 from slopekg.pipeline import DemoPipeline
 
 

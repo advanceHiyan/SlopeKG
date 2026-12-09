@@ -1,3 +1,9 @@
+"""Demo HTTP 入口：托管 web/，分发识别、资料库和研判接口。
+
+业务实现分别在 DSHscan/service、library/slope_library_http、
+assessment/hybrid_assessment_http 等
+模块中；这里主要处理请求边界、路由和响应。启动服务不代表启动模型识别。
+"""
 from __future__ import annotations
 
 import argparse
@@ -17,12 +23,12 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-from . import queries
+from .graph import queries
 from .jobs import PipelineJobManager, PdfDirectoryWatcher, automatic_basic_options
 from .config import PATHS
-from .llm import DEFAULT_DEEPSEEK_MODEL
-from .exporter import export_risk_standalone_html, export_standalone_html
-from .manual import (
+from .models.llm import DEFAULT_DEEPSEEK_MODEL
+from .graph.exporter import export_risk_standalone_html, export_standalone_html
+from .library.manual import (
     delete_manual_rule,
     delete_slope_override,
     manual_schema,
@@ -30,22 +36,43 @@ from .manual import (
     save_slope_override,
     slope_override_record,
 )
-from .multimodal import multimodal_contract
-from .monitoring import (
-    export_monitoring_report, monitoring_graph, monitoring_interfaces,
-    observation_payload, public_catalog, replay_payload, source_file,
+from .graph.multimodal import multimodal_contract
+from .monitoring.monitoring import (
+    export_monitoring_report,
+    monitoring_graph,
+    monitoring_interfaces,
+    observation_payload,
+    public_catalog,
+    replay_payload,
+    source_file,
 )
-from .inspection_history import HISTORY_INTERFACES, public_history_catalog, history_payload, history_source, history_interfaces
-from .monitoring_baseline import baseline_payload, baseline_interfaces
+from .monitoring.inspection_history import (
+    HISTORY_INTERFACES,
+    public_history_catalog,
+    history_payload,
+    history_source,
+    history_interfaces,
+)
+from .monitoring.monitoring_baseline import baseline_payload, baseline_interfaces
 from .pipeline import DemoPipeline
-from .recognition_routes import normalize_recognizer
-from .recognition import visual_job_options, profile_catalog, recognition_documents, recognition_payload
-from .knowledge_service import knowledge_job_options, knowledge_payload
-from .document_service import document_job_options, document_payload
-from .agent_service import agent_job_options, agent_payload, agent_artifact
-from .rule_extraction import RuleExtractionPipeline
-from .schema import INTERFACES, attribute_dictionary_payload, interface_payload, schema_payload
-from .storage import ensure_dir, read_json
+from .recognition.recognition_routes import normalize_recognizer
+from .recognition.recognition import (
+    visual_job_options,
+    profile_catalog,
+    recognition_documents,
+    recognition_payload,
+)
+from .knowledge_scan.knowledge_service import knowledge_job_options, knowledge_payload
+from .document_scan.document_service import document_job_options, document_payload
+from .DSHscan.service import agent_job_options, agent_payload, agent_artifact
+from .assessment.rule_extraction import RuleExtractionPipeline
+from .graph.schema import (
+    INTERFACES,
+    attribute_dictionary_payload,
+    interface_payload,
+    schema_payload,
+)
+from .core.storage import ensure_dir, read_json
 
 
 MAX_UPLOAD_REQUEST_BYTES = 512 * 1024 * 1024
@@ -94,7 +121,7 @@ def safe_static_path(request_path: str, root: Path = PATHS.root) -> Path:
     except ValueError:
         return root / DENIED_STATIC_PATH
     if public_prefix == '/data/rawPDF/':
-        from .source_catalog import resolve
+        from .library.source_catalog import resolve
         try:
             candidate = resolve(root, decoded.lstrip('/'), must_exist=False)
             candidate.relative_to(public_root)
@@ -257,7 +284,7 @@ def parse_pdf_uploads(content_type: str, raw: bytes) -> list[tuple[str, bytes]]:
 PIPELINE = DemoPipeline()
 JOB_MANAGER = PipelineJobManager(PIPELINE)
 RULE_PIPELINE = RuleExtractionPipeline()
-RULE_JOB_MANAGER = PipelineJobManager(RULE_PIPELINE, completion_message="候选规则库、公式库和证据链已生成")
+RULE_JOB_MANAGER = PipelineJobManager(RULE_PIPELINE, completion_message="候选规则库、公式库和证据链已生成", namespace='rules')
 
 
 PDF_WATCHER = PdfDirectoryWatcher(JOB_MANAGER)
@@ -279,6 +306,8 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
 
     def do_GET(self) -> None:  # noqa: N802
         parsed = urlparse(self.path)
+        from .library.deletion_http import route as deletion_route
+        if deletion_route(self,parsed,PATHS):return
         if parsed.path == "/":
             self.send_response(HTTPStatus.FOUND)
             self.send_header("Location", "/web/index.html")
@@ -311,15 +340,26 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
         if not self.request_origin_allowed():
             self.write_json({"error": "cross-origin request denied"}, status=HTTPStatus.FORBIDDEN)
             return
+        from .library.deletion import guard, check_writes, error_response
+        from .library.deletion_http import route as deletion_route
+        parsed=urlparse(self.path)
+        if deletion_route(self,parsed,PATHS):return
+        try:
+            with guard(PATHS):
+                check_writes(PATHS)
+                return self._dispatch_post()
+        except (OSError,ValueError) as exc:
+            self.write_json(error_response(exc),status=409)
+
+    def _dispatch_post(self):
         parsed = urlparse(self.path)
         if parsed.path.startswith('/api/recognition-debug/'):
-            from .debug_workspace_http import post_workspace_route
+            from .debug.debug_workspace_http import post_workspace_route
             if post_workspace_route(self, parsed, PATHS):
                 return
         for handler in (
             self._hybrid_assessment,
             self._post_assessment_workspace,
-            self._post_assessment_debug,
             self._post_standard_assessment,
             self._slope_library,
             self._dossier_recognition,
@@ -347,7 +387,7 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
         self.write_json(state)
 
     def _hybrid_assessment(self, parsed: Any) -> bool:
-        from .hybrid_assessment_http import route
+        from .assessment.hybrid_assessment_http import route
         return route(self, parsed, PATHS)
 
     def _get_assessment_workspace(self, parsed: Any) -> bool:
@@ -362,9 +402,6 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
         from .standard_assessment.debug_http import get_route
         return get_route(self,parsed,PATHS)
 
-    def _post_assessment_debug(self, parsed: Any) -> bool:
-        from .standard_assessment.debug_http import post_route
-        return post_route(self,parsed,PATHS)
 
     def _get_standard_assessment(self, parsed: Any) -> bool:
         from .standard_assessment.http import get_route
@@ -376,11 +413,11 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
 
     def _get_pipeline(self, parsed: Any) -> bool:
         if parsed.path == '/api/health':
-            from .service_runtime import service_health
+            from .core.service_runtime import service_health
             self.write_json(service_health(PATHS))
             return True
         if parsed.path.startswith('/api/recognition-debug'):
-            from .recognition_debug import get_debug_route
+            from .debug.recognition_debug import get_debug_route
             return get_debug_route(self, parsed, PATHS)
         if parsed.path == '/api/agent-recognition/artifact':
             try:
@@ -404,7 +441,7 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
             return True
         if parsed.path == '/api/agent-recognition/corrections':
             try:
-                from .agent_review import review_state
+                from .DSHscan.review import review_state
                 query=parse_qs(parsed.query)
                 self.write_json(review_state(PATHS,query.get('run',[''])[0]))
             except (OSError,ValueError,KeyError,TypeError) as exc:
@@ -420,7 +457,7 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
             return True
         if parsed.path in {'/api/agent-recognition/runs','/api/agent-recognition/workspace'}:
             try:
-                from .agent_service import agent_runs,agent_workspace
+                from .DSHscan.service import agent_runs, agent_workspace
                 query=parse_qs(parsed.query)
                 self.write_json(agent_runs(PATHS) if parsed.path.endswith('/runs') else agent_workspace(PATHS,
                     run_id=query.get('run',[''])[0],offset=int(query.get('offset',['-1'])[0]),
@@ -444,6 +481,26 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
                     limit=int(query.get('limit', ['50'])[0])))
             except (ValueError, TypeError) as exc:
                 self.write_json({'error': str(exc)}, status=HTTPStatus.BAD_REQUEST)
+            return True
+        if parsed.path == '/api/recognition/documents/preview':
+            from .library.source_catalog import safe_path
+            from .library.slope_library import render_pdf_page
+            try:
+                query = parse_qs(parsed.query)
+                source = safe_path(PATHS.root, query.get('source', [''])[0])
+                if not source.is_relative_to(PATHS.raw_dir.resolve()) or source.suffix.lower() != '.pdf':
+                    raise ValueError('原文路径不在资料目录内')
+                content, pages = render_pdf_page(source, int(query.get('page', ['1'])[0]))
+                self.send_response(200)
+                self.send_header('Content-Type', 'image/png')
+                self.send_header('X-PDF-Pages', str(pages))
+                self.send_header('Content-Length', str(len(content)))
+                self.send_header('X-Content-Type-Options', 'nosniff')
+                self.end_headers(); self.wfile.write(content)
+            except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
+                pass
+            except (ValueError, TypeError, OSError) as exc:
+                self.write_json({'error': str(exc)}, status=400)
             return True
         if parsed.path in {'/api/recognition','/api/recognition/profiles','/api/recognition/documents'}:
             try:
@@ -601,13 +658,13 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
         return False
 
     def _slope_library(self, parsed: Any) -> bool:
-        from .slope_library_http import route
+        from .library.slope_library_http import route
         return route(self, parsed, PATHS)
 
     def _dossier_recognition(self, parsed: Any) -> bool:
         if parsed.path != "/api/dossier-recognition":
             return False
-        from . import dossier_recognition
+        from .library import dossier_recognition
 
         try:
             if self.command == "GET":
@@ -777,22 +834,22 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
     def _post_pipeline(self, parsed: Any) -> bool:
         if parsed.path == '/api/agent-recognition/corrections':
             try:
-                from .agent_review import save_review
+                from .DSHscan.review import save_review
                 self.write_json(save_review(PATHS, self.read_json_body()))
             except (OSError,ValueError,KeyError,TypeError) as exc:
                 self.write_json({'error':str(exc)}, status=HTTPStatus.BAD_REQUEST)
             return True
-        if parsed.path == '/api/agent-recognition/assessment':
+        if parsed.path == '/api/agent-recognition/store':
             try:
-                from .agent_service import intake_assessments
+                from .DSHscan.service import store_reviewed_results
                 body=self.read_json_body()
                 if not isinstance(body,dict):raise ValueError('请求必须为对象')
-                self.write_json(intake_assessments(PATHS,str(body.get('run_id','')),body.get('candidate_revision')))
+                self.write_json(store_reviewed_results(PATHS,str(body.get('run_id','')),body.get('candidate_revision')))
             except (OSError,ValueError,TypeError) as exc:self.write_json({'error':str(exc)},status=HTTPStatus.BAD_REQUEST)
             return True
         if parsed.path == '/api/agent-recognition/stop':
             try:
-                from .agent_service import stop_agent
+                from .DSHscan.service import stop_agent
                 self.write_json(stop_agent(PATHS,str(self.read_json_body().get('run_id',''))))
             except (OSError,ValueError,TypeError) as exc:self.write_json({'error':str(exc)},status=HTTPStatus.BAD_REQUEST)
             return True
@@ -826,7 +883,7 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
                     "page_selection": body.get("page_selection"),
                 }
                 if options["page_selection"] is not None:
-                    from .rule_extraction import validate_page_selection
+                    from .assessment.rule_extraction import validate_page_selection
                     validate_page_selection(RULE_PIPELINE.catalog_documents(), options["page_selection"])
                 job, created = RULE_JOB_MANAGER.start(options, trigger="rule_extraction")
             except (TypeError, ValueError) as exc:
@@ -999,7 +1056,7 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
             self.write_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
             return
         ensure_dir(PATHS.raw_dir)
-        from .source_catalog import register, automatic_basic_enabled
+        from .library.source_catalog import register, automatic_basic_enabled
         saved = []
         for file_name, data in pending:
             destination = save_pdf_upload(PATHS.raw_dir, file_name, data)
@@ -1130,6 +1187,14 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
 def run_server(host: str = "127.0.0.1", port: int = 8765) -> None:
     httpd = ThreadingHTTPServer((host, port), SlopeKGHandler)
     try:
+        from .library.deletion import recover as recover_deletions
+        for pending in recover_deletions(PATHS):
+            print('Data cleanup:',pending['status'])
+        from .core.task_state import reconcile_all
+        reconcile_all(PATHS)
+        from .DSHscan.cache import recover
+        for pending in recover(PATHS.output_dir):
+            print('Agent temporary cache cleanup:', pending)
         PDF_WATCHER.start()
         print(f"SlopeKG demo server: http://{host}:{port}/web/index.html")
         httpd.serve_forever()

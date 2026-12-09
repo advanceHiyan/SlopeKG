@@ -1,3 +1,8 @@
+/* scripts/agent_sdk：DSHscan 的 Node SDK 适配与受控阅读工具，不是业务资料目录。
+ * 本入口接收 Python 冻结的启动协议；workspace 保存本次输入和成果，control_dir
+ * 保存会话配置、事件与回执。模型配置来自 config，经 Python 网关转发请求；
+ * web 页面通过后端读取这些记录。目录改名不应改变既有任务及产物路径。
+ */
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {createRequire} from 'node:module';
@@ -22,11 +27,16 @@ const patch=[
   {id:'llm-deepseek',config:{apiKeyEnv:'DEEPSEEK_API_KEY',baseURL:spec.gateway_url,
     thinking:'enabled',reasoningEffort:spec.reasoning_effort,maxTokens:spec.max_tokens,
     defaultContextWindow:1000000,streamIdleTimeoutMs:600000,models:[model],
-    maxInlineRequestImageBytes:167772160,maxRequestFilesBytes:167772160,maxImagesPerRequest:1000}},
+    maxInlineRequestImageBytes:20*1024*1024,maxRequestFilesBytes:128*1024*1024,maxImagesPerRequest:600,
+    fileExpiresAfterSeconds:3600,fileRefreshMarginSeconds:300}},
   {id:'agent-spine',config:{includeHarnessIdentity:false,includeRuntimeContext:false,
     persona:spec.system_prompt,workspaceContext:false,skills:{enabled:false},toolBash:false,toolJobs:false,
     maxParallelToolCalls:4}},
-  {insert:[{id:'slopekg-attachments',name:'@deepseek-ai/dsh-attachment-local',config:{dshHome:spec.dsh_home,
+  {insert:[{id:'token-meter',name:'@deepseek-ai/dsh-token-meter'},
+    {id:'compaction-basic',name:'@deepseek-ai/dsh-compaction-basic',config:{
+      maxTokens:spec.max_tokens,thresholdRatio:(1000000-spec.max_tokens-32000)/1000000,retainRatio:0.16}},
+    {id:'slopekg-context-guard',name:new URL('./context_guard.mjs',import.meta.url).href},
+    {id:'slopekg-attachments',name:'@deepseek-ai/dsh-attachment-local',config:{dshHome:spec.dsh_home,
     normalizedImageMaxPixels:8000000,normalizedImageMaxBytes:8388608}},
     {id:'slopekg-document-tools',name:pathToFileURL(plugin).href}]},
 ];
@@ -43,8 +53,8 @@ Object.assign(childEnv,{DSH_HOME:spec.dsh_home,HOME:spec.user_home,USERPROFILE:s
   DEEPSEEK_API_KEY:process.env.SLOPEKG_GATEWAY_TOKEN,DEEPSEEK_BASE_URL:spec.gateway_url,
   DSH_MAX_TOKENS_AS_SUCCESS:'false',SLOPEKG_DSH_MODULES:spec.modules,
   SLOPEKG_AGENT_WORKSPACE:spec.workspace,SLOPEKG_AGENT_TOOL_AUDIT:path.join(spec.control_dir,'tool_calls.jsonl'),
-  SLOPEKG_ASSESSMENT_PYTHON:spec.assessment_python,
-  SLOPEKG_ASSESSMENT_PREVIEW_SCRIPT:spec.assessment_preview_script});
+  SLOPEKG_RECOGNITION_PYTHON:spec.recognition_python,
+  SLOPEKG_DELIVERY_CHECK_SCRIPT:spec.delivery_check_script});
 for(const dir of [childEnv.APPDATA,childEnv.LOCALAPPDATA,childEnv.TEMP,childEnv.XDG_CONFIG_HOME,childEnv.XDG_CACHE_HOME])
   await fs.mkdir(dir,{recursive:true});
 const harness=new DeepSeekHarness({profile:'sdk-minimal',patches:[patchPath],

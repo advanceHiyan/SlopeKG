@@ -1,10 +1,15 @@
 import unittest
 
-from slopekg.engineering import extract_engineering_tables
-from slopekg.extractors import extract_section_values, station_section_segments, extract_section_facts, extract_structural_planes
-from slopekg.graph_builder import build_automatic_graph, stability_scenario_key
-from slopekg.stability import normalize_stability_identity, eligible_whole_slope
-from slopekg.schema import RELATION_TYPES
+from slopekg.engineering.engineering import extract_engineering_tables
+from slopekg.basic_scan.extractors import (
+    extract_section_values,
+    station_section_segments,
+    extract_section_facts,
+    extract_structural_planes,
+)
+from slopekg.graph.graph_builder import build_automatic_graph, stability_scenario_key
+from slopekg.engineering.stability import normalize_stability_identity, eligible_whole_slope
+from slopekg.graph.schema import RELATION_TYPES
 
 
 class ScopeIdentityTests(unittest.TestCase):

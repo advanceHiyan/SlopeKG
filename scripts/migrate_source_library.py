@@ -6,10 +6,17 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
-from slopekg.source_catalog import register, relocate, digest_file, safe_path, basic_id, add_alias
-from slopekg.parsers import doc_id_for
-from slopekg.storage import write_json, read_json
-from slopekg.pipeline_lock import pipeline_run_guard
+from slopekg.library.source_catalog import (
+    register,
+    relocate,
+    digest_file,
+    safe_path,
+    basic_id,
+    add_alias,
+)
+from slopekg.basic_scan.parsers import doc_id_for
+from slopekg.core.storage import write_json, read_json
+from slopekg.core.pipeline_lock import pipeline_run_guard
 
 REPORT = ROOT / '.private/migrations/20261124_sources'
 PLAN = REPORT / 'migration.json'

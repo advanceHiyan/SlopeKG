@@ -23,7 +23,7 @@
     <div class="page-heading">
       <div>
         <h1>滑坡现状危险性评估</h1>
-        <p>使用已有资料，按 GB/T 40112—2021 整理证据、辅助判断和查表，交由人工复核。</p>
+
       </div>
       <span class="badge pending">国标评估 · 待人工复核</span>
     </div>
@@ -34,7 +34,7 @@
         <label>资料时期<select id="assessmentPeriod"><option value="report">报告调查状态</option><option value="event2016">2016年雨季历史事件（仅适用来源）</option></select></label>
         <button class="button" id="assessmentRun" type="submit">开始评估</button>
       </form>
-      <p class="section-subtitle">系统先采用已有结论、查找相关资料；缺发育程度时，将相关原句发送到项目配置的 DeepSeek 服务，对照国标提出建议。你只需复核关键判断。</p>
+      <p class="section-subtitle">缺少发育程度判断时，会将相关原文发送至项目配置的 DeepSeek 接口。生成的建议需人工复核。</p>
       <p id="assessmentStatus" role="status" aria-live="polite">选择对象开始。结果会注明资料时期、证据和待复核事项。</p>
       <p><a href="./assessment-debug.html">查看PDF到风险评估的完整过程</a> · 从<a href="./recognition-debug.html">识别调试</a>选择记录，可绑定同一次识别快照。</p>
     </section>
@@ -44,7 +44,7 @@
     <section class="card export-card" style="margin-bottom:16px">
       <div>
         <h2>导出风险研判离线版</h2>
-        <p class="section-subtitle">生成可单独发送的单文件 HTML，内含筛查结果、原文证据、缺失数据与交互筛选，无需部署环境。</p>
+        <p data-help="离线报告怎么用">报告包含结果、原文依据和缺失资料，可直接在浏览器打开。</p>
         <p id="riskExportStatus" class="form-help">文件名可自定义；系统自动补充 .html 后缀。</p>
       </div>
       <div class="export-controls">

@@ -1,7 +1,7 @@
 import copy
 import unittest
 
-from slopekg.fact_evaluation import equivalent, evaluate_graph_facts
+from slopekg.evaluation.fact_evaluation import equivalent, evaluate_graph_facts
 
 
 class FactEvaluationTests(unittest.TestCase):

@@ -8,8 +8,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from slopekg import assessment_rule_library as library
-from slopekg import assessment_rule_updates as updates
+from slopekg.assessment import assessment_rule_library as library
+from slopekg.assessment import assessment_rule_updates as updates
 from slopekg.config import PATHS
 from slopekg.standard_assessment.contract import VersionConflict
 
@@ -166,7 +166,7 @@ class RuleUpdateTests(unittest.TestCase):
         item = self.package["items"][0]
         item.update(rule_id="PROJECT-DEFORMATION-LOW-GAP", expected_revision=0, expected_snapshot_hash=None)
         item["entry"]["allowed_outputs"] = ["低风险—蠕变变形"]
-        with patch("slopekg.assessment_agent.SUPPORTED_CONDITION_POLICY_VERSION", "not-ready"):
+        with patch("slopekg.assessment.assessment_agent.SUPPORTED_CONDITION_POLICY_VERSION", "not-ready"):
             report = updates.apply_update(self.paths, self.package)
         self.assertEqual(report["counts"]["blocked"], 1)
         self.assertFalse(library._manual_file(self.paths).exists())

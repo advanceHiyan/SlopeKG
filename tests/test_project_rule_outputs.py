@@ -4,9 +4,9 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from slopekg import assessment_rule_library as library
-from slopekg.assessment_agent import packet_hash, validate_packet, validate_submission
-from slopekg.assessment_calculations import calculate, methods, PROJECT_METHODS
+from slopekg.assessment import assessment_rule_library as library
+from slopekg.assessment.assessment_agent import packet_hash, validate_packet, validate_submission
+from slopekg.assessment.assessment_calculations import calculate, methods, PROJECT_METHODS
 from tests.support import workspace_paths
 
 

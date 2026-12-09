@@ -11,7 +11,7 @@ import fitz
 from scripts import run_pipeline, rebuild_from_sidecars
 from slopekg.pipeline import DemoPipeline
 from slopekg.server import SlopeKGHandler
-from slopekg.storage import read_json, write_json
+from slopekg.core.storage import read_json, write_json
 from tests.support import sample_graph, workspace_paths
 
 
@@ -61,8 +61,8 @@ class DeepRemovalTests(unittest.TestCase):
             old = paths.extracted_dir / 'llm_candidates.jsonl'
             old.parent.mkdir(parents=True)
             old.write_text('invalid old deep cache; must never be read', encoding='utf-8')
-            with patch('slopekg.llm.read_deepseek_key', side_effect=AssertionError('unexpected credential read')), \
-                    patch('slopekg.model_client.CompatibleVisionClient.complete', side_effect=AssertionError('unexpected API call')):
+            with patch('slopekg.models.llm.read_deepseek_key', side_effect=AssertionError('unexpected credential read')), \
+                    patch('slopekg.models.model_client.CompatibleVisionClient.complete', side_effect=AssertionError('unexpected API call')):
                 state = DemoPipeline(paths).run(ocr_pages=0)
                 self.assertEqual(state['parse_mode'], 'basic')
                 self.assertEqual(state['processing_status'], 'completed')

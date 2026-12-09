@@ -5,15 +5,20 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from slopekg import knowledge_prompts as prompts
-from slopekg.knowledge_claims import partition_attribution
-from slopekg.knowledge_evidence import presentation,source_quote,unit_supported,value_supported
-from slopekg.knowledge_pipeline import KnowledgePipeline,resolve_source_handle
-from slopekg.knowledge_settings import KnowledgeSettings
-from slopekg.knowledge_tables import header_rows
-from slopekg.knowledge_recovery import recovery_package
-from slopekg.knowledge_roles import canonical_role
-from slopekg.model_client import ModelError
+from slopekg.knowledge_scan import knowledge_prompts as prompts
+from slopekg.knowledge_scan.knowledge_claims import partition_attribution
+from slopekg.knowledge_scan.knowledge_evidence import (
+    presentation,
+    source_quote,
+    unit_supported,
+    value_supported,
+)
+from slopekg.knowledge_scan.knowledge_pipeline import KnowledgePipeline, resolve_source_handle
+from slopekg.knowledge_scan.knowledge_settings import KnowledgeSettings
+from slopekg.knowledge_scan.knowledge_tables import header_rows
+from slopekg.knowledge_scan.knowledge_recovery import recovery_package
+from slopekg.knowledge_scan.knowledge_roles import canonical_role
+from slopekg.models.model_client import ModelError
 from tests.test_knowledge_pipeline import document
 from tests.test_knowledge_v3 import BatchModel
 

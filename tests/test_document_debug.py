@@ -4,10 +4,10 @@ import unittest
 from unittest.mock import patch, Mock
 
 from tests import test_recognition_debug as base
-from slopekg.recognition_debug import debug_catalog, debug_records, debug_call
-from slopekg.document_debug import document_trace
-from slopekg.storage import write_json
-from slopekg.model_client import content_hash
+from slopekg.debug.recognition_debug import debug_catalog, debug_records, debug_call
+from slopekg.document_scan.document_debug import document_trace
+from slopekg.core.storage import write_json
+from slopekg.models.model_client import content_hash
 from slopekg.server import SlopeKGHandler
 
 
@@ -81,7 +81,7 @@ class DocumentDebugTests(unittest.TestCase):
 
     def test_raw_review_comes_from_provider_not_mutated_legacy_cache(self):
         folder, cid, key = self.setup_document()
-        from slopekg.storage import read_json
+        from slopekg.core.storage import read_json
         run = read_json(folder / 'run.json')
         run['receipts'][0]['stage'] = 'document_reconcile'
         write_json(folder / 'run.json', run)
@@ -98,7 +98,7 @@ class DocumentDebugTests(unittest.TestCase):
 
     def test_document_snapshot_can_be_reopened_and_filtered_in_history(self):
         _, cid, _ = self.setup_document()
-        from slopekg.debug_history import save_snapshot, list_records
+        from slopekg.debug.debug_history import save_snapshot, list_records
         record = save_snapshot(self.paths, route='document', run_id='live', document='doc', label='Document debug test')
         self.assertEqual(record['status'], 'completed')
         self.assertEqual(list_records(self.paths, route='document')['count'], 1)
@@ -108,6 +108,7 @@ class DocumentDebugTests(unittest.TestCase):
     def test_trace_http_dispatch(self):
         _, cid, _ = self.setup_document()
         handler = object.__new__(SlopeKGHandler)
+        handler.command = 'GET'
         handler.path = '/api/recognition-debug/document-trace?route=document&document=doc&claim='+cid
         handler.write_json = Mock()
         with patch('slopekg.server.PATHS', self.paths):

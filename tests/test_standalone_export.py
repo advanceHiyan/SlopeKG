@@ -8,7 +8,11 @@ import tempfile
 from pathlib import Path
 from tests.support import workspace_paths, sample_graph
 
-from slopekg.exporter import compact_graph_for_offline, export_risk_standalone_html, export_standalone_html
+from slopekg.graph.exporter import (
+    compact_graph_for_offline,
+    export_risk_standalone_html,
+    export_standalone_html,
+)
 
 
 class StandaloneExportTests(unittest.TestCase):

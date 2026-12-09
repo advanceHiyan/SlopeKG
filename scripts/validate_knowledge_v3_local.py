@@ -15,11 +15,11 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'src'))
-from slopekg.knowledge_pipeline import KnowledgePipeline
-from slopekg.knowledge_settings import KnowledgeSettings
-from slopekg.knowledge_composition import prepare_bindings, gate_ownership
-from slopekg.visual_evidence import source_contains
-from slopekg.storage import read_json, write_json
+from slopekg.knowledge_scan.knowledge_pipeline import KnowledgePipeline
+from slopekg.knowledge_scan.knowledge_settings import KnowledgeSettings
+from slopekg.knowledge_scan.knowledge_composition import prepare_bindings, gate_ownership
+from slopekg.visual_scan.visual_evidence import source_contains
+from slopekg.core.storage import read_json, write_json
 from tests.test_knowledge_v3 import BatchModel
 from tests.test_knowledge_pipeline import document
 

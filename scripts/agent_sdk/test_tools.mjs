@@ -36,8 +36,8 @@ try {
   assert.equal(saved.length,1);assert.equal((await sharp(saved[0].data).metadata()).width,40);
   await assert.rejects(()=>tool.execute({path:'inputs/page.png',left:30,top:0,width:20,height:10},{}),/Invalid/);
   if(process.argv[2]){
-    process.env.SLOPEKG_ASSESSMENT_PYTHON=path.resolve(process.argv[2]);
-    process.env.SLOPEKG_ASSESSMENT_PREVIEW_SCRIPT=path.resolve('scripts/agent_sdk/preview_assessment.py');
+    process.env.SLOPEKG_RECOGNITION_PYTHON=path.resolve(process.argv[2]);
+    process.env.SLOPEKG_DELIVERY_CHECK_SCRIPT=path.resolve('scripts/agent_sdk/check_recognition.py');
     const output=name=>path.join(root,'outputs',name);
     const page={document_id:'d',physical_page:1,status:'complete',remaining:[]};
     await fs.writeFile(path.join(root,'manifest.json'),JSON.stringify({documents:[{
@@ -49,30 +49,15 @@ try {
     await fs.writeFile(output('objects.json'),JSON.stringify([{id:'o',document_id:'d',type:'landslide_body'}]));
     await fs.writeFile(output('coverage.json'),JSON.stringify({pages:[page]}));
     await fs.writeFile(output('report.md'),'synthetic document tool test');
-    const input={id:'i',variable:'threatened_people',value:{kind:'number',value:5,unit:'person'},fact_ids:['f'],scope:'历史点位描述'};
-    const submission={schema_version:'slopekg.agent-assessment/1',cases:[{id:'c',document_id:'d',object_id:'o',
-      applicability:{landslide:true,reason:'source',basis_fact_ids:['f']},time:{kind:'unknown'},
-      scenario:{code:'unspecified'},inputs:[input]}]};
-    const saveSubmission=()=>fs.writeFile(output('assessment.json'),JSON.stringify(submission));
-    await saveFact();await saveSubmission();
+    await saveFact();
     const check=()=>registered.find(t=>t.name==='check_outputs').execute({},{});
-    const textual=await check();
-    assert.deepEqual(textual.errors,[]);assert.equal(textual.ok,true);
-    assert.equal(textual.assessment.cases[0].inputs[0].selected,false);
-    input.scope={};await saveSubmission();
-    const trial=await check();
-    assert.equal(trial.assessment.persisted_cases,0);
-    assert.equal(trial.assessment.cases[0].table17.grade,null);
-    assert.equal(trial.assessment.cases[0].inputs[0].selected,true);
-    input.fact_ids=['foreign'];await saveSubmission();
-    assert.equal((await check()).stage,'assessment');
-    input.fact_ids=['f'];await saveSubmission();
+    assert.equal((await check()).ok,true);
     fact.evidence.document_id='foreign-pdf';await saveFact();
     assert.deepEqual((await check()).errors,['Fact/evidence document mismatch: f']);
     const {continueDelivery}=await import('./delivery_check.mjs');
     const spec={workspace:root,control_dir:base,task_prompt:'original',delivery_repair_prompt:'repair',
-      assessment_python:process.env.SLOPEKG_ASSESSMENT_PYTHON,
-      assessment_preview_script:process.env.SLOPEKG_ASSESSMENT_PREVIEW_SCRIPT};
+      recognition_python:process.env.SLOPEKG_RECOGNITION_PYTHON,
+      delivery_check_script:process.env.SLOPEKG_DELIVERY_CHECK_SCRIPT};
     const prompts=[];
     await continueDelivery({spec,stopped:async()=>false,run:async prompt=>{
       prompts.push(prompt);
@@ -95,7 +80,6 @@ try {
     const stopped=[];
     await continueDelivery({spec,stopped:async()=>true,run:async prompt=>{stopped.push(prompt);return {};}});
     assert.deepEqual(stopped,['original']);
-    assert.equal((await fs.readdir(path.join(root,'scratch'))).filter(x=>x.startsWith('assessment-preview-')).length,0);
   }
 } finally {
   const cleanupBase=await fs.realpath(base);
@@ -103,4 +87,4 @@ try {
   assert.ok(path.basename(cleanupBase).startsWith('agent-tools-'));
   await fs.rm(cleanupBase,{recursive:true,force:true,maxRetries:3,retryDelay:50});
 }
-console.log(JSON.stringify({passed:true,checks:['traversal','absolute escape','input immutability','junction escape','tool guard','image crop and attachment','assessment feedback and foreign references','real evaluator preview when Python supplied'],runtime:runtime.expected_version}));
+console.log(JSON.stringify({passed:true,checks:['traversal','absolute escape','input immutability','junction escape','tool guard','image crop and attachment','recognition validation and foreign references','recognition checker when Python supplied'],runtime:runtime.expected_version}));

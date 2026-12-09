@@ -11,17 +11,21 @@ from unittest.mock import patch
 
 import fitz
 
-from slopekg.knowledge_document import prepare_document, wire_chunks
-from slopekg.knowledge_pipeline import wire_units
-from slopekg.knowledge_composition import source_accounting
-from slopekg.knowledge_settings import KnowledgeSettings
-from slopekg.model_client import CompatibleVisionClient, ModelError, ModelProfile
-from slopekg.visual_batching import verification_batches
-from slopekg.visual_contract import REVIEW_CHECKS
-from slopekg.visual_planning import plan_window
-from slopekg.visual_review import VisualReviewer
-from slopekg.visual_settings import VisualSettings
-from slopekg.visual_sources import content_coverage, fact_source_bindings, fact_quality_issues
+from slopekg.knowledge_scan.knowledge_document import prepare_document, wire_chunks
+from slopekg.knowledge_scan.knowledge_pipeline import wire_units
+from slopekg.knowledge_scan.knowledge_composition import source_accounting
+from slopekg.knowledge_scan.knowledge_settings import KnowledgeSettings
+from slopekg.models.model_client import CompatibleVisionClient, ModelError, ModelProfile
+from slopekg.visual_scan.visual_batching import verification_batches
+from slopekg.visual_scan.visual_contract import REVIEW_CHECKS
+from slopekg.visual_scan.visual_planning import plan_window
+from slopekg.visual_scan.visual_review import VisualReviewer
+from slopekg.visual_scan.visual_settings import VisualSettings
+from slopekg.visual_scan.visual_sources import (
+    content_coverage,
+    fact_source_bindings,
+    fact_quality_issues,
+)
 
 
 def source_fixture(root):
@@ -44,7 +48,7 @@ class KnowledgeFlowTests(unittest.TestCase):
     def test_completed_title_crop_keeps_a_full_page_gap_and_preserves_wire_geometry(self):
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp);pdf,parsed=source_fixture(root)
-            with patch('slopekg.knowledge_document.basic_sources',return_value=(parsed,'test')):
+            with patch('slopekg.knowledge_scan.knowledge_document.basic_sources',return_value=(parsed,'test')):
                 doc=prepare_document(pdf,KnowledgeSettings(),root=root,selected_pages=[1])
             self.assertEqual(doc['source_inventory']['ocr_tasks_pending'],1)
             self.assertEqual(doc['pages'][0]['ocr_regions_processed'],['title_block'])
@@ -66,14 +70,14 @@ class KnowledgeFlowTests(unittest.TestCase):
                 return tasks,[row('full1',[20,30,40,50]),row('full2',[200,150,220,170])]
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp);pdf,parsed=source_fixture(root);runner=Runner()
-            with patch('slopekg.knowledge_document.basic_sources',return_value=(parsed,'test')):
+            with patch('slopekg.knowledge_scan.knowledge_document.basic_sources',return_value=(parsed,'test')):
                 doc=prepare_document(pdf,KnowledgeSettings(ocr_pages=1),root=root,selected_pages=[1],
                     run_ocr=True,ocr_runner=runner,ocr_cache_dir=root/'cache')
             self.assertEqual(len(runner.calls),1)
             self.assertFalse(doc['pages'][0]['full_page_ocr_pending'])
             self.assertEqual(len(doc['units']),2)  # same value, two distinct source positions
             self.assertEqual(doc['source_inventory']['duplicate_ocr_rows'],1)
-            with patch('slopekg.knowledge_document.basic_sources',return_value=(parsed,'test')):
+            with patch('slopekg.knowledge_scan.knowledge_document.basic_sources',return_value=(parsed,'test')):
                 again=prepare_document(pdf,KnowledgeSettings(ocr_pages=1),root=root,selected_pages=[1],
                     run_ocr=True,ocr_runner=runner,ocr_cache_dir=root/'cache')
             self.assertEqual(len(runner.calls),1)

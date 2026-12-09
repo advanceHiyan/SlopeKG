@@ -5,16 +5,20 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from slopekg.agent_pipeline import AgentPipeline, sha, validate_outputs
-from slopekg.agent_gateway import dump
-from slopekg.attribute_contract import recognition_contract, recognition_prompt, recognition_metadata
-from slopekg.document_contract import consolidate, extract_claims, reconcile
-from slopekg.document_pipeline import extraction_batches, fits
-from slopekg.document_settings import DocumentSettings
-from slopekg import document_prompts
-from slopekg.document_workflow import wire_claim, audit_index, apply_review
-from slopekg.slope_library import basic_documents, normalize_objects
-from slopekg.storage import write_jsonl
+from slopekg.DSHscan.pipeline import AgentPipeline, sha, validate_outputs
+from slopekg.DSHscan.gateway import dump
+from slopekg.library.attribute_contract import (
+    recognition_contract,
+    recognition_prompt,
+    recognition_metadata,
+)
+from slopekg.document_scan.document_contract import consolidate, extract_claims, reconcile
+from slopekg.document_scan.document_pipeline import extraction_batches, fits
+from slopekg.document_scan.document_settings import DocumentSettings
+from slopekg.document_scan import document_prompts
+from slopekg.document_scan.document_workflow import wire_claim, audit_index, apply_review
+from slopekg.library.slope_library import basic_documents, normalize_objects
+from slopekg.core.storage import write_jsonl
 from tests import test_agent_recognition as agent_fixtures
 from tests.test_document_pipeline import block, claim, group
 from tests.support import workspace_paths
@@ -50,7 +54,7 @@ class AttributeRecognitionTests(unittest.TestCase):
             with fitz.open() as pdf:
                 pdf.new_page().insert_text((30, 30), 'Open synthetic document')
                 pdf.save(source)
-            with patch('slopekg.agent_pipeline.AgentGateway', side_effect=AssertionError('no model')):
+            with patch('slopekg.DSHscan.pipeline.AgentGateway', side_effect=AssertionError('no model')):
                 result = AgentPipeline(paths, model).run([source], prepare_only=True)
             self.assertEqual(result['processing_status'], 'prepared')
             workspace = Path(result['run_directory']) / 'workspace'

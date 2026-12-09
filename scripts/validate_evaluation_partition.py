@@ -3,7 +3,7 @@ import argparse
 import json
 from pathlib import Path
 
-from slopekg.evaluation_protocol import validate_document_partition
+from slopekg.evaluation.evaluation_protocol import validate_document_partition
 
 
 def main():

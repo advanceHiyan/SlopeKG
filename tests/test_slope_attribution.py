@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from slopekg.slope_attribution import suggest_slope_attributions
+from slopekg.graph.slope_attribution import suggest_slope_attributions
 
 
 def slope(slope_id: str, start: int, end: int, route: str = "G209") -> dict:

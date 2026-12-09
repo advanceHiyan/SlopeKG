@@ -17,13 +17,42 @@ from unittest.mock import patch, Mock
 import fitz
 from PIL import Image
 
-from slopekg.model_client import CompatibleVisionClient, ImageInput, ModelError, ModelProfile, NoRedirect
+from slopekg.models.model_client import (
+    CompatibleVisionClient,
+    ImageInput,
+    ModelError,
+    ModelProfile,
+    NoRedirect,
+)
 from slopekg.pipeline import DemoPipeline
-from slopekg.storage import read_json, write_json, write_jsonl
-from slopekg.visual_contract import (AUDIT, LAYOUT, READ, SEGMENT, VERIFY, ContractError, page_card, review_result, REVIEW_CHECKS,
-    bbox, consolidate, reading, resolve_conflicts)
-from slopekg.visual_document import ExistingOcrEvidence, VisualDocument
-from slopekg.visual_pipeline import VisualPipeline, VisualSettings, pack, audit_units, layout_anchors, verification_batches, normalized, literal_supported, source_contains
+from slopekg.core.storage import read_json, write_json, write_jsonl
+from slopekg.visual_scan.visual_contract import (
+    AUDIT,
+    LAYOUT,
+    READ,
+    SEGMENT,
+    VERIFY,
+    ContractError,
+    page_card,
+    review_result,
+    REVIEW_CHECKS,
+    bbox,
+    consolidate,
+    reading,
+    resolve_conflicts,
+)
+from slopekg.visual_scan.visual_document import ExistingOcrEvidence, VisualDocument
+from slopekg.visual_scan.visual_pipeline import (
+    VisualPipeline,
+    VisualSettings,
+    pack,
+    audit_units,
+    layout_anchors,
+    verification_batches,
+    normalized,
+    literal_supported,
+    source_contains,
+)
 from tests.support import workspace_paths
 
 
@@ -665,7 +694,7 @@ class ModelTransportTests(unittest.TestCase):
             root = Path(directory); (root/".secrets").mkdir(); (root/".secrets/key.txt").write_text("offline-test-value")
             profile = ModelProfile("x","https://example.invalid/v1","m","https://example.invalid/v1",api_key_file=".secrets/key.txt")
             opener = Mock(); opener.open.side_effect = urllib.error.HTTPError("https://example.invalid",429,"limited",None,None)
-            with patch("slopekg.model_client.urllib.request.build_opener",return_value=opener):
+            with patch("slopekg.models.model_client.urllib.request.build_opener",return_value=opener):
                 with self.assertRaises(ModelError) as caught:
                     CompatibleVisionClient(profile,root).complete(system="",prompt="",images=[])
             self.assertEqual(caught.exception.receipt["http_status"],429)

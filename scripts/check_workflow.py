@@ -13,8 +13,8 @@ from urllib.request import Request, HTTPRedirectHandler, build_opener
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from slopekg.storage import write_json
-from slopekg.workflow_check import run_workflow_checks
+from slopekg.core.storage import write_json
+from slopekg.evaluation.workflow_check import run_workflow_checks
 
 
 class NoRedirect(HTTPRedirectHandler):

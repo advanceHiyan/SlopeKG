@@ -4,7 +4,7 @@ import shutil
 import tempfile
 import unittest
 
-from slopekg.source_catalog import add_alias, register, relocate, resolve
+from slopekg.library.source_catalog import add_alias, register, relocate, resolve
 
 
 class SourceCatalogTests(unittest.TestCase):
@@ -139,7 +139,7 @@ class SourceCatalogTests(unittest.TestCase):
     def test_registered_alias_wrong_version_cannot_fall_back_to_physical_file(self):
         registered = register(self.root, self.path)
         self.path.write_bytes(b'unregistered replacement')
-        from slopekg.source_catalog import digest_file
+        from slopekg.library.source_catalog import digest_file
         with self.assertRaises(ValueError):
             resolve(self.root, self.path, sha256=digest_file(self.path))
         with self.assertRaises(OSError):

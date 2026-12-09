@@ -8,7 +8,7 @@ import json
 import math
 import unittest
 
-from slopekg.assessment_calculations import calculate, methods
+from slopekg.assessment.assessment_calculations import calculate, methods
 
 
 def example(method):

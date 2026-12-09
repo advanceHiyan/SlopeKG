@@ -13,8 +13,13 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 from slopekg.config import PATHS
-from slopekg.assessment_rule_library import catalog, get_entry, save_entry, SCHEMA_VERSION
-from slopekg.source_catalog import register, relocate
+from slopekg.assessment.assessment_rule_library import (
+    catalog,
+    get_entry,
+    save_entry,
+    SCHEMA_VERSION,
+)
+from slopekg.library.source_catalog import register, relocate
 from slopekg.standard_assessment.contract import VersionConflict
 
 
@@ -136,7 +141,7 @@ class AssessmentRuleLibraryTests(unittest.TestCase):
             save_entry(self.paths, self.request(kind="incomplete", mode="context"))
         with self.assertRaises(ValueError):
             save_entry(self.paths, self.request(kind="qualitative", mode="trial", method_id="bishop_d30"))
-        with patch("slopekg.assessment_rule_library._method_available", return_value=True):
+        with patch("slopekg.assessment.assessment_rule_library._method_available", return_value=True):
             row = save_entry(self.paths, self.request(kind="deterministic", mode="trial", method_id="stability_gb"))
             self.assertTrue(row["executable"])
             self.assertFalse(row["expert_approved"])
@@ -194,7 +199,7 @@ class AssessmentRuleLibraryTests(unittest.TestCase):
         self.assertEqual(revised["sources"][0]["source_kind"], "slides")
         self.assertEqual(revised["sources"][0]["sha256"], hashlib.sha256(source.read_bytes()).hexdigest())
         self.assertEqual(get_entry(self.paths, "QUAL-A", 1)["sources"][0]["path"], "data/rawPDF/standard.txt")
-        from slopekg.assessment_rule_library import _pptx_slides
+        from slopekg.assessment.assessment_rule_library import _pptx_slides
         self.assertEqual(_pptx_slides(source), ["ppt/slides/slide9.xml", "ppt/slides/slide3.xml"])
 
     def test_ppt_page_boundaries_do_not_count_unreferenced_members(self):

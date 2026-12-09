@@ -12,13 +12,28 @@ import zipfile
 
 import fitz
 
-from slopekg.debug_datasets import save_dataset, get_dataset, execution_pages, dataset_hash
-from slopekg.debug_history import (save_snapshot, record_dir, record_detail, append_review,
-    compare_records, export_record, get_record, list_records, create_record)
-from slopekg.debug_tests import start_test
-from slopekg.recognition_debug import debug_records, debug_call, debug_source, debug_catalog, debug_image
-from slopekg.model_client import ModelError
-from slopekg.storage import write_json, write_jsonl, read_json
+from slopekg.debug.debug_datasets import save_dataset, get_dataset, execution_pages, dataset_hash
+from slopekg.debug.debug_history import (
+    save_snapshot,
+    record_dir,
+    record_detail,
+    append_review,
+    compare_records,
+    export_record,
+    get_record,
+    list_records,
+    create_record,
+)
+from slopekg.debug.debug_tests import start_test
+from slopekg.debug.recognition_debug import (
+    debug_records,
+    debug_call,
+    debug_source,
+    debug_catalog,
+    debug_image,
+)
+from slopekg.models.model_client import ModelError
+from slopekg.core.storage import write_json, write_jsonl, read_json
 from slopekg.server import SlopeKGHandler
 from slopekg.jobs import PipelineJobManager
 from tests.support import workspace_paths
@@ -125,7 +140,7 @@ class HistoryTests(unittest.TestCase):
                 self.pdf.write_bytes(b'different source after validation')
                 replaced=True
             return original_copy(src,dst,*args,**kwargs)
-        with patch('slopekg.debug_history.shutil.copy2',side_effect=copy_with_replacement):
+        with patch('slopekg.debug.debug_history.shutil.copy2',side_effect=copy_with_replacement):
             with self.assertRaises(ValueError):
                 save_snapshot(self.paths,**self.source,label='Concurrent replacement')
         self.assertFalse(list_records(self.paths)['records'][0]['snapshot_ready'])
@@ -169,7 +184,7 @@ class HistoryTests(unittest.TestCase):
         def run(pdfs,**kwargs):
             calls.append((pdfs,kwargs));source=pdfs[0];result={**self.run,'documents':[{**self.doc,'path':str(source)}]}
             write_json(source.parent/'run.json',result);return result
-        with patch('slopekg.knowledge_pipeline.KnowledgePipeline') as pipeline:
+        with patch('slopekg.knowledge_scan.knowledge_pipeline.KnowledgePipeline') as pipeline:
             pipeline.return_value.run.side_effect=run
             record=self.run_check(mode='recognize',allow_external=True,model_profile='fixture',scope='point_pages')
             self.assertEqual(record['status'],'completed')
@@ -183,7 +198,7 @@ class HistoryTests(unittest.TestCase):
     def test_history_review_cannot_be_reused_against_different_prediction_hash(self):
         dataset=get_dataset(self.paths,self.dataset['id']);p=dataset['points'][0]
         p.update(historical_review={'complete':True,'fact_ids':['f1']},historical_run_sha256=hashlib.sha256((self.folder/'run.json').read_bytes()).hexdigest())
-        with patch('slopekg.debug_tests.get_dataset',return_value=dataset):
+        with patch('slopekg.debug.debug_tests.get_dataset',return_value=dataset):
             first=self.run_check();self.assertTrue(record_detail(self.paths,first['id'])['results']['rows'][0]['historical_review_bound'])
             clone=self.run_check(source={'route':'knowledge','run_id':'history-'+first['id'],'document':'doc'})
             self.assertTrue(record_detail(self.paths,clone['id'])['results']['rows'][0]['historical_review_bound'])
@@ -203,7 +218,7 @@ class HistoryTests(unittest.TestCase):
         pipeline.run.return_value={**self.run,'settings':{'record_model_inputs':True}}
         manager=PipelineJobManager(pipeline)
         manager.jobs['job']={'id':'job','options':{},'status':'queued'}
-        with patch('slopekg.debug_history.save_snapshot',return_value={'id':'h_'+'1'*24}) as save:
+        with patch('slopekg.debug.debug_history.save_snapshot',return_value={'id':'h_'+'1'*24}) as save:
             manager._run('job');save.assert_called_once()
         self.assertEqual(manager.jobs['job']['debug_history_ids'],['h_'+'1'*24]);self.assertEqual(manager.jobs['job']['status'],'partial')
 

@@ -1,9 +1,9 @@
 """Master identity, staging and concurrency checks. No model requests."""
 from concurrent.futures import ThreadPoolExecutor
 import unittest
-from slopekg import slope_library as lib, slope_identity as identity
+from slopekg.library import slope_library as lib, slope_identity as identity
 from tests import test_slope_library as lifecycle
-from slopekg.agent_gateway import dump
+from slopekg.DSHscan.gateway import dump
 
 
 class SlopeIdentityTests(unittest.TestCase):
@@ -132,7 +132,7 @@ class SlopeIdentityTests(unittest.TestCase):
 
     def test_http_identity_lookup_and_conflict_status(self):
         from urllib.parse import urlparse
-        from slopekg.slope_library_http import route
+        from slopekg.library.slope_library_http import route
         paths=self.paths
         class Handler:
             command='GET'
@@ -147,3 +147,34 @@ class SlopeIdentityTests(unittest.TestCase):
             'target_revision':1,'actor':'reviewer','reason':'stale click','confirmed':True}
         route(h,urlparse('/api/slope-library'),paths)
         self.assertEqual(h.status,409);self.assertEqual(h.result['error_type'],'identity_conflict')
+
+    def test_child_identity_and_route_ancestor_do_not_mix_old_stations_or_siblings(self):
+        run=self.run_data();doc=run['documents'][0]
+        doc['objects']=[
+            {'id':'report','name':'G347 K100+000-K200+000 报告','type':'报告'},
+            {'id':'hazard','name':'K101+010-K101+110（K001+010-K001+110）段崩塌','type':'灾害点','parent_object':'report'},
+            {'id':'slope','name':'K101+010-K101+110段边坡','type':'边坡','parent_object':'hazard'},
+            {'id':'other','name':'K102+010-K102+110 左侧边坡','type':'边坡','parent_object':'report'}]
+        base=doc['facts'][0]
+        doc['facts']=[dict(base,id='range',object='slope',field='起讫点桩号',field_code='start_station_m',value='K101+010~K101+110'),
+                      dict(base,id='side',object='slope',field='位置及坡度',value='右侧；坡度45度'),
+                      dict(base,id='old',object='hazard',field='旧桩号',value='K001+010~K001+110')]
+        saved=lib.ingest(self.paths,run)
+        binding=next(b for b in lib.detail(self.paths,snapshot_id=saved['snapshots'][0]['id'])['sources'] if b['label']=='K101+010-K101+110段边坡')
+        observed=identity.preview(self.paths,binding_id=binding['id'])['source']
+        self.assertEqual(observed['attributes'],{'route_code':'G347','side':'右侧','start_station_m':101010.0,'end_station_m':101110.0})
+        self.assertEqual(len(observed['alternatives']),1)
+        self.assertFalse(observed['conflicts'])
+        doc['facts'].append(dict(base,id='conflict',object='slope',field='左右侧',value='左侧'))
+        run['run_id']='rerun';lib.ingest(self.paths,run)
+        observed=identity.preview(self.paths,binding_id=binding['id'])['source']
+        self.assertNotIn('side',observed['attributes'])
+        self.assertTrue(observed['conflicts'])
+
+    def test_added_hints_matching_manual_master_do_not_invalidate_prior_confirmation(self):
+        match=identity.confirmation_matches
+        self.assertTrue(match({}, {'route_code':'G347','start_station_m':123.0}, {'route_code':'g347','start_station_m':123}))
+        self.assertFalse(match({}, {'side':'左侧'}, {'side':'右侧'}))
+        self.assertFalse(match({'side':'左侧'}, {'side':'右侧'}, {'side':'右侧'}))
+        self.assertFalse(match({'side':'左侧'}, {}, {'side':'左侧'}))
+        self.assertFalse(match(None, {}, {}))

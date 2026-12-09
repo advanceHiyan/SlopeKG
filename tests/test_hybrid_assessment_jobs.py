@@ -5,10 +5,10 @@ import threading
 import unittest
 from unittest.mock import Mock, patch
 
-from slopekg import hybrid_assessment as hybrid
-from slopekg.evidence_contract import PROTOCOL_VERSION
+from slopekg.assessment import hybrid_assessment as hybrid
+from slopekg.assessment.evidence_contract import PROTOCOL_VERSION
 from slopekg.standard_assessment.contract import VersionConflict
-from slopekg.storage import read_json, write_json
+from slopekg.core.storage import read_json, write_json
 from tests.support import workspace_paths
 
 
@@ -122,7 +122,7 @@ class HybridJobTests(unittest.TestCase):
                 answer = {"status": "completed", "assessment": {"decision": "abstain", "judgments": []}}
                 with patch.object(hybrid.HybridAssessment, "evaluate", REAL_EVALUATE), patch.object(
                         hybrid.HybridAssessment, "staleness", return_value=[]), patch(
-                        "slopekg.assessment_agent.run_assessment", return_value=answer,
+                        "slopekg.assessment.assessment_agent.run_assessment", return_value=answer,
                         side_effect=RuntimeError("synthetic runner failed") if result_status == "failed" else None
                         ) as runner, patch.object(hybrid, "write_json", side_effect=fail_once):
                     job = hybrid.start_job(self.paths, {**self.body, "calculate_only": result_status == "calculated"})
@@ -181,7 +181,7 @@ class HybridJobTests(unittest.TestCase):
 
         with patch.object(hybrid.HybridAssessment, "evaluate", REAL_EVALUATE), patch.object(
                 hybrid.HybridAssessment, "staleness", return_value=[]), patch(
-                "slopekg.assessment_agent.run_assessment", return_value={
+                "slopekg.assessment.assessment_agent.run_assessment", return_value={
                     "status": "completed", "assessment": {"decision": "abstain", "judgments": []}}), patch.object(
                 hybrid, "write_json", side_effect=fail_terminal):
             job = hybrid.start_job(self.paths, self.body)

@@ -4,19 +4,19 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from slopekg.knowledge_evidence import value_supported,unit_supported
-from slopekg.knowledge_attribution import source_local,numeric_residuals
-from slopekg.knowledge_pipeline import KnowledgePipeline
-from slopekg.knowledge_settings import KnowledgeSettings
-from slopekg.model_client import ModelError
-from slopekg.recognition import build_visual_pipeline
-from slopekg.visual_planning import future_call_reserve
-from slopekg.visual_runtime import VisualRuntime
-from slopekg.visual_settings import VisualSettings
-from slopekg.visual_sources import recompose_dimension_field,dimension_semantic_issues
-from slopekg.visual_pipeline import VisualPipeline
-from slopekg.visual_review import VisualReviewer
-from slopekg.visual_contract import REVIEW_CHECKS,AUDIT
+from slopekg.knowledge_scan.knowledge_evidence import value_supported, unit_supported
+from slopekg.knowledge_scan.knowledge_attribution import source_local, numeric_residuals
+from slopekg.knowledge_scan.knowledge_pipeline import KnowledgePipeline
+from slopekg.knowledge_scan.knowledge_settings import KnowledgeSettings
+from slopekg.models.model_client import ModelError
+from slopekg.recognition.recognition import build_visual_pipeline
+from slopekg.visual_scan.visual_planning import future_call_reserve
+from slopekg.visual_scan.visual_runtime import VisualRuntime
+from slopekg.visual_scan.visual_settings import VisualSettings
+from slopekg.visual_scan.visual_sources import recompose_dimension_field, dimension_semantic_issues
+from slopekg.visual_scan.visual_pipeline import VisualPipeline
+from slopekg.visual_scan.visual_review import VisualReviewer
+from slopekg.visual_scan.visual_contract import REVIEW_CHECKS, AUDIT
 from copy import deepcopy
 from types import SimpleNamespace
 import asyncio

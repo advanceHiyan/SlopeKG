@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from slopekg.risk_evaluation import evaluate_risk_screening
+from slopekg.engineering.risk_evaluation import evaluate_risk_screening
 
 
 class RiskEvaluationTests(unittest.TestCase):

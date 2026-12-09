@@ -117,7 +117,7 @@
   async function main() {
     try {
       [catalog, graph] = offline ? [offline.catalog, offline.graph] : await Promise.all([api.getJson('/api/monitoring/catalog'), api.getJson('/api/monitoring/graph')]);
-      if (!catalog.series?.length) throw new Error('会昌样例尚未导入，请先运行 scripts/import_huichang_monitoring.py');
+      if (!catalog.series?.length) { $('siteDescription').textContent='暂无监测数据'; document.querySelectorAll('.monitor-controls,.monitor-section,#monitorCharts,#monitorMetrics').forEach(node=>node.hidden=true); return; }
       renderCatalog();
       $('monitorStart').value = offline?.replay.start || catalog.default_start; $('monitorEnd').value = offline?.replay.end || catalog.default_end;
       $('loadReplay').addEventListener('click', load);

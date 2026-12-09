@@ -11,9 +11,21 @@ from unittest.mock import Mock, patch
 
 from slopekg.config import PATHS
 from slopekg.standard_assessment import StandardAssessmentService
-from slopekg.standard_assessment.contract import (CONTRACT_VERSION, VersionConflict, enumeration,
-    fact_record, number, validate_fact)
-from slopekg.standard_assessment.rules import coefficient_axis, load_rules, metric_grades, table15, table17
+from slopekg.standard_assessment.contract import (
+    CONTRACT_VERSION,
+    VersionConflict,
+    enumeration,
+    fact_record,
+    number,
+    validate_fact,
+)
+from slopekg.standard_assessment.rules import (
+    coefficient_axis,
+    load_rules,
+    metric_grades,
+    table15,
+    table17,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 CURATED = ROOT/'.private/knowledge/GBT40112-2021/assessment_v1/real_case_evidence.json'

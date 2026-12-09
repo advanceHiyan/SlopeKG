@@ -1,5 +1,5 @@
 import unittest
-from slopekg.evaluation_protocol import validate_document_partition
+from slopekg.evaluation.evaluation_protocol import validate_document_partition
 
 
 class EvaluationPartitionTests(unittest.TestCase):

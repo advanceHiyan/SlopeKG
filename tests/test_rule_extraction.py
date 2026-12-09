@@ -5,13 +5,13 @@ import tempfile
 from pathlib import Path
 from pypdf import PdfWriter
 from tests.support import workspace_paths
-from slopekg.rule_extraction import (
+from slopekg.assessment.rule_extraction import (
     RuleExtractionPipeline,
     derive_table_rules,
     extract_deterministic_rule_candidates,
     validate_llm_payload,
 )
-from slopekg.schema import interface_payload
+from slopekg.graph.schema import interface_payload
 
 
 class RuleExtractionTests(unittest.TestCase):

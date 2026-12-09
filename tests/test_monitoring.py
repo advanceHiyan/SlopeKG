@@ -9,9 +9,16 @@ from unittest.mock import Mock, patch
 
 from openpyxl import Workbook
 
-from slopekg.monitoring import (
-    PILOT_FILES, build_huichang_pilot, export_monitoring_report, monitoring_catalog,
-    monitoring_graph, monitoring_interfaces, observation_payload, replay_payload, source_file,
+from slopekg.monitoring.monitoring import (
+    PILOT_FILES,
+    build_huichang_pilot,
+    export_monitoring_report,
+    monitoring_catalog,
+    monitoring_graph,
+    monitoring_interfaces,
+    observation_payload,
+    replay_payload,
+    source_file,
 )
 from slopekg.server import SlopeKGHandler
 from tests.support import workspace_paths

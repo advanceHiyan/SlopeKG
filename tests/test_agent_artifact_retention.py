@@ -5,8 +5,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from slopekg.agent_gateway import dump
-from slopekg.agent_pipeline import validate_outputs
+from slopekg.DSHscan.gateway import dump
+from slopekg.DSHscan.pipeline import validate_outputs
 from tests import test_agent_recognition as fixtures
 
 

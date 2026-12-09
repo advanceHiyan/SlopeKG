@@ -8,11 +8,11 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from slopekg.config import PATHS  # noqa: E402
-from slopekg.manual import apply_slope_overrides, merged_rule_library  # noqa: E402
-from slopekg.risk import build_risk_screening  # noqa: E402
-from slopekg.risk_evaluation import evaluate_risk_screening  # noqa: E402
-from slopekg.schema import build_completeness  # noqa: E402
-from slopekg.storage import ensure_dir, read_json, write_json  # noqa: E402
+from slopekg.library.manual import apply_slope_overrides, merged_rule_library  # noqa: E402
+from slopekg.engineering.risk import build_risk_screening  # noqa: E402
+from slopekg.engineering.risk_evaluation import evaluate_risk_screening  # noqa: E402
+from slopekg.graph.schema import build_completeness  # noqa: E402
+from slopekg.core.storage import ensure_dir, read_json, write_json  # noqa: E402
 
 
 def main() -> None:

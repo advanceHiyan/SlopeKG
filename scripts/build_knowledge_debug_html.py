@@ -53,18 +53,18 @@ def persist_raw(case,version,name,data):
     return target.relative_to(OUT).as_posix()
 
 STAGES=[
-('entry','0 入口与参数','PDF路径列表 + 命名模型配置 + KnowledgeSettings','创建知联独立任务；网页提交max_calls/model_concurrency/ocr_pages及可选record_model_inputs，服务端不接收浏览器自选任意端点或密钥。prepare_only只准备本地证据。调试工作台默认开启完整输入输出留痕。','任务锁、路径与页面范围合法；模型/复核模型配置有效。','src/slopekg/knowledge_service.py','run_knowledge_recognition',False),
-('parse','1 解析与OCR复用','原件SHA-256、基读解析缓存、已完成OCR','只有完整且哈希和几何版本一致的缓存才复用；否则PdfParser.parse(generic=True)。PyMuPDF提文字，pdfplumber逐页找表。复用同原件OCR；稀疏页补全文OCR任务，ocr_pages>0才执行本地OCR。','原件变动、缓存不全、坐标非法、OCR未完成均可留下缺口。OCR是本地PaddleOCR，不是知联把图片发给大模型。','src/slopekg/knowledge_document.py','prepare_document',False),
-('units','2 证据单元与原始分块','文字块 / 表格行 / OCR行','单元保存id、page、text、bbox、source、表格cells/header_ids。默认单元文本约1400字符；再按2800字符拼初始chunk，重叠1个单元。表头可以跨chunk作为结构父证据重复附带。','这里是字符/结构切分，不是模型先做语义切分；重复证据、OCR缺字与表头误识别都可能继续传播。','src/slopekg/knowledge_document.py','pieces',False),
-('pack','3 完整请求容量与目录','chunk + 对象目录 + 可能的subject/context','len(SYSTEM)+len(阶段提示+“\\n输入：”+compact(context))≤60000。同时保留batch_chars软界。正文可继续按源单元拆分并带齐表头。导航元数据>20000时用完整身份索引，长描述/重复定位留本地。','身份索引本身或单源单元仍超限会明确失败；不是把max_tokens再加大就能修。初始预检不可能预知未来目录增长后的所有分批。','src/slopekg/knowledge_batching.py','pack_chunks',False),
-('discover','4 全文对象发现','当前批chunks + 已发现目录（含catalog）','逐批、串行请求knowledge_discover。模型分entity/concept及focus/catalog/support。有效mentions必须引用本批真实span。相同kind+规范name+context可复用身份；新id由doc+kind+name+context哈希生成。','focus默认最多100；catalog/support不受这个focus上限直接控制。别名支持真实性主要依靠模型提示，代码只检查字符串类型，不等于所有别名已逐条证实。','src/slopekg/knowledge_pipeline.py','KnowledgePipeline._recognize',True),
-('attribute','5 跨分块多对多归属','完整focus目录 + 当前batch + 文档用途候选','knowledge_attribute可并发；返回每chunk的对象绑定、span_ids/span_ranges与原子facts。区间只能在已提供来源内展开。坏绑定隔离，合法绑定保留；用真实span恢复chunk归属，表头补进允许证据。','只有focus进入常规归属；source_local会拦截无本页身份锚点的孤立数值。数字可能存在于OCR，却仍不成为某对象的属性。','src/slopekg/knowledge_claims.py','partition_attribution',True),
-('bind','6 本地归属补充与原子保留','模型绑定 + 名称、标题、表格行线索 + 原子候选','prepare_bindings补唯一名称和章节范围；再经过主体门控。_retain_attributed先保存通过同一来源检查的原子候选；后面模型摘要漏返，不能把这些已保存候选擦掉。','标题只是线索。抽象概念不能自动承接具体工程事实；同名、子对象和跨页数字可能仍待审。','src/slopekg/knowledge_composition.py','prepare_bindings',False),
-('synthesize','7 对象档案重组','对象非连续来源 + 完整身份目录 + 已提原子事实提示','composition_jobs按每来源len(text)+90、24000软预算分段。pack_jobs优先共享原文合批，最多6个不同对象。真实source_spans只传一份；单对象用SYNTHESIZE，多对象用RECOMPOSE。完整包再次计量。','可选原子提示放不下会计入omitted，但完整候选仍在doc.facts。对象响应逐个校验/隔离；模型没返回的量不会凭规则补造。','src/slopekg/knowledge_pipeline.py','KnowledgePipeline._composition_request',True),
-('gate','8 引文、量义与主体门控','原子事实 / 重组事实 / 关系','_item检查引文来自允许span、值/单位、非空scope、有效role；数据行补真实表头，单位按数值列检查。gate_ownership核具体对象、章节、同名与OCR置信度。','source_aligned表示字面及规则对齐；不代表专家验证。数值存在不证明字段含义正确。程序仍依赖模型理解field、scope、role。','src/slopekg/knowledge_pipeline.py','KnowledgePipeline._item',False),
-('review','9 有限语义复核','本地无质量问题且review_required的事实/关系','默认selective；普通对齐事实不逐条再调模型。最多4个批次，单批≤64条且完整请求能放下。关系强制review_required；可选复核用review_model（未另配时同一模型）。','本地已不合格的条目不会花API去修。复核用同一模型不具备统计上的独立性；verified_model仍不是人工核准。','src/slopekg/knowledge_pipeline.py','KnowledgePipeline._selective_review',True),
-('recover','10 一次受限未归属正文查漏','support/catalog标题、未归属正文、对象锚点','review之后才运行。只在有可识别编号/Markdown标题引用时触发；选含至少2个非数字字母/文字的未归属单元，按2×len(text)+160软计量，最多一批。完整请求不足就缩减并保留remaining_source_ids。','不是通用迭代查漏器；没有标题、数字为主的图形、超出一批的正文可能继续漏。排在可选复核后，也可能拿不到剩余调用额度。','src/slopekg/knowledge_recovery.py','recovery_package',True),
-('finish','11 冲突、覆盖、对象页与落盘','全部候选、各阶段状态、源哈希','同对象/field/scope/role/工况/时间的不同值会降为pending。对象页由已有事实派生，不再调API。保存run.json、facts.jsonl、relations.jsonl、缓存、可选输入、对象页。','任何阶段完成都不等于全文件完成。图形缺口、未选页、无归属页、错误、未组织对象或未完成复核/查漏可使文档partial。','src/slopekg/knowledge_pipeline.py','KnowledgePipeline._finish_document',False)]
+('entry','0 入口与参数','PDF路径列表 + 命名模型配置 + KnowledgeSettings','创建知联独立任务；网页提交max_calls/model_concurrency/ocr_pages及可选record_model_inputs，服务端不接收浏览器自选任意端点或密钥。prepare_only只准备本地证据。调试工作台默认开启完整输入输出留痕。','任务锁、路径与页面范围合法；模型/复核模型配置有效。','src/slopekg/knowledge_scan/knowledge_service.py','run_knowledge_recognition',False),
+('parse','1 解析与OCR复用','原件SHA-256、基读解析缓存、已完成OCR','只有完整且哈希和几何版本一致的缓存才复用；否则PdfParser.parse(generic=True)。PyMuPDF提文字，pdfplumber逐页找表。复用同原件OCR；稀疏页补全文OCR任务，ocr_pages>0才执行本地OCR。','原件变动、缓存不全、坐标非法、OCR未完成均可留下缺口。OCR是本地PaddleOCR，不是知联把图片发给大模型。','src/slopekg/knowledge_scan/knowledge_document.py','prepare_document',False),
+('units','2 证据单元与原始分块','文字块 / 表格行 / OCR行','单元保存id、page、text、bbox、source、表格cells/header_ids。默认单元文本约1400字符；再按2800字符拼初始chunk，重叠1个单元。表头可以跨chunk作为结构父证据重复附带。','这里是字符/结构切分，不是模型先做语义切分；重复证据、OCR缺字与表头误识别都可能继续传播。','src/slopekg/knowledge_scan/knowledge_document.py','pieces',False),
+('pack','3 完整请求容量与目录','chunk + 对象目录 + 可能的subject/context','len(SYSTEM)+len(阶段提示+“\\n输入：”+compact(context))≤60000。同时保留batch_chars软界。正文可继续按源单元拆分并带齐表头。导航元数据>20000时用完整身份索引，长描述/重复定位留本地。','身份索引本身或单源单元仍超限会明确失败；不是把max_tokens再加大就能修。初始预检不可能预知未来目录增长后的所有分批。','src/slopekg/knowledge_scan/knowledge_batching.py','pack_chunks',False),
+('discover','4 全文对象发现','当前批chunks + 已发现目录（含catalog）','逐批、串行请求knowledge_discover。模型分entity/concept及focus/catalog/support。有效mentions必须引用本批真实span。相同kind+规范name+context可复用身份；新id由doc+kind+name+context哈希生成。','focus默认最多100；catalog/support不受这个focus上限直接控制。别名支持真实性主要依靠模型提示，代码只检查字符串类型，不等于所有别名已逐条证实。','src/slopekg/knowledge_scan/knowledge_pipeline.py','KnowledgePipeline._recognize',True),
+('attribute','5 跨分块多对多归属','完整focus目录 + 当前batch + 文档用途候选','knowledge_attribute可并发；返回每chunk的对象绑定、span_ids/span_ranges与原子facts。区间只能在已提供来源内展开。坏绑定隔离，合法绑定保留；用真实span恢复chunk归属，表头补进允许证据。','只有focus进入常规归属；source_local会拦截无本页身份锚点的孤立数值。数字可能存在于OCR，却仍不成为某对象的属性。','src/slopekg/knowledge_scan/knowledge_claims.py','partition_attribution',True),
+('bind','6 本地归属补充与原子保留','模型绑定 + 名称、标题、表格行线索 + 原子候选','prepare_bindings补唯一名称和章节范围；再经过主体门控。_retain_attributed先保存通过同一来源检查的原子候选；后面模型摘要漏返，不能把这些已保存候选擦掉。','标题只是线索。抽象概念不能自动承接具体工程事实；同名、子对象和跨页数字可能仍待审。','src/slopekg/knowledge_scan/knowledge_composition.py','prepare_bindings',False),
+('synthesize','7 对象档案重组','对象非连续来源 + 完整身份目录 + 已提原子事实提示','composition_jobs按每来源len(text)+90、24000软预算分段。pack_jobs优先共享原文合批，最多6个不同对象。真实source_spans只传一份；单对象用SYNTHESIZE，多对象用RECOMPOSE。完整包再次计量。','可选原子提示放不下会计入omitted，但完整候选仍在doc.facts。对象响应逐个校验/隔离；模型没返回的量不会凭规则补造。','src/slopekg/knowledge_scan/knowledge_pipeline.py','KnowledgePipeline._composition_request',True),
+('gate','8 引文、量义与主体门控','原子事实 / 重组事实 / 关系','_item检查引文来自允许span、值/单位、非空scope、有效role；数据行补真实表头，单位按数值列检查。gate_ownership核具体对象、章节、同名与OCR置信度。','source_aligned表示字面及规则对齐；不代表专家验证。数值存在不证明字段含义正确。程序仍依赖模型理解field、scope、role。','src/slopekg/knowledge_scan/knowledge_pipeline.py','KnowledgePipeline._item',False),
+('review','9 有限语义复核','本地无质量问题且review_required的事实/关系','默认selective；普通对齐事实不逐条再调模型。最多4个批次，单批≤64条且完整请求能放下。关系强制review_required；可选复核用review_model（未另配时同一模型）。','本地已不合格的条目不会花API去修。复核用同一模型不具备统计上的独立性；verified_model仍不是人工核准。','src/slopekg/knowledge_scan/knowledge_pipeline.py','KnowledgePipeline._selective_review',True),
+('recover','10 一次受限未归属正文查漏','support/catalog标题、未归属正文、对象锚点','review之后才运行。只在有可识别编号/Markdown标题引用时触发；选含至少2个非数字字母/文字的未归属单元，按2×len(text)+160软计量，最多一批。完整请求不足就缩减并保留remaining_source_ids。','不是通用迭代查漏器；没有标题、数字为主的图形、超出一批的正文可能继续漏。排在可选复核后，也可能拿不到剩余调用额度。','src/slopekg/knowledge_scan/knowledge_recovery.py','recovery_package',True),
+('finish','11 冲突、覆盖、对象页与落盘','全部候选、各阶段状态、源哈希','同对象/field/scope/role/工况/时间的不同值会降为pending。对象页由已有事实派生，不再调API。保存run.json、facts.jsonl、relations.jsonl、缓存、可选输入、对象页。','任何阶段完成都不等于全文件完成。图形缺口、未选页、无归属页、错误、未组织对象或未完成复核/查漏可使文档partial。','src/slopekg/knowledge_scan/knowledge_pipeline.py','KnowledgePipeline._finish_document',False)]
 
 PARAM_NOTES={
 'chunk_chars':'初始chunk正文软目标。单元pieces上限max(200,该值//2)，默认1400；表头加入后可超过chunk软值。',
@@ -94,7 +94,13 @@ def collect_source():
            'knowledge_ownership','knowledge_roles','knowledge_tables','knowledge_recovery','knowledge_service',
            'document_pipeline','document_settings','document_prompts','document_contract','document_workflow','document_service','document_render',
            'visual_runtime','visual_evidence','visual_contract','visual_batching','model_client','model_limits','parsers','ocr','provenance']
-    files={n:source('src/slopekg/'+n+'.py') for n in names}
+    # 源码已按业务分包；保留旧字典键供页面索引，但只读取实际唯一的源码位置。
+    files = {}
+    for name in names:
+        matches = list((ROOT/'src/slopekg').glob('*/'+name+'.py'))
+        if len(matches) != 1:
+            raise ValueError('源码模块位置不唯一或不存在：'+name)
+        files[name] = source(matches[0].relative_to(ROOT).as_posix())
     files.update({
         'assessment_debug_flow':source('src/slopekg/standard_assessment/debug_flow.py'),
         'assessment_debug_http':source('src/slopekg/standard_assessment/debug_http.py'),
@@ -257,7 +263,7 @@ def main():
     # Local value-matching check only, using the same preserved open evidence.
     # Does not run recognition, all-item gating, OCR, or a model client.
     sys.path.insert(0,str(ROOT/'src'))
-    from slopekg.knowledge_evidence import value_supported
+    from slopekg.knowledge_scan.knowledge_evidence import value_supported
     guide=next(c for c in data['cases'] if c['id']=='guide')
     old=next(v for v in guide['variants'] if '环境恢复后' in v['label'])
     fact=next(f for f in old['doc']['facts'] if f['id']=='k_f3d6b0d70c80205b76748b')

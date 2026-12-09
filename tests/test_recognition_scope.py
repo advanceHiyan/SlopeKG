@@ -5,9 +5,9 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import AsyncMock, Mock, patch
 
-from slopekg.parsers import classify_page
-from slopekg.knowledge_document import ensure_full_page_ocr
-from slopekg.visual_pipeline import VisualPipeline
+from slopekg.basic_scan.parsers import classify_page
+from slopekg.knowledge_scan.knowledge_document import ensure_full_page_ocr
+from slopekg.visual_scan.visual_pipeline import VisualPipeline
 
 
 class RecognitionScopeTests(TestCase):

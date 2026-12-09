@@ -56,7 +56,7 @@
 入口
   主入口：/web/pdf-ingestion.html；原 /web/agent-recognition.html 继续可用。
   左侧历史任务/路线切换，中间对话/操作轨迹/结果/调用，右侧原页与生成文件。
-  旧基读、视读上传管理移至 /web/pdf-library.html；其他路线独立调试入口保留。
+  上传、选择与预览资料在识别页面完成；各路识别任务在对应页面查看和删除。
   常规CLI：D:/environment/Anaconda/envs/slopekg/python.exe scripts/run_pipeline.py --recognizer agent --pdf <PDF完整路径> --model-profile config/models/deepseek-knowledge-max.json
   开放资料包：D:/environment/Anaconda/envs/slopekg/python.exe scripts/run_agent_recognition.py --input-pack <包目录>
   启动预检：上条命令追加 --preflight-only；只准备资料则追加 --prepare-only。

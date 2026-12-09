@@ -13,8 +13,8 @@
 .recognition-file small { color: var(--muted); white-space: nowrap; }
 .recognition-pagination { display: flex; align-items: center; justify-content: flex-end; gap: 12px; margin-top: 12px; }
 .recognition-card details { max-width: 430px; overflow-wrap: anywhere; margin-top: 8px; }
-.recognition-card summary, .legacy-controls summary { cursor: pointer; }
-.legacy-controls { margin-top: 16px; }
+.recognition-card summary, .parsing-settings summary { cursor: pointer; }
+.parsing-settings { margin-top: 16px; }
 .job-progress-track.indeterminate span { width: 35% !important; opacity: .6; }
 @media (max-width: 600px) {
   .recognition-doc-head { align-items: stretch; flex-direction: column; }

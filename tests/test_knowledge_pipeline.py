@@ -11,15 +11,18 @@ import unittest
 from unittest.mock import patch
 import fitz
 
-from slopekg import knowledge_prompts as prompts
-from slopekg.knowledge_document import prepare_document
-from slopekg.knowledge_pipeline import KnowledgePipeline as PipelineImplementation, resolve_source_handle
-from slopekg.visual_contract import ContractError
-from slopekg.knowledge_settings import KnowledgeSettings
-from slopekg.knowledge_service import knowledge_job_options, knowledge_payload
-from slopekg.model_client import ModelError
+from slopekg.knowledge_scan import knowledge_prompts as prompts
+from slopekg.knowledge_scan.knowledge_document import prepare_document
+from slopekg.knowledge_scan.knowledge_pipeline import (
+    KnowledgePipeline as PipelineImplementation,
+    resolve_source_handle,
+)
+from slopekg.visual_scan.visual_contract import ContractError
+from slopekg.knowledge_scan.knowledge_settings import KnowledgeSettings
+from slopekg.knowledge_scan.knowledge_service import knowledge_job_options, knowledge_payload
+from slopekg.models.model_client import ModelError
 from slopekg.pipeline import DemoPipeline
-from slopekg.storage import write_json, read_json
+from slopekg.core.storage import write_json, read_json
 from tests.support import workspace_paths
 
 

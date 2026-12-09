@@ -5,9 +5,13 @@ import re
 from unittest.mock import patch
 
 from slopekg.config import PATHS
-from slopekg.engineering import extract_parameter_cells, extract_factor_cells, extract_engineering_tables
-from slopekg.graph_builder import unique_stability_scenarios
-from slopekg.risk import worst_stability_record, stability_record
+from slopekg.engineering.engineering import (
+    extract_parameter_cells,
+    extract_factor_cells,
+    extract_engineering_tables,
+)
+from slopekg.graph.graph_builder import unique_stability_scenarios
+from slopekg.engineering.risk import worst_stability_record, stability_record
 
 
 class EngineeringTableTests(unittest.TestCase):

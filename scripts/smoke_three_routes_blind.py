@@ -19,19 +19,20 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
 
-from slopekg import knowledge_prompts, visual_contract
-from slopekg.basic_pipeline import BasicPipeline
+from slopekg.knowledge_scan import knowledge_prompts
+from slopekg.visual_scan import visual_contract
+from slopekg.basic_scan.basic_pipeline import BasicPipeline
 from slopekg.config import DemoPaths
-from slopekg.extractors import extract_domain_candidates
-from slopekg.graph_builder import build_automatic_graph
-from slopekg.knowledge_pipeline import KnowledgePipeline
-from slopekg.knowledge_settings import KnowledgeSettings
-from slopekg.model_client import CompatibleVisionClient, ModelError, ModelProfile
-from slopekg.parsers import PdfParser
-from slopekg.provenance import runtime_identity
-from slopekg.storage import write_json, write_jsonl
-from slopekg.visual_pipeline import VisualPipeline
-from slopekg.visual_settings import VisualSettings
+from slopekg.basic_scan.extractors import extract_domain_candidates
+from slopekg.graph.graph_builder import build_automatic_graph
+from slopekg.knowledge_scan.knowledge_pipeline import KnowledgePipeline
+from slopekg.knowledge_scan.knowledge_settings import KnowledgeSettings
+from slopekg.models.model_client import CompatibleVisionClient, ModelError, ModelProfile
+from slopekg.basic_scan.parsers import PdfParser
+from slopekg.core.provenance import runtime_identity
+from slopekg.core.storage import write_json, write_jsonl
+from slopekg.visual_scan.visual_pipeline import VisualPipeline
+from slopekg.visual_scan.visual_settings import VisualSettings
 
 
 def sha(path):

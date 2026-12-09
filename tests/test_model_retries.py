@@ -7,17 +7,20 @@ import threading
 import time
 import unittest
 
-from slopekg.knowledge_settings import KnowledgeSettings
-from slopekg.visual_runtime import VisualRuntime
-from slopekg.visual_contract import ContractError
-from slopekg.model_client import ModelError
-from slopekg.storage import read_json
-from slopekg.knowledge_pipeline import KnowledgePipeline
+from slopekg.knowledge_scan.knowledge_settings import KnowledgeSettings
+from slopekg.visual_scan.visual_runtime import VisualRuntime
+from slopekg.visual_scan.visual_contract import ContractError
+from slopekg.models.model_client import ModelError
+from slopekg.core.storage import read_json
+from slopekg.knowledge_scan.knowledge_pipeline import KnowledgePipeline
 from tests.test_knowledge_pipeline import document
 from tests.test_knowledge_v3 import BatchModel
 from tests.test_knowledge_ownership import fixture
-from slopekg.knowledge_ownership import explicit_section_owners, ambiguous_entity_labels
-from slopekg.knowledge_composition import composition_jobs
+from slopekg.knowledge_scan.knowledge_ownership import (
+    explicit_section_owners,
+    ambiguous_entity_labels,
+)
+from slopekg.knowledge_scan.knowledge_composition import composition_jobs
 
 
 class Responses:

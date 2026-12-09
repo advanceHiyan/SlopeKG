@@ -8,9 +8,9 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, build_opener, ProxyHandler
 
-from slopekg import slope_attributes as attributes, slope_library as library
-from slopekg.agent_gateway import dump
-from slopekg.attribute_contract import contract
+from slopekg.library import slope_attributes as attributes, slope_library as library
+from slopekg.DSHscan.gateway import dump
+from slopekg.library.attribute_contract import contract
 from slopekg.server import SlopeKGHandler
 from tests.test_attribute_contract import dictionary
 from tests import test_slope_library as lifecycle

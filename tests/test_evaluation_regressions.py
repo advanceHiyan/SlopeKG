@@ -1,8 +1,14 @@
 import unittest
 
-from slopekg.engineering import extract_factor_cells
-from slopekg.extractors import extract_document_observations, extract_section_values, extract_stability_scenarios, station_section_segments, extract_structural_planes
-from slopekg.observation import supported_observation, belongs_to_station
+from slopekg.engineering.engineering import extract_factor_cells
+from slopekg.basic_scan.extractors import (
+    extract_document_observations,
+    extract_section_values,
+    extract_stability_scenarios,
+    station_section_segments,
+    extract_structural_planes,
+)
+from slopekg.engineering.observation import supported_observation, belongs_to_station
 
 
 class EvaluationRegressionTests(unittest.TestCase):

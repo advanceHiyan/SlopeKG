@@ -27,11 +27,12 @@ test('fourth route preserves records, supports stages, and sends only explicitly
   });
   await page.goto('http://slopekg.test/web/document-recognition.html');
   await page.locator('#files input').waitFor();await page.locator('#records article').waitFor();
-  await page.locator('#files input').check();assert.equal(await page.locator('#run').isDisabled(),true);
+  await page.locator('#files input').check();assert.equal(await page.locator('#run').isEnabled(),true);
+  assert.equal(await page.locator('#allow').count(),0);
   await page.locator('#prepare').click();await page.waitForFunction(()=>!document.querySelector('#prepare').disabled);
   assert.equal(sent[0].recognizer,'document');assert.equal(sent[0].prepare_only,true);assert.equal(sent[0].allow_external,false);
   assert.deepEqual(sent[0].input_pdfs,['nested/anonymous.pdf']);
-  await page.locator('#allow').check();await page.locator('#run').click();await page.waitForFunction(()=>!document.querySelector('#prepare').disabled);
+  await page.locator('#run').click();await page.waitForFunction(()=>!document.querySelector('#prepare').disabled);
   assert.equal(sent[1].allow_external,true);assert.deepEqual(sent[1].document_settings,{max_calls:24,record_model_inputs:true});
   assert.equal('knowledge_settings' in sent[1],false);
   await page.locator('#stage').selectOption('blocks');await page.locator('#records .source').waitFor();

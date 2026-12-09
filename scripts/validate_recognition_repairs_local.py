@@ -7,14 +7,14 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT/'src'))
-from slopekg.extractors import extract_domain_candidates
-from slopekg.knowledge_document import prepare_document
-from slopekg.knowledge_pipeline import partition_composition
-from slopekg.knowledge_settings import KnowledgeSettings
-from slopekg.model_client import ModelProfile
-from slopekg.model_limits import LIMIT_SOURCES
-from slopekg.parsers import PdfParser
-from slopekg.provenance import runtime_identity
+from slopekg.basic_scan.extractors import extract_domain_candidates
+from slopekg.knowledge_scan.knowledge_document import prepare_document
+from slopekg.knowledge_scan.knowledge_pipeline import partition_composition
+from slopekg.knowledge_scan.knowledge_settings import KnowledgeSettings
+from slopekg.models.model_client import ModelProfile
+from slopekg.models.model_limits import LIMIT_SOURCES
+from slopekg.basic_scan.parsers import PdfParser
+from slopekg.core.provenance import runtime_identity
 
 BASE = ROOT/'outputs/20261031_三路盲测_阶段1'
 OUT = ROOT/'outputs/20261031_三路修复复测'

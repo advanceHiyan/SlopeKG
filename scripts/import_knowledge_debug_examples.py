@@ -16,10 +16,18 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from slopekg.config import PATHS
-from slopekg import recognition_debug as debug
-from slopekg.debug_history import (capture_snapshot, checked_artifact, create_record,
-    get_record, list_records, record_dir, seal_record, update_record)
-from slopekg.storage import read_json, write_json
+from slopekg.debug import recognition_debug as debug
+from slopekg.debug.debug_history import (
+    capture_snapshot,
+    checked_artifact,
+    create_record,
+    get_record,
+    list_records,
+    record_dir,
+    seal_record,
+    update_record,
+)
+from slopekg.core.storage import read_json, write_json
 
 OUT = ROOT / "outputs/知联调试"
 ALLOWED = {

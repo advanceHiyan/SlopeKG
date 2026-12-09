@@ -6,9 +6,9 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from slopekg import assessment_rule_library as library
-from slopekg.assessment_rule_updates import apply_update, preview_update
-from slopekg.assessment_calculations import calculate
+from slopekg.assessment import assessment_rule_library as library
+from slopekg.assessment.assessment_rule_updates import apply_update, preview_update
+from slopekg.assessment.assessment_calculations import calculate
 from slopekg.config import PATHS
 
 

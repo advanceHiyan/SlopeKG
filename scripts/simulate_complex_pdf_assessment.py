@@ -243,8 +243,8 @@ def materialize():
 
 
 def freeze():
-    from slopekg.knowledge_settings import KnowledgeSettings
-    from slopekg.model_client import ModelProfile
+    from slopekg.knowledge_scan.knowledge_settings import KnowledgeSettings
+    from slopekg.models.model_client import ModelProfile
     if (OUT/'冻结协议.json').exists():raise RuntimeError('Already frozen')
     source_hashes={str(p.relative_to(ROOT)):sha(p) for p in sorted((ROOT/'src/slopekg').rglob('*.py'))}
     source_hashes['scripts/simulate_complex_pdf_assessment.py']=sha(Path(__file__))
@@ -254,7 +254,7 @@ def freeze():
     settings=KnowledgeSettings(max_calls=40,model_concurrency=3,review_mode='none',max_review_calls=0,
                                record_model_inputs=True,ocr_pages=4,max_transient_retries=1,transient_retry_budget=2)
     files=[OUT/x['path'] for x in load(OUT/'资料目录.json')['documents']]
-    from slopekg import knowledge_prompts
+    from slopekg.knowledge_scan import knowledge_prompts
     prompt_values={k:v for k,v in vars(knowledge_prompts).items() if k.isupper() and isinstance(v,str)}
     dump(OUT/'冻结协议.json',{'synthetic':True,'open_development':True,'hidden_set_used':False,
          'stage':'before_debugging','scope':'Knowledge recognition, isolated test bridge, existing standard service',
@@ -271,9 +271,9 @@ def freeze():
 
 
 def recognize():
-    from slopekg.knowledge_pipeline import KnowledgePipeline
-    from slopekg.knowledge_settings import KnowledgeSettings
-    from slopekg.model_client import CompatibleVisionClient,ModelProfile
+    from slopekg.knowledge_scan.knowledge_pipeline import KnowledgePipeline
+    from slopekg.knowledge_scan.knowledge_settings import KnowledgeSettings
+    from slopekg.models.model_client import CompatibleVisionClient, ModelProfile
     protocol=load(OUT/'冻结协议.json')
     if (OUT/'模型运行已启动.json').exists():raise RuntimeError('One-shot recognition already started; do not repeat billed/unknown requests')
     for rel,digest in protocol['source_hashes'].items():
@@ -301,7 +301,7 @@ def recognize():
 
 def legacy_map(fact):
     """The old test bridge, frozen for comparison, not production software."""
-    from slopekg.standard_assessment.contract import enumeration,number
+    from slopekg.standard_assessment.contract import enumeration, number
     field=fact.get('field','');value=str(fact.get('value',''))
     quotes=''.join(e.get('quote','') for e in fact.get('evidence',[]))
     if fact.get('status')=='rejected' or not quotes:return None
@@ -317,7 +317,7 @@ def assess(stage='before'):
     if stage!='before':return assess_current(stage)
     from slopekg.config import PATHS
     from slopekg.standard_assessment import StandardAssessmentService
-    from slopekg.standard_assessment.contract import CONTRACT_VERSION,fact_record,identity
+    from slopekg.standard_assessment.contract import CONTRACT_VERSION, fact_record, identity
     audit=load(OUT/'隔离归档_识别全量审计.json');run=audit['recognition_run']
     targets=load(OUT/'评估目标.json')['targets']
     docs={Path(d['path']).name.split('_',1)[0]:d for d in run['documents']}
@@ -367,8 +367,13 @@ def assess(stage='before'):
 def assess_current(stage):
     from slopekg.config import PATHS
     from slopekg.standard_assessment import StandardAssessmentService
-    from slopekg.standard_assessment.contract import CONTRACT_VERSION,fact_record,identity
-    from slopekg.standard_assessment.knowledge_bridge import VERSION,candidate,compact,explicit_judgment_candidates
+    from slopekg.standard_assessment.contract import CONTRACT_VERSION, fact_record, identity
+    from slopekg.standard_assessment.knowledge_bridge import (
+        VERSION,
+        candidate,
+        compact,
+        explicit_judgment_candidates,
+    )
     run=load(OUT/'隔离归档_识别全量审计.json')['recognition_run']
     targets=load(OUT/'评估目标.json')['targets']
     docs={Path(d['path']).name.split('_',1)[0]:d for d in run['documents']}

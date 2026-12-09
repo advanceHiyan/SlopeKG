@@ -10,7 +10,7 @@ from contextlib import redirect_stdout
 from slopekg.pipeline import DemoPipeline
 from slopekg.server import SlopeKGHandler
 from slopekg.jobs import PipelineJobManager
-from slopekg.storage import read_json, write_json
+from slopekg.core.storage import read_json, write_json
 from tests.support import workspace_paths
 from scripts import run_pipeline
 

@@ -4,7 +4,7 @@ import unittest
 import tempfile
 from pathlib import Path
 
-from slopekg.storage import write_jsonl
+from slopekg.core.storage import write_jsonl
 from scripts.evaluate_page_extraction import evaluate
 
 
