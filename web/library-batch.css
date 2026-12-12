@@ -1,0 +1,80 @@
+.batch-main{width:min(1560px,96%);margin:18px auto 0;font-size:16px;color:#1b3335;line-height:1.55}
+.batch-main h1{font-size:26px;margin:12px 0 0}.batch-main h2{font-size:20px;margin:0}
+.batch-main p{margin:6px 0 12px;color:#536767;overflow-wrap:anywhere}
+.batch-path,.toolrow,.batch-tabs,#bar,#scanDialog header{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.batch-path,#bar{justify-content:space-between}
+.batch-card,#loading,#done,#bar{background:white;border:1px solid #d1dfdc;border-radius:14px;padding:16px}
+.batch-main a:not(.button),.page{color:#106653;font-weight:600;text-decoration:none}
+.batch-main button,#scanDialog button{font:inherit;cursor:pointer;min-height:40px;border:1px solid transparent;border-radius:8px;padding:6px 13px;font-weight:600}
+.batch-main .page{font-size:14px;background:transparent;padding:4px 6px;min-height:34px}
+.batch-main .light,#scanDialog .light,.batch-tabs button{background:white;border-color:#bfcecc;color:#20564e}
+.batch-main button:hover:not(:disabled),#scanDialog button:hover:not(:disabled),.batch-main a:not(.button):hover{background:#e4f4ed;color:#164f44}
+.batch-main button:disabled{cursor:not-allowed}
+.batch-tabs button[aria-pressed=true],.batch-main .primary,#scanDialog .primary{background:#126453;color:white}
+.batch-tabs{margin:16px 0 12px}
+.batch-main input:not([type=checkbox]),.batch-main select{font:inherit;min-width:0;max-width:100%;padding:8px;border:1px solid #bacdc9;border-radius:7px;background:white;color:#172d30}
+.batch-main input:disabled,.batch-main select:disabled{background:#f6f8f7;color:#385451;opacity:1}
+.batch-main input[type=checkbox]{width:19px;height:19px;vertical-align:middle;accent-color:#106653;cursor:pointer}
+.toolrow{margin:8px 0}.toolrow select{max-width:325px}.toolrow input{width:190px}
+#grid{overflow:auto;max-height:calc(100dvh - 330px);min-height:240px;scrollbar-gutter:stable;margin-top:13px}
+#grid table{table-layout:fixed;width:100%;min-width:1010px;border-collapse:separate;border-spacing:0}
+#grid td,#grid th{font-size:15px;padding:10px 8px;text-align:left;vertical-align:top;border-bottom:1px solid #dce4e2;white-space:normal;overflow-wrap:anywhere}
+#grid thead th{position:sticky;top:0;background:#e9f1ee;color:#274440;z-index:1}
+#grid td input:not([type=checkbox]),#grid td select{width:100%;font-size:15px}
+#grid td:first-child,#grid th:first-child{width:65px}
+.locations th:nth-child(2){width:29%}.locations th:nth-child(3),.locations th:nth-child(6){width:10%}
+.locations th:nth-child(4),.locations th:nth-child(5){width:14%}
+.attrs th:nth-child(2){width:22%}.attrs th:nth-child(3){width:18%}.attrs th:nth-child(4){width:22%}
+#grid small,#grid summary:not(.button){display:block;color:#405c5a;font-size:14px;margin-top:4px}#grid summary{display:list-item;cursor:pointer}
+#grid .picked{background:#ebf7f0}#grid tr:hover{background:#f0f7f7}
+.edit-cell{display:grid;grid-template-columns:minmax(0,1fr) 62px;gap:4px}
+#grid .special,#grid .warn{display:block;padding:6px;color:#8c5208;background:#fff4d9;margin:4px 0;border-radius:6px}
+.batch-main #bar{position:sticky;bottom:0;box-shadow:0 -4px 18px #153b3814;z-index:2;margin:12px 0 18px;flex-wrap:nowrap}
+.batch-main #notice{margin:0;color:#a12e24}
+#bar .batch-path{flex-shrink:0}
+.review{padding:10px 4px;border-bottom:1px solid #dce4e2}.tag{display:inline-block;padding:4px 7px;margin:4px;background:#eff5f3;overflow-wrap:anywhere}
+.sign{display:grid;grid-template-columns:1fr 3fr;gap:14px;margin:15px 0}.sign input:not([type=checkbox]){width:100%}.sign .confirm{grid-column:1/-1;font-weight:650}
+#scanDialog{border:none;border-radius:12px;width:min(95%,1060px);padding:15px;max-height:94dvh}
+#scanDialog::backdrop{background:#122a2a99}#scanTitle{flex:1}#sheet{overflow:auto;max-height:70vh}
+#scan{display:block;width:100%;max-width:none}#scan.zoom{width:max(150%,1120px)}
+.batch-head,.source-parts{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.batch-head h1,.batch-head p{margin:0}
+.sign .confirm{display:flex;align-items:center;gap:8px;min-height:46px;padding:9px;background:#f0f7f4;border-radius:10px;cursor:pointer}
+.sign .confirm input{flex-shrink:0}
+.sign{padding-bottom:12px}
+.source-parts{gap:8px;font-size:14px}
+.source-parts span{background:#e5f3eb;color:#145d45;padding:2px 6px;border-radius:6px}
+@media(min-width:1040px) and (min-height:620px){
+  .batch-main{margin-top:0;height:calc(100dvh - 66px);display:flex;flex-direction:column;font-size:15px}
+  .batch-head{padding:9px 0}.batch-head h1{font-size:21px}.batch-head p{font-size:14px}
+  #workspace:not([hidden]){flex:1;display:flex;flex-direction:column;min-height:0}
+  .batch-tabs{margin:0 0 8px}
+  .batch-card{flex:1;display:flex;flex-direction:column;min-height:0;padding:8px 13px}
+  #grid{flex:1;min-height:0;max-height:none;margin-top:4px}
+  #grid td,#grid th{padding:7px}
+  .batch-main .page{padding:2px 4px;min-height:28px}
+  .batch-main #bar{margin:6px 0;padding:8px 14px}
+  .toolrow{margin:4px 0}.toolrow span{font-size:14px;color:#576c6d}
+  #tools p{font-size:14px;margin:0 0 5px}
+  .batch-main input:not([type=checkbox]),.batch-main select{padding:6px}
+}
+.shared-info>div{display:grid;grid-template-columns:230px 1fr 110px 2fr;align-items:center;gap:10px;padding:14px 4px;border-top:1px solid #dce4e2}
+.shared-info input:not([type=checkbox]){width:100%;min-width:0}
+.shared-info label{cursor:pointer;font-weight:600}
+.shared-info small{font-weight:400;padding-left:28px}
+.shared-info>div:has(input:checked){background:#ebf7f0}
+#classifyField{max-width:290px}
+@media(max-width:760px){
+  .shared-info>div{grid-template-columns:1fr 110px}
+  .shared-info label,.shared-info [data-prop=quote]{grid-column:1/-1}
+  .batch-main{width:94%}.batch-main h1{font-size:23px}
+  .batch-tabs,.toolrow{gap:6px}.batch-main button{font-size:15px;padding:7px 9px}
+  .batch-card{padding:10px}#grid{max-height:65vh;scrollbar-gutter:auto}#grid table,#grid tbody,#grid tr,#grid td{display:block;width:100%!important;min-width:0}
+  #grid tr{border:1px solid #becfc9;border-radius:9px;margin-bottom:10px;padding:8px}
+  #grid thead{display:none}#grid td{padding:4px;border:0}#grid td:first-child{font-weight:600}#grid td:first-child:has(input):before{content:'选择 '}
+  #grid .locations td:is(:nth-child(3),:nth-child(4),:nth-child(5),:nth-child(6)){display:inline-block;width:50%!important}
+  #grid .locations td:nth-child(3):before{content:'路线'}#grid .locations td:nth-child(4):before{content:'起点'}#grid .locations td:nth-child(5):before{content:'终点'}#grid .locations td:nth-child(6):before{content:'左右侧'}
+  #grid td input:not([type=checkbox]),#grid td select{display:block;font-size:16px}
+  .batch-main #bar{flex-wrap:wrap;padding:10px;gap:6px}.sign{grid-template-columns:1fr}
+  .toolrow select{width:100%}
+}

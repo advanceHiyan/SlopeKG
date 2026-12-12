@@ -8,7 +8,7 @@ bind 核对实际边坡归属，source_file/page_image 打开归档 PDF 与原�
 身份主档见 slope_identity.py，属性版本及人工采用见 slope_attributes.py。
 来源登记库 source_catalog 与这里的 PDF 归档仍是不同职责。
 """
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 import hashlib
@@ -88,20 +88,26 @@ def _database(paths):
         db.close()
 
 
-def legacy_slopes(paths):
+def legacy_slopes(paths, graph=None):
     # No derived risk/evaluation data is read or migrated here.
     from .deletion import blocked_ids
     deleted=blocked_ids(paths,'slope')
-    return [n for n in read_json(paths.graph_json, {}).get('nodes', []) if n.get('type') == 'Slope' and n['id'] not in deleted]
+    if graph is None:
+        graph = read_json(paths.graph_json, {})
+    return [n for n in graph.get('nodes', []) if n.get('type') == 'Slope' and n['id'] not in deleted]
 
 
 def _seed_legacy(db, paths):
     from .slope_identity import seed
-    if read_json(paths.graph_json,{}).get('meta',{}).get('library_intake')=='manual':return
-    for row in legacy_slopes(paths):
+    graph = read_json(paths.graph_json, {})
+    nodes = {s['id']: s for s in legacy_slopes(paths, graph)}
+    if graph.get('meta',{}).get('library_intake') == 'manual':
+        return nodes
+    for row in nodes.values():
         db.execute('INSERT OR IGNORE INTO slopes VALUES(?,?,?,?)',
                    (row['id'], row.get('label') or row.get('name') or row['id'], 'legacy', now()))
         seed(db, row)
+    return nodes
 
 
 def legacy_fields(paths, slope_id, nodes=None):
@@ -271,7 +277,7 @@ def ingest(paths, run, *, route=None, run_id=None, explicit=False):
     receipt = {'status': 'partial' if errors else 'stored', 'run_id': run_id, 'route': route, 'explicit':explicit,
             'snapshots': receipts, 'errors': errors,
             'message': (f'已保存 {len(receipts)} 份识别来源；{len(errors)} 份资料保存失败，请查看原因后重试' if errors else
-                        f'已保存 {len(receipts)} 份识别资料；下一步选择所属边坡，再核对并采用属性'),
+                        f'已保存 {len(receipts)} 份识别资料。可打开整表查看位置与属性。'),
             'url': '/web/slope-library.html'}
     with database(paths) as db:
         db.execute('INSERT INTO intakes(route,run_id,payload) VALUES(?,?,?)', (route, run_id, encoded(receipt)))
@@ -324,29 +330,12 @@ def _ingest_document(paths, run, doc, route, run_id):
         objects = [{'key': '__document__', 'label': source.name+' · 文档附件', 'kind': 'document',
                     'parent': '', 'object': {}, 'facts': [], 'issues': ['尚无可归属的边坡对象']}]
     import fitz
+    from .figure_catalog import build_catalog
     with fitz.open(source) as pdf:
         page_count = len(pdf)
-    selected = doc.get('selection', {}).get('selected_pages') or doc.get('selected_pages')
-    selected = set(selected or range(1, page_count+1))
-    assets = list(doc.get('archived_figures', []))
-    # Embedded visual objects are preserved without interpreting their content.
-    # A full-page raster can be a scanned survey: it is never skipped as a figure.
-    with fitz.open(source) as pdf:
-        from ..recognition.recognition_scope import figure
-        for number in sorted(selected):
-            if type(number) is not int or not 1 <= number <= page_count:
-                continue
-            page = pdf[number-1]
-            for image in page.get_image_info():
-                rect = fitz.Rect(image['bbox']) * page.rotation_matrix
-                rect &= page.rect
-                if rect.is_empty or rect.get_area()/page.rect.get_area() > .85:
-                    continue
-                box = [max(0, rect.x0/page.rect.width), max(0, rect.y0/page.rect.height),
-                       min(1, rect.x1/page.rect.width), min(1, rect.y1/page.rect.height)]
-                if not any(a.get('page') == number and a.get('bbox') and
-                           all(abs(a['bbox'][i]-box[i]) < .025 for i in range(4)) for a in assets):
-                    assets.append(figure(number, box, kind='embedded_visual_unclassified'))
+        selected = doc.get('selection', {}).get('selected_pages') or doc.get('selected_pages')
+        selected = set(selected or range(1, page_count+1))
+        assets = build_catalog(pdf, selected, doc.get('archived_figures', []))
     for obj in objects:
         for fact in obj['facts']:
             for evidence in fact['evidence']:
@@ -426,7 +415,7 @@ def catalog(paths, *, snapshot='', run_id='', route=''):
         current, _ = _store(paths, route, 'live')
         run_id = run_key(current)
     with database(paths) as db:
-        _seed_legacy(db, paths)
+        legacy = _seed_legacy(db, paths)
         rows = [dict(r) for r in db.execute('''SELECT s.*, count(DISTINCT b.id) AS sources,
                   count(DISTINCT r.id) AS versions FROM slopes s LEFT JOIN bindings b ON b.slope_id=s.id
                   LEFT JOIN records r ON r.binding_id=b.id
@@ -439,7 +428,6 @@ def catalog(paths, *, snapshot='', run_id='', route=''):
         pending = [{**next((r for r in members if r['id'] == group), members[0]),
                     'source_objects': len(members)} for group, members in groups.items()]
         from .slope_identity import profile
-        legacy = {s['id']: s for s in legacy_slopes(paths)}
         for row in rows:
             row['identity'] = profile(db, row['id'])
             row['legacy_fields'] = len(legacy_fields(paths, row['id'], legacy))
@@ -466,9 +454,53 @@ def catalog(paths, *, snapshot='', run_id='', route=''):
                            'linked':sum(s['stage']!='draft' for s in shown_snapshots)}}
 
 
-def detail(paths, *, slope_id='', binding_id='', snapshot_id=''):
-    with database(paths) as db:
-        _seed_legacy(db, paths)
+def _display_attribute(fact, compiled, fields):
+    """Only decorate a decoded copy. Bare child labels do not identify the parent."""
+    from .attribute_contract import recognition_metadata
+    raw = fact['raw']
+    if (fact.get('attribute_mapping_basis') in (None, 'exact_label', 'unresolved')
+            and fact.get('attribute_mapping_review') in (None, 'pending', 'not_applicable')):
+        mapping = recognition_metadata(raw, compiled)
+        spec = fields.get(mapping['attribute_code'])
+        if spec and mapping['attribute_mapping_basis'] == 'exact_label':
+            label = raw.get('field') or raw.get('property_code') or raw.get('property')
+            if label.strip() not in (spec['code'], spec['label_path'], spec.get('previous_code')):
+                # A unique leaf like “长度” can describe a rock, a crack or another object.
+                mapping.update(attribute_code=None, attribute_mapping_status='unmapped',
+                               attribute_mapping_basis='unresolved', attribute_mapping_review='not_applicable')
+                fact['field_label'] = label
+                fact.pop('section_label', None)
+        fact.update(mapping)
+    spec = fields.get(fact.get('attribute_code'))
+    if spec:
+        fact['field_label'] = spec['label_path']
+        fact['section_label'] = spec['section_label']
+
+
+class DetailInputs:
+    """Share immutable source data within one request. Always re-read bindings and revisions."""
+    def __init__(self, db, paths):
+        from .attribute_contract import contract
+        self.legacy = _seed_legacy(db, paths)
+        self.compiled = contract(paths)
+        self.specs = {f['code']: f for f in self.compiled['fields']}
+        self.snapshots = {}
+
+    def snapshot(self, db, sid, compact):
+        key = (sid, compact)
+        if key not in self.snapshots:
+            snap = json.loads(db.execute('SELECT payload FROM snapshots WHERE id=?', (sid,)).fetchone()[0])
+            if compact:
+                snap['figures'] = []
+            for index, asset in enumerate(snap['figures']):
+                asset['image_url'] = '/api/slope-library/figure?snapshot='+sid+'&index='+str(index)
+            self.snapshots[key] = snap
+        return self.snapshots[key]
+
+
+def detail(paths, *, slope_id='', binding_id='', snapshot_id='', db=None, compact=False, inputs=None):
+    with (database(paths) if db is None else nullcontext(db)) as db:
+        inputs = inputs or DetailInputs(db, paths)
         slope = db.execute('SELECT * FROM slopes WHERE id=?', (slope_id,)).fetchone() if slope_id else None
         document = None
         if snapshot_id:
@@ -487,23 +519,17 @@ def detail(paths, *, slope_id='', binding_id='', snapshot_id=''):
             raise KeyError('找不到这份边坡档案或待归属资料')
         sources = []
         identity_cache = {}
-        from .attribute_contract import contract
-        field_specs = {f['code']:f for f in contract(paths)['fields']}
         for binding in bindings:
-            records = db.execute('''SELECT r.*,s.route,s.run_id,s.source_hash,s.created_at,s.payload AS snapshot
+            records = db.execute('''SELECT r.*,s.route,s.run_id,s.source_hash,s.created_at
                 FROM records r JOIN snapshots s ON r.snapshot_id=s.id WHERE binding_id=?
                 ORDER BY s.created_at DESC,r.rowid DESC''', (binding['id'],)).fetchall()
             versions = []
             for row in records:
                 if snapshot_id and row['snapshot_id'] != snapshot_id: continue
-                snap = json.loads(row['snapshot']);obj = json.loads(row['payload'])
-                for index, asset in enumerate(snap['figures']):
-                    asset['image_url'] = '/api/slope-library/figure?snapshot='+row['snapshot_id']+'&index='+str(index)
+                snap = inputs.snapshot(db, row['snapshot_id'], compact)
+                obj = json.loads(row['payload'])
                 for fact in obj['facts']:
-                    spec = field_specs.get(fact.get('attribute_code'))
-                    if spec:
-                        fact['field_label'] = spec['label_path']
-                        fact['section_label'] = spec['section_label']
+                    _display_attribute(fact, inputs.compiled, inputs.specs)
                     for e in fact['evidence']:
                         page = e.get('physical_page', e.get('page'))
                         if type(page) is int and page > 0:
@@ -534,13 +560,23 @@ def detail(paths, *, slope_id='', binding_id='', snapshot_id=''):
                 identity_ready = bool(history) and fresh and (not identity_issues or acknowledged)
             sources.append({**binding, 'versions': versions, 'history': history,
                             'identity_ready': identity_ready, 'identity_issues': identity_issues})
+        if document and not compact:
+            from .figure_catalog import suggest_case_figures
+            suggest_case_figures(db, document, sources, identity_cache)
         from .slope_identity import profile
         return {'slope': dict(slope) if slope else None, 'sources': sources, 'document':document,
                 'identity': profile(db, slope_id) if slope else None,
-                'legacy_fields': legacy_fields(paths, slope_id) if slope else []}
+                'legacy_fields': legacy_fields(paths, slope_id, inputs.legacy) if slope else []}
 
 
 def bind(paths, body):
+    with database(paths) as db:
+        db.execute('BEGIN IMMEDIATE')
+        target = bind_in_transaction(db, paths, body)
+    return detail(paths, slope_id=target) if target else detail(paths, binding_id=body['binding_id'])
+
+
+def bind_in_transaction(db, paths, body, *, members=None, inputs=None):
     from .slope_identity import (
         IdentityConflict,
         reviewer,
@@ -553,68 +589,77 @@ def bind(paths, body):
         MATCHING_VERSION,
     )
     actor, reason = reviewer(body)
-    with database(paths) as db:
-        db.execute('BEGIN IMMEDIATE')
+    if not db.in_transaction:
+        raise RuntimeError('核对归属需要事务')
+    if inputs is None:
         _seed_legacy(db, paths)
-        old = db.execute('SELECT * FROM bindings WHERE id=?', (body.get('binding_id'),)).fetchone()
-        if not old:
-            raise KeyError('找不到待核对来源')
-        if type(body.get('revision')) is not int or old['revision'] != body['revision']:
-            raise IdentityConflict('归属已被其他操作修改，请刷新后再核对')
-        related = [old]
-        if body.get('include_related') is True and old['group_id']:
-            related = db.execute('SELECT * FROM bindings WHERE group_id=? AND slope_id IS ?',
-                                  (old['group_id'], old['slope_id'])).fetchall()
-            expected = body.get('related_revisions', {})
-            if not isinstance(expected, dict) or any(expected.get(r['id']) != r['revision'] for r in related):
-                raise IdentityConflict('同一来源边坡的子对象已变化，请刷新后核对完整范围')
-        target = body.get('slope_id', '')
-        source = source_identity(db, old)
-        candidates = proposals(db, source, target_id=target)
-        decision = {'matching_version': MATCHING_VERSION, 'source_identity': source['attributes']}
-        if body.get('release') is True:
-            target = None
-            decision['action'] = 'release_source_identity'
-        elif not target:
-            label = str(body.get('name', '')).strip()
-            if not label or len(label) > 250:
-                raise ValueError('请填写实际边坡名称或编号')
-            attrs = validate_attributes(body.get('identity', {}))
-            conflicts = [*source['conflicts'], *compare(source['attributes'], attrs)[1]]
-            if conflicts and not (body.get('conflict_confirmed') is True and str(body.get('conflict_reason', '')).strip()):
-                raise IdentityConflict('新身份与来源存在冲突：'+'；'.join(conflicts)+'。请填写处理依据并明确确认')
-            duplicate_source = {'label': label, 'attributes': attrs}
-            duplicates = [r for r in proposals(db, duplicate_source) if r['rank'] >= 70 and not r['conflicts']]
-            if duplicates and not (body.get('distinct_confirmed') is True and str(body.get('distinct_reason', '')).strip()):
-                raise IdentityConflict('已有相似边坡，请优先关联；确为不同边坡时请填写区分依据并明确确认')
-            target = 'slope-'+uuid.uuid4().hex
-            db.execute('INSERT INTO slopes VALUES(?,?,?,?)', (target, label, 'confirmed', now()))
-            save_profile(db, target, {**body, 'revision': 0, 'attributes': attrs, 'name': label})
-            decision.update(action='create_and_confirm_identity', distinct_reason=body.get('distinct_reason', ''),
-                            conflicts=conflicts, conflict_reason=body.get('conflict_reason', ''), target_revision=1)
-        else:
-            identity = profile(db, target)
-            if type(body.get('target_revision')) is not int or body['target_revision'] != identity['revision']:
-                raise IdentityConflict('目标边坡身份已变化，请重新查看身份后再确认归属')
-            candidate = next(r for r in candidates if r['slope_id'] == target)
-            conflicts = [*source['conflicts'], *candidate['conflicts']]
-            if conflicts and not (body.get('conflict_confirmed') is True and str(body.get('conflict_reason', '')).strip()):
-                raise IdentityConflict('身份存在冲突：'+'；'.join(conflicts)+'。请核对原页并填写处理依据后明确确认')
-            decision.update(action='confirm_source_identity', matches=candidate['reasons'], conflicts=conflicts,
-                            conflict_reason=body.get('conflict_reason', ''), target_revision=identity['revision'])
-        for item in related:
-            db.execute('UPDATE bindings SET slope_id=?,revision=revision+1 WHERE id=?', (target, item['id']))
-            history = {'at': now(), 'actor': actor, 'reason': reason, 'from_slope': item['slope_id'],
-                       'to_slope': target, 'revision': item['revision']+1, **decision,
-                       'related_objects': len(related)}
-            db.execute('INSERT INTO history(binding_id,created_at,payload) VALUES(?,?,?)', (item['id'], now(), encoded(history)))
-    return detail(paths, slope_id=target) if target else detail(paths, binding_id=body['binding_id'])
+    old = db.execute('SELECT * FROM bindings WHERE id=?', (body.get('binding_id'),)).fetchone()
+    if not old:
+        raise KeyError('找不到待核对来源')
+    if type(body.get('revision')) is not int or old['revision'] != body['revision']:
+        raise IdentityConflict('归属已被其他操作修改，请刷新后再核对')
+    related = [old]
+    if members is not None:
+        if not members or old['id'] not in members:
+            raise ValueError('请核对本次关联范围')
+        related = [db.execute('SELECT * FROM bindings WHERE id=?', (key,)).fetchone() for key in members]
+        if any(not r or r['slope_id'] or r['source_hash'] != old['source_hash']
+               or (r['group_id'] or r['id']) != (old['group_id'] or old['id'])
+               or r['revision'] != members[r['id']] for r in related):
+            raise IdentityConflict('同组来源归属已有变化，请重新核对')
+    elif body.get('include_related') is True and old['group_id']:
+        related = db.execute('SELECT * FROM bindings WHERE group_id=? AND slope_id IS ?',
+                              (old['group_id'], old['slope_id'])).fetchall()
+        expected = body.get('related_revisions', {})
+        if not isinstance(expected, dict) or any(expected.get(r['id']) != r['revision'] for r in related):
+            raise IdentityConflict('同一来源边坡的子对象已变化，请刷新后核对完整范围')
+    target = body.get('slope_id', '')
+    source = source_identity(db, old)
+    candidates = proposals(db, source, target_id=target)
+    decision = {'matching_version': MATCHING_VERSION, 'source_identity': source['attributes']}
+    if body.get('release') is True:
+        target = None
+        decision['action'] = 'release_source_identity'
+    elif not target:
+        label = str(body.get('name', '')).strip()
+        if not label or len(label) > 250:
+            raise ValueError('请填写实际边坡名称或编号')
+        attrs = validate_attributes(body.get('identity', {}))
+        conflicts = [*source['conflicts'], *compare(source['attributes'], attrs)[1]]
+        if conflicts and not (body.get('conflict_confirmed') is True and str(body.get('conflict_reason', '')).strip()):
+            raise IdentityConflict('新身份与来源存在冲突：'+'；'.join(conflicts)+'。请填写处理依据并明确确认')
+        duplicate_source = {'label': label, 'attributes': attrs}
+        duplicates = [r for r in proposals(db, duplicate_source) if r['rank'] >= 70 and not r['conflicts']]
+        if duplicates and not (body.get('distinct_confirmed') is True and str(body.get('distinct_reason', '')).strip()):
+            raise IdentityConflict('已有相似边坡，请优先关联；确为不同边坡时请填写区分依据并明确确认')
+        target = 'slope-'+uuid.uuid4().hex
+        db.execute('INSERT INTO slopes VALUES(?,?,?,?)', (target, label, 'confirmed', now()))
+        save_profile(db, target, {**body, 'revision': 0, 'attributes': attrs, 'name': label})
+        decision.update(action='create_and_confirm_identity', distinct_reason=body.get('distinct_reason', ''),
+                        conflicts=conflicts, conflict_reason=body.get('conflict_reason', ''), target_revision=1)
+    else:
+        identity = profile(db, target)
+        if type(body.get('target_revision')) is not int or body['target_revision'] != identity['revision']:
+            raise IdentityConflict('目标边坡身份已变化，请重新查看身份后再确认归属')
+        candidate = next(r for r in candidates if r['slope_id'] == target)
+        conflicts = [*source['conflicts'], *candidate['conflicts']]
+        if conflicts and not (body.get('conflict_confirmed') is True and str(body.get('conflict_reason', '')).strip()):
+            raise IdentityConflict('身份存在冲突：'+'；'.join(conflicts)+'。请核对原页并填写处理依据后明确确认')
+        decision.update(action='confirm_source_identity', matches=candidate['reasons'], conflicts=conflicts,
+                        conflict_reason=body.get('conflict_reason', ''), target_revision=identity['revision'])
+    for item in related:
+        db.execute('UPDATE bindings SET slope_id=?,revision=revision+1 WHERE id=?', (target, item['id']))
+        history = {'at': now(), 'actor': actor, 'reason': reason, 'from_slope': item['slope_id'],
+                   'to_slope': target, 'revision': item['revision']+1, **decision,
+                   'related_objects': len(related)}
+        db.execute('INSERT INTO history(binding_id,created_at,payload) VALUES(?,?,?)', (item['id'], now(), encoded(history)))
+    return target
 
 
-def source_file(paths, source_hash):
+def source_file(paths, source_hash, db=None):
     if not re.fullmatch('[0-9a-f]{64}', source_hash):
         raise ValueError('无效原件编号')
-    with database(paths) as db:
+    with (database(paths) if db is None else nullcontext(db)) as db:
         if not db.execute('SELECT hash FROM sources WHERE hash=?', (source_hash,)).fetchone():
             raise KeyError('原件尚未入库')
     target = folder(paths) / 'sources' / (source_hash+'.pdf')
@@ -628,7 +673,7 @@ def page_image(paths, source_hash, page, box=None):
     return render_pdf_page(source, page, box)[0]
 
 
-def render_pdf_page(source, page, box=None):
+def render_pdf_page(source, page, box=None, *, field_photo=False, photo_context=None):
     """Render one physical page in memory; never leave page copies on disk."""
     import fitz
     with fitz.open(source) as pdf:
@@ -641,12 +686,18 @@ def render_pdf_page(source, page, box=None):
             from ..recognition.recognition_scope import normalized_box
             if not normalized_box(box):
                 raise ValueError('无效图片区域')
+            if photo_context is not None:
+                from .figure_catalog import photo_preview_box
+                box = photo_preview_box(p, *photo_context)
             clip = fitz.Rect(box[0]*p.rect.width, box[1]*p.rect.height,
                              box[2]*p.rect.width, box[3]*p.rect.height)
+            if field_photo and photo_context is None:
+                from .field_report import photo_rectangle
+                clip = photo_rectangle(p, clip)
         return p.get_pixmap(matrix=fitz.Matrix(scale, scale), clip=clip, alpha=False).tobytes('png'), len(pdf)
 
 
-def figure_image(paths, snapshot_id, index):
+def figure_image(paths, snapshot_id, index, *, field_photo=False):
     with database(paths) as db:
         row = db.execute('SELECT payload,source_hash FROM snapshots WHERE id=?', (snapshot_id,)).fetchone()
         if not row:
@@ -655,4 +706,7 @@ def figure_image(paths, snapshot_id, index):
         if not 0 <= index < len(assets):
             raise ValueError('无效图片编号')
         asset = assets[index]
+    if asset.get('kind') == 'photo':
+        return render_pdf_page(source_file(paths, row['source_hash']), asset['page'],
+                               asset['bbox'], field_photo=field_photo, photo_context=(assets, index))[0]
     return page_image(paths, row['source_hash'], asset['page'], asset['bbox'])

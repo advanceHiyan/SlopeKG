@@ -75,10 +75,8 @@ class VisualDocument:
         matches=[a for a in self.native_evidence(number,region) if needle and needle in clean(a["text"])]
         return matches[0] if len(matches)==1 else None
 
-    def geometric_evidence(self, number: int) -> list[dict]:
-        """One coordinate contract for native lines and raster-only ink cells."""
-        if number in self._geometry_cache:return self._geometry_cache[number]
-        from .visual_geometry import image_line_cells, intersects
+    def native_line_evidence(self, number: int) -> list[dict]:
+        """Extract native lines with stable display coordinates without rendering crops."""
         page=self.pdf[number-1];rect=page.rect;result=[]
         for block in page.get_text("dict")["blocks"]:
             for line in block.get("lines",[]):
@@ -89,6 +87,14 @@ class VisualDocument:
                 if box[0]>=box[2] or box[1]>=box[3]:continue
                 result.append({"id":f"line_p{number}_{len(result)}","source":"pdf_native_line","page":number,
                                "bbox":box,"text":value})
+        return result
+
+    def geometric_evidence(self, number: int) -> list[dict]:
+        """One coordinate contract for native lines and raster-only ink cells."""
+        if number in self._geometry_cache:return self._geometry_cache[number]
+        from .visual_geometry import image_line_cells, intersects
+        page=self.pdf[number-1];rect=page.rect
+        result=self.native_line_evidence(number)
         raster_boxes=[]
         if not result:
             raster_boxes=[[0,0,1,1]]

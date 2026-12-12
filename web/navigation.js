@@ -2,6 +2,8 @@
   'use strict';
   const page = location.pathname.split('/').pop(), params = new URLSearchParams(location.search);
   const pages = new Set(['settings', 'agent-recognition', 'assessment-debug', 'assets', 'data-status', 'document-recognition', 'formulas', 'graph', 'index', 'inspection-history', 'knowledge-recognition', 'monitoring-baseline', 'monitoring', 'overview', 'pdf-ingestion', 'recognition-debug', 'basic-recognition', 'visual-recognition', 'risk', 'rule-sources', 'rules', 'slope-assessment', 'slope-library', 'slopes']);
+  pages.add('field');
+  pages.add('library-batch');
   function localPage(value) {
     if (typeof value !== 'string' || !value.trim()) return '';
     try {
@@ -32,7 +34,8 @@
   if (!header) { header = document.createElement('header'); header.className = 'site-header'; document.body.prepend(header); }
   header.classList.add('app-header');
   const links = [
-    ['slope-assessment.html', '风险研判'],
+    ['field.html', '查边坡'],
+    ['slope-assessment.html', '专业研判'],
     ['slope-library.html', '边坡资料库'],
     ['rules.html', '规则库'],
     ['settings.html', '设置'],

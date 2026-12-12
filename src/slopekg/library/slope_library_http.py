@@ -6,21 +6,58 @@ from . import slope_attributes as attributes
 from .deletion import CleanupPending, error_response
 
 
+def field_notes(paths, slope_id, body=None):
+    """Use the existing version check, review trail and deletion policy for site notes."""
+    data = attributes.view(paths, slope_id) if body is None else attributes.submit_report(paths, slope_id, body)
+    notes = []
+    for latest in data['records']:
+        # A later dossier correction must not hide or rewrite what was originally submitted.
+        for row in [latest, *latest['history']]:
+            if not row['is_field_report']:
+                continue
+            source = row['source']
+            notes.append({'observed_at': source['observed_at'], 'part': row['fact_scope']['subject']['part_raw'],
+                          'description': source['original_description'], 'status': row['status'],
+                          'created_at': row['created_at']})
+    notes.sort(key=lambda r: (r['observed_at'], r['created_at']), reverse=True)
+    return {'version': data['version'], 'slope_id': data['slope_id'],
+            'identity_revision': data['identity_revision'], 'records': notes}
+
+
 def route(handler, parsed, paths):
     if not parsed.path.startswith('/api/slope-library'):
         return False
     try:
         query = parse_qs(parsed.query)
         get = lambda key: query.get(key, [''])[0]
+        if parsed.path == '/api/slope-library/map':
+            from . import slope_map
+            if handler.command != 'GET':
+                handler.write_json({'error': '地图仅支持读取'}, status=405)
+            else:
+                handler.write_json(slope_map.catalog(paths))
+            return True
+        if parsed.path == '/api/slope-library/batch':
+            from . import library_batch
+            result = (library_batch.preview(paths, snapshot=get('snapshot_id'), slope_id=get('slope_id'))
+                      if handler.command == 'GET' else library_batch.commit(paths, handler.read_json_body()))
+            handler.write_json(result)
+            return True
+        if parsed.path == '/api/slope-library/field-notes':
+            body = None if handler.command == 'GET' else handler.read_json_body()
+            if handler.command != 'GET' and not isinstance(body, dict):
+                raise ValueError('请填写现场记录')
+            handler.write_json(field_notes(paths, get('slope_id'), body))
+            return True
         if parsed.path == '/api/slope-library/attributes':
             if handler.command == 'GET':
                 result = attributes.view(paths, get('slope_id'))
             else:
                 body = handler.read_json_body()
-                if not isinstance(body, dict) or body.get('operation') not in {'append', 'review'}:
-                    raise ValueError('请选择新增属性版本或核对属性')
-                result = (attributes.append_record(paths, body) if body['operation'] == 'append'
-                          else attributes.review_record(paths, body))
+                actions = {'save_adopted': attributes.save_adopted, 'handle_report': attributes.handle_report}
+                if not isinstance(body, dict) or body.get('operation') not in actions:
+                    raise ValueError('请选择保存档案属性或处理现场上报')
+                result = actions[body['operation']](paths, body)
             handler.write_json(result)
             return True
         if parsed.path == '/api/slope-library/identity':
@@ -36,7 +73,8 @@ def route(handler, parsed, paths):
             return True
         if handler.command == 'GET' and parsed.path in {'/api/slope-library/page', '/api/slope-library/source', '/api/slope-library/figure'}:
             if parsed.path.endswith('/figure'):
-                content = library.figure_image(paths, get('snapshot'), int(get('index')))
+                content = library.figure_image(paths, get('snapshot'), int(get('index')),
+                                               field_photo=get('view') == 'field')
                 media = 'image/png'
             elif parsed.path.endswith('/page'):
                 content = library.page_image(paths, get('source'), int(get('page')))

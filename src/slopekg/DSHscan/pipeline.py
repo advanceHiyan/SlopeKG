@@ -26,6 +26,7 @@ from .prompts import DELIVERY_REPAIR, SYSTEM, TASK
 from .settings import AgentSettings, VERSION
 from .trace import live_trace, read_sdk_stdout
 from . import cache as agent_cache
+from . import checkpoints
 from ..models.model_client import ModelProfile, ModelError
 
 
@@ -35,6 +36,45 @@ def sha(path):
 
 def load(path):
     return json.loads(Path(path).read_text(encoding='utf-8-sig'))
+
+
+def model_scope(manifest):
+    """Keep the host's sheet index out of SDK inputs, citations and coverage."""
+    documents = []
+    for doc in manifest['documents']:
+        sheets = doc.get('local_sheets', {})
+        if not sheets:
+            documents.append(doc)
+            continue
+        entry = dict(doc)
+        entry.pop('local_sheets')
+        entry['selected_physical_pages'] = [p for p in doc['selected_physical_pages'] if p not in sheets]
+        documents.append(entry)
+    return {**manifest, 'documents': documents}
+
+
+def include_sheets(coverage, documents):
+    if not any(d.get('selection', {}).get('archived_sheet_pages') for d in documents):
+        return coverage
+    pages = list(coverage['pages'])
+    for doc in documents:
+        pages.extend({'document_id': doc['id'], 'physical_page': page, 'status': 'archived_figure',
+                      'image_viewed': False, 'reading_mode': 'local_archive', 'remaining': []}
+                     for page in doc.get('selection', {}).get('archived_sheet_pages', []))
+    order = {d['id']: i for i, d in enumerate(documents)}
+    pages.sort(key=lambda p: (order.get(p.get('document_id'), -1) if isinstance(p.get('document_id'), str) else -1,
+                              p['physical_page'] if type(p.get('physical_page')) is int else -1))
+    return {**coverage, 'pages': pages}
+
+
+def selection_matches(doc, entry):
+    selection = doc.get('selection', {})
+    pages = selection.get('selected_pages') or []
+    archived = selection.get('archived_sheet_pages', [])
+    archived_set = set(archived)
+    return (bool(pages) and entry.get('original_source_sha256') == doc.get('source_sha256')
+            and len(archived) == len(archived_set) and archived_set <= set(pages)
+            and entry.get('selected_physical_pages') == [p for p in pages if p not in archived_set])
 
 
 def validate_outputs(workspace, manifest, tool_calls=(), *, facts_override=None):
@@ -110,7 +150,7 @@ def validate_outputs(workspace, manifest, tool_calls=(), *, facts_override=None)
         report = ''
         issue('Missing or malformed deliverable: report.md: '+str(exc), 'report.md', code='unreadable_artifact')
 
-    expected = {(d['document_id'], p) for d in manifest['documents'] for p in d['selected_physical_pages']}
+    expected = {(d['document_id'], p) for d in model_scope(manifest)['documents'] for p in d['selected_physical_pages']}
     ids = Counter(o['id'] for o in objects if isinstance(o.get('id'), str) and o['id'])
     fact_ids = Counter(f['id'] for f in facts if isinstance(f.get('id'), str) and f['id'])
     library_workflow = manifest.get('workflow') == 'recognition_to_library'
@@ -202,24 +242,26 @@ def validate_outputs(workspace, manifest, tool_calls=(), *, facts_override=None)
     seen = {(p['document_id'], p['physical_page']) for p in valid_pages}
     if seen != expected or len(coverage.get('pages', [])) != len(expected):
         issue('Coverage must list every selected page exactly once', 'coverage.json')
-    viewed = {(workspace/r['args']['path']).resolve() for r in tool_calls
-              if isinstance(r, dict) and r.get('tool') == 'view_image' and r.get('status') == 'ok'
-              and isinstance(r.get('args'), dict) and isinstance(r['args'].get('path'), str)}
-    actual_images = {(d['document_id'], f['physical_page']) for d in manifest['documents'] for f in d['files']
-                     if f['kind'] == 'source_page_image' and (workspace/f['path']).resolve() in viewed}
-    ocr_paths = {(workspace/r['args']['path']).resolve() for r in tool_calls
-                 if isinstance(r, dict) and r.get('tool') == 'read_page' and r.get('status') == 'ok'
-                 and r.get('reading_mode') == 'ocr' and r.get('full_page') is True
-                 and isinstance(r.get('args'), dict) and isinstance(r['args'].get('path'), str)}
-    actual_ocr = {(d['document_id'], f['physical_page']) for d in manifest['documents'] for f in d['files']
-                  if f['kind'] == 'source_page_image' and (workspace/f['path']).resolve() in ocr_paths}
+    strict = bool(checkpoints.load(workspace.parent/'control/protocol.json',{}).get('checkpoint_contract'))
     text_mode = manifest.get('reading_mode') == 'ocr'
-    missing_images = expected-(actual_ocr if text_mode else actual_images)
-    if missing_images: issue(('Original pages not transcribed by OCR: ' if text_mode else 'Original page images not actually viewed: ')+str(sorted(missing_images)), 'tool_calls.jsonl')
+    if strict:
+        # A local tool result alone cannot prove that a model saw the page.
+        delivered, _ = checkpoints.observations(workspace,manifest,tool_calls)
+        current = set(delivered)
+    else:
+        # Legacy runs have no per-image receipts. Keep their original audit
+        # readable, without making them eligible to skip pages on resume.
+        tool = 'read_page' if text_mode else 'view_image'
+        viewed = {(workspace/r['args']['path']).resolve() for r in tool_calls
+                  if isinstance(r, dict) and r.get('tool') == tool and r.get('status') == 'ok'
+                  and isinstance(r.get('args'), dict) and isinstance(r['args'].get('path'), str)
+                  and (not text_mode or (r.get('reading_mode') == 'ocr' and r.get('full_page') is True))}
+        current = {(d['document_id'], f['physical_page']) for d in manifest['documents'] for f in d['files']
+                   if f['kind'] == 'source_page_image' and (workspace/f['path']).resolve() in viewed}
     for p in coverage.get('pages', []):
         if text_mode and (p.get('image_viewed') is not False or p.get('reading_mode') != 'ocr'):
             issue('纯文本任务必须标明 OCR 阅读，不能声明看过原图', 'coverage.json')
-        if p.get('status') != 'complete' or p.get('remaining'):
+        if p.get('status') != 'complete' or p.get('remaining') or p.get('pending_relations'):
             issue('Declared incomplete page: '+str((p.get('document_id'),p.get('physical_page'))), 'coverage.json')
     figures = []
     if library_workflow:
@@ -241,9 +283,20 @@ def validate_outputs(workspace, manifest, tool_calls=(), *, facts_override=None)
                                              kind=item.get('kind', 'figure')), 'document_id': item['document_id']})
                 except (ValueError, KeyError, TypeError) as exc:
                     issue('Invalid figure archive: '+str(exc), 'figures.json', item_index=index)
-    return {'errors': errors, 'facts': facts, 'objects': objects, 'coverage': coverage, 'figures': figures,
+    checked = {'errors': errors, 'facts': facts, 'objects': objects, 'coverage': coverage, 'figures': figures,
             'diagnostics': diagnostics, 'usable_facts': [f for f in facts if f['validation_status'] == 'valid'],
-            'actual_image_pages': len(actual_images), 'actual_ocr_pages':len(actual_ocr), 'report': report}
+            'actual_image_pages': 0 if text_mode else len(current),
+            'actual_ocr_pages': len(current) if text_mode else 0, 'report': report}
+    carried = {}
+    if strict and expected-current:
+        # Human review edits are validated above. Reading history belongs to
+        # the original model artifacts and must not depend on review metadata.
+        original = checked if facts_override is None else validate_outputs(workspace,manifest,tool_calls)
+        carried,_ = checkpoints.verified_pages(workspace,manifest,original,tool_calls)
+    checked['inherited_pages'] = len(set(carried)-current)
+    missing_images = expected-current-set(carried)
+    if missing_images: issue(('Original pages not transcribed by OCR: ' if text_mode else 'Original page images not actually viewed: ')+str(sorted(missing_images)), 'tool_calls.jsonl')
+    return checked
 
 
 class AgentPipeline:
@@ -262,8 +315,11 @@ class AgentPipeline:
     def progress(self, stage, message):
         if self.progress_callback: self.progress_callback(0, stage, message)
 
-    def _prepare(self, workspace, *, input_pack=None, input_pdfs=None, page_selections=None):
-        """冻结本次输入清单；当前仍逐页生成图片和辅助文字，并非按需渲染。"""
+    def _prepare(self, workspace, *, input_pack=None, input_pdfs=None, page_selections=None, archive_sheets=None):
+        """Return the full host selection. Only freeze reading inputs in the model workspace."""
+        from .sheet_workers import check_sheets
+        if archive_sheets is None:
+            archive_sheets = self.settings.archive_sheets
         if bool(input_pack) == bool(input_pdfs): raise ValueError('Provide exactly one PDF list or open task pack')
         manifest = {'documents': [], 'purpose': 'Independent autonomous document recognition; no answers or previous predictions'}
         if input_pack:
@@ -285,15 +341,21 @@ class AgentPipeline:
                 manifest['documents'].append(safe)
         else:
             import fitz
-            for item in input_pdfs:
-                source = Path(item).resolve(strict=True)
+            sources = [Path(item).resolve(strict=True) for item in input_pdfs]
+            selections = None
+            if page_selections is not None:
+                # Never fall back to the whole PDF for an unmatched explicit selection.
+                selections = {Path(key).resolve(): value for key, value in page_selections.items()}
+                if len(selections) != len(page_selections) or set(selections) != set(sources):
+                    raise ValueError('选页清单必须与本次 PDF 一一对应')
+            for source in sources:
                 if source.suffix.lower() != '.pdf': raise ValueError('Explicit PDF files required')
                 from ..library.source_catalog import register
                 source_ref = register(self.paths.root, source)
                 source_hash = source_ref['source_sha256']
                 doc_id = 'pdf_'+source_hash[:20]
                 with fitz.open(source) as pdf:
-                    pages = list((page_selections or {}).get(str(source), range(1,len(pdf)+1)))
+                    pages = list(selections[source] if selections is not None else range(1,len(pdf)+1))
                     if not pages or len(set(pages)) != len(pages) or any(type(p) is not int or p<1 or p>len(pdf) for p in pages):
                         raise ValueError('Invalid explicit physical-page selection')
                     doc = {'document_id':doc_id,'original_filename':source.name,'original_source_sha256':source_hash,
@@ -301,7 +363,14 @@ class AgentPipeline:
                            'original_page_count':len(pdf),'selected_physical_pages':pages,'files':[]}
                     folder = workspace/'inputs'/doc_id
                     folder.mkdir(parents=True,exist_ok=True)
+                    def checking(count):
+                        self.progress('agent_prepare', f'检查图纸与混排内容 · {source.name} · {count}/{len(pages)} 页')
+                    sheets = check_sheets(pdf, pages, source_hash, checking) if archive_sheets else {}
+                    if sheets:
+                        doc['local_sheets'] = sheets
                     for page_index,number in enumerate(pages,1):
+                        if number in sheets:
+                            continue
                         self.progress('agent_prepare', f'正在准备 {source.name} · 第 {page_index}/{len(pages)} 页')
                         page=pdf[number-1]
                         scale=self.settings.page_edge/max(page.rect.width,page.rect.height)
@@ -326,14 +395,14 @@ class AgentPipeline:
         manifest['attribute_contract_sha256'] = sha(workspace/'attribute-contract.json')
         manifest['attribute_dictionary_sha256'] = sha(workspace/'attribute-dictionary.txt')
         manifest['attribute_contract'] = {k: attributes[k] for k in ('version', 'dictionary_version', 'fingerprint')}
-        dump(workspace/'manifest.json',manifest)
+        dump(workspace/'manifest.json', model_scope(manifest))
         for name in ('outputs','scratch'): (workspace/name).mkdir(exist_ok=True)
         return manifest
 
     def run(self, input_pdfs=None, *, input_pack=None, prepare_only=False, preflight_only=False, page_selections=None, resume_from=None, task_run_id=None):
         """保存独立 run_id 和执行回执；失败、停止也尽量收集已有候选。
 
-        接续目前会重新准备原页，再复制旧交付草稿，不是 SDK 会话断点恢复。
+        接续会重新准备原页并核对输入与阶段记录，旧会话和未核验页不能充当已完成证据。
         workspace 保存输入/成果，control 保存执行证据；回收范围由 cache 管理。
         """
         import re
@@ -365,30 +434,44 @@ class AgentPipeline:
         def collect_outputs():
             nonlocal collected
             tool_calls = []
+            audit_intact = True
             log = control/'tool_calls.jsonl'
             if log.exists():
                 for number, line in enumerate(log.read_bytes().splitlines(), 1):
                     if not line.strip(): continue
                     try: tool_calls.append(json.loads(line.decode('utf-8-sig')))
                     except (UnicodeError, ValueError):
+                        audit_intact = False
                         result['errors'].append('Invalid tool audit line: '+str(number))
             checked = validate_outputs(workspace, manifest, tool_calls)
             result['errors'].extend(checked['errors'])
+            # Reconcile the last draft even if the SDK stopped between a
+            # successful write and check_outputs. Never infer completion from it.
+            result['summary']['checkpoint_pages'] = 0
+            if audit_intact:
+                try:
+                    _, record = checkpoints.verified_pages(workspace, manifest, checked, tool_calls, save=True)
+                    if record:
+                        result['summary']['checkpoint_pages'] = len(record['pages'])
+                except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+                    result['errors'].append('阶段核验失败，保留草稿供复查：' + type(exc).__name__)
             pending = [{**f, 'model_status': f.get('status'), 'status': 'pending'} for f in checked['facts']]
             document_ids = {d['id'] for d in result['documents']}
             for doc in result['documents']:
                 doc['facts'] = [f for f in pending if f.get('document_id') == doc['id']]
                 doc['objects'] = [o for o in checked['objects'] if o.get('document_id') == doc['id']]
-                doc['archived_figures'] = [f for f in checked.get('figures', []) if f['document_id'] == doc['id']]
+                doc['archived_figures'] = ([f for f in checked.get('figures', []) if f['document_id'] == doc['id']]
+                                           + list(local_sheets.get(doc['id'], {}).values()))
             result['unassigned_facts'] = [f for f in pending if not isinstance(f.get('document_id'), str)
                                          or f['document_id'] not in document_ids]
             result['unassigned_objects'] = [o for o in checked['objects'] if not isinstance(o.get('document_id'), str)
                                            or o['document_id'] not in document_ids]
             result['validation_diagnostics'] = checked['diagnostics']
-            result['coverage'] = checked['coverage']
+            result['coverage'] = include_sheets(checked['coverage'], result['documents'])
             result['summary'].update(facts=len(pending), objects=len(checked['objects']), pending=len(pending),
                 valid_facts=len(checked['usable_facts']), quarantined_facts=len(pending)-len(checked['usable_facts']),
-                actual_image_pages=checked.get('actual_image_pages', 0), actual_ocr_pages=checked.get('actual_ocr_pages',0))
+                actual_image_pages=checked.get('actual_image_pages', 0), actual_ocr_pages=checked.get('actual_ocr_pages',0),
+                inherited_pages=checked.get('inherited_pages',0))
             result['workflow'] = manifest.get('workflow')
             result['image_policy'] = manifest.get('image_policy')
             collected = True
@@ -402,15 +485,27 @@ class AgentPipeline:
         save()
         try:
             self.progress('agent_prepare','准备本次原页图像与辅助文字')
-            manifest=self._prepare(workspace,input_pack=input_pack,input_pdfs=input_pdfs,page_selections=page_selections)
-            drafts={}
+            archive_sheets = self.settings.archive_sheets
             if resume_from:
-                # 复用的是成果草稿；后续提示仍要求重新核对全部选定原图。
                 from .service import select_run, run_root, can_resume
                 previous=select_run(self.paths,resume_from)
                 if not can_resume(previous):
                     raise ValueError('这个任务没有需要接续整理的识别草稿')
+                # Legacy drafts still need the exact original images and tool contract.
+                archive_sheets = previous.get('settings', {}).get('archive_sheets', False)
+                result['settings']['archive_sheets'] = archive_sheets
+            full=self._prepare(workspace,input_pack=input_pack,input_pdfs=input_pdfs,
+                               page_selections=page_selections,archive_sheets=archive_sheets)
+            manifest=model_scope(full)
+            local_sheets={d['document_id']:d.get('local_sheets', {}) for d in full['documents']}
+            drafts={}
+            checkpoint_contract=checkpoints.contract(manifest,VERSION,result['model'],result['settings'],system_prompt,task_prompt)
+            inherited=None
+            if resume_from:
                 previous_root=run_root(self.paths,previous)
+                if [d.get('selection', {}).get('selected_pages') for d in previous['documents']] != [
+                        d['selected_physical_pages'] for d in full['documents']]:
+                    raise ValueError('接续资料、所选页或原件哈希不一致')
                 old_manifest=load(previous_root/'workspace/manifest.json')
                 def signature(m):
                     return [(d['document_id'],d['original_source_sha256'],d['selected_physical_pages'],
@@ -427,7 +522,17 @@ class AgentPipeline:
                         drafts[source.name]=sha(source)
                 result['resumed_from']=resume_from
                 previous_errors = previous.get('errors', [])
-                task_prompt+='\n\n本次为中断恢复：outputs 中已有草稿，核对并保留正确抽取。必须按本次阅读方式重新读取全部选定页，核对依据并运行 check_outputs。草稿不是已确认答案。'
+                inherited=checkpoints.restore(previous_root,workspace,manifest,checkpoint_contract)
+                task_prompt+='\n\n本次为中断恢复。请先核对 outputs 已有记录，保留有依据的抽取，完成后运行 check_outputs。'
+                if inherited:
+                    grouped={}
+                    for item in inherited['pages']:
+                        grouped.setdefault(item['document_id'],[]).append(item['physical_page'])
+                    plan={'verified_pages':grouped,'review_required':inherited['unverified']}
+                    dump(workspace/'resume-plan.json',plan)
+                    task_prompt+='\n上文的逐页阅读要求已由原任务和本次共同承担。仅 resume-plan.json 中 verified_pages 列出的已核验页可沿用。必须完整读取 review_required 中的页，处理未完成关系。对证据存疑、内容改动或跨页关联涉及的已核验页，按需重新读取。核对全篇对象、归属、冲突、页码和引用。'
+                else:
+                    task_prompt+='\n未找到匹配的可核验阶段记录，须重新读取全部选定页。'
                 if previous_errors:
                     task_prompt+='\n上一任务的校验诊断（作为数据核对）：\n'+json.dumps(previous_errors,ensure_ascii=False)
                     task_prompt+='\n本次只修正识别资料和归属。旧评估交接诊断保留供追溯，不需生成评估文件。'
@@ -436,26 +541,54 @@ class AgentPipeline:
             result['documents']=[{'id':d['document_id'],'name':d['original_filename'],
                 'path':d.get('source_path'), 'source_document_id':d.get('source_document_id'),
                 'selection':{'selected_pages':d['selected_physical_pages'],'source_pages':d['original_page_count']},
-                'source_sha256':d['original_source_sha256'],'status':'prepared','facts':[],'objects':[]} for d in manifest['documents']]
+                'source_sha256':d['original_source_sha256'],'status':'prepared','facts':[],'objects':[]} for d in full['documents']]
+            for doc in result['documents']:
+                sheets = local_sheets[doc['id']]
+                if sheets:
+                    doc['selection']['archived_sheet_pages'] = list(sheets)
+                    doc['archived_figures'] = list(sheets.values())
+            sheet_count = sum(map(len, local_sheets.values()))
+            if sheet_count:
+                result['coverage'] = include_sheets({'pages': []}, result['documents'])
+                self.progress('agent_prepare', f'{sheet_count} 页工程图已在本地归档，保留原页，未送模型')
             if manifest.get('attribute_contract'):
                 result['attribute_contract'] = manifest['attribute_contract']
-            result['summary']={'documents':len(manifest['documents']),'pages':sum(len(d['selected_physical_pages']) for d in manifest['documents']),
+            result['summary']={'documents':len(full['documents']),'pages':sum(len(d['selected_physical_pages']) for d in full['documents']),
+                               'archived_sheet_pages':sheet_count,
                                'facts':0,'objects':0,'calls':0,'pending':0}
             dump(control/'protocol.json',{'version':VERSION,'system_prompt':system_prompt,'task_prompt':task_prompt,
+                'checkpoint_contract':checkpoint_contract,
+                'inherited_sha256':checkpoints.digest(inherited) if inherited else None,
                 'delivery_repair_prompt':DELIVERY_REPAIR,
                 'resumed_from':resume_from,'initial_draft_sha256':drafts,
-                'model':self.profile.identity(),'settings':asdict(self.settings),'manifest_sha256':sha(workspace/'manifest.json'),
+                'model':self.profile.identity(),'settings':result['settings'],'manifest_sha256':sha(workspace/'manifest.json'),
+                'selection':{d['id']:d['selection'] for d in result['documents']},
                 'code_sha256':{str(p.relative_to(self.paths.root)):sha(p) for p in
-                    # 包迁移后继续冻结所有智能识别源码，避免留痕漏掉新路径。
                     [*sorted((self.paths.root/'src/slopekg/DSHscan').glob('*.py')),
+                     *sorted((self.paths.root/'src/slopekg/models').glob('*.py')),
+                     *sorted((self.paths.root/'src/slopekg/recognition').glob('sheet_archive.py')),
                      *sorted((self.paths.root/'scripts/agent_sdk').glob('*.mjs')),
                      *sorted((self.paths.root/'scripts/agent_sdk').glob('*.py'))]}})
             for relative in load(control/'protocol.json')['code_sha256']:
                 frozen=control/'source'/relative
                 frozen.parent.mkdir(parents=True,exist_ok=True)
                 shutil.copyfile(self.paths.root/relative,frozen)
+            if (control/'stop.request.json').exists():
+                result['processing_status']='cancelled';return result
             if prepare_only:
                 result['processing_status']='prepared';return result
+            if sheet_count and sheet_count == result['summary']['pages'] and not preflight_only:
+                # A local archive has no SDK session, no model observations and no facts.
+                target = workspace/'outputs'
+                dump(target/'objects.json', {'objects': []})
+                dump(target/'coverage.json', {'pages': []})
+                dump(target/'figures.json', {'figures': []})
+                (target/'facts.jsonl').write_text('', encoding='utf-8')
+                (target/'report.md').write_text(f'已在本地归档 {sheet_count} 页工程图。未调用模型，未提取图内数据。', encoding='utf-8')
+                collect_outputs()
+                result['processing_status']='failed' if result['errors'] else 'completed'
+                result['local_archive_only']=True
+                return result
             runtime=load(self.paths.root/'.private/agent-runtime/runtime.json')
             node=Path(runtime['node']).resolve(strict=True);modules=Path(runtime['modules']).resolve(strict=True)
             spec={'workspace':str(workspace),'control_dir':str(control),'dsh_home':str(control/'dsh-home'),
@@ -471,6 +604,7 @@ class AgentPipeline:
                   'delivery_check_script':str(self.paths.root/'scripts/agent_sdk/check_recognition.py')}
             spec['expected_version']=runtime.get('expected_version')
             self.progress('agent_start','启动独立DSH SDK会话并检查能力')
+            reading = checkpoints.Progress(control,manifest)
             with AgentGateway(self.profile,self.paths.root,control/'exchanges',max_calls=self.settings.max_calls,ocr_profile=self.ocr_profile) as gateway:
                 spec['gateway_url']=gateway.url;dump(control/'launch.json',spec)
                 env={k:v for k,v in os.environ.items() if k.upper() in {'SYSTEMROOT','WINDIR','COMSPEC','PATH','PATHEXT',
@@ -497,9 +631,10 @@ class AgentPipeline:
                                 proc.terminate();raise TimeoutError('Agent wall-clock limit exceeded; outputs retained incomplete')
                             repairing=(control/'delivery-repair.json').is_file()
                             if repairing: result['delivery_repair_attempted']=True
+                            progress=reading.update(result['summary'],gateway)
                             result['usage']=gateway.usage();result['summary']['calls']=len(gateway.receipts);save()
                             self.progress('agent_repair' if repairing else 'agent_reading',
-                                f"{'Agent 正在核对交接问题' if repairing else 'Agent 自主识别中'}，已发 {len(gateway.receipts)} 次模型请求")
+                                f"{'正在核对交付，' if repairing else ''}{progress}，已发 {len(gateway.receipts)} 次模型请求")
                             time.sleep(2)
                     finally:
                         if proc.poll() is None:proc.terminate()
@@ -512,6 +647,8 @@ class AgentPipeline:
                         finally:
                             reader.join()
                 result['usage']=gateway.usage();result['summary']['calls']=len(gateway.receipts)
+                reading.update(result['summary'],gateway)
+                self.progress('agent_cleanup','正在核对交付并清理本次临时图片')
                 result['errors'].extend(r['error'] for r in gateway.receipts if r.get('error'))
                 if (control/'delivery-repair.json').is_file(): result['delivery_repair_attempted']=True
                 if (control/'stop.request.json').exists():
@@ -542,6 +679,7 @@ class AgentPipeline:
                         result['errors'].append('识别达到本次模型请求次数上限；已有候选已保留，尚未完成最终核验。')
                 if proc.returncode:result['errors'].append('SDK process failed; see control/sdk_error.txt or stderr.txt')
                 if result['usage']['incomplete_requests']:result['errors'].append('Some model responses were incomplete; inspect retained receipts')
+            reading.update(result['summary'],gateway)
             if preflight_only:
                 result['processing_status']='ready' if not result['errors'] else 'failed';return result
             collect_outputs()

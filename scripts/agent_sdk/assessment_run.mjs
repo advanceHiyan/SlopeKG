@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {createRequire} from 'node:module';
 import {fileURLToPath,pathToFileURL} from 'node:url';
+import {turnCompletion} from './turn_completion.mjs';
 
 const spec=JSON.parse(await fs.readFile(process.argv[2],'utf8'));
 const requireRuntime=createRequire(path.join(spec.modules,'..','package.json'));
@@ -16,6 +17,7 @@ const patches=[
   ...['persistent-bash','persistent-pwsh','str-replace-editor','terminal-bash','terminal-pwsh',
       'session-log-deepseek','plugin-package-inventory-deepseek'].map(id=>({id,disabled:true})),
   {id:'llm-deepseek',config:{apiKeyEnv:'DEEPSEEK_API_KEY',baseURL:spec.gateway_url,
+    retryPolicy:{mode:'normal',maxRetries:0},
     thinking:'enabled',reasoningEffort:spec.reasoning_effort,maxTokens:spec.max_tokens,
     defaultContextWindow:spec.context_window??1000000,streamIdleTimeoutMs:600000,models:[model]}},
   {id:'agent-spine',config:{includeHarnessIdentity:false,includeRuntimeContext:false,
@@ -55,10 +57,16 @@ try {
     throw Error('Assessment capability probe failed');
   await save('compatibility.json',{sdk_version:sdk.version,runtime_version:runtime.version,tools:registration.allowed,handshake:'passed'});
   if(!spec.preflight_only){
-    const run=prompt=>harness.run(prompt,{sessionId:spec.session_id,onNotification:n=>{
-      if(n.method==='session.event' && n.params.sessionId===spec.session_id)
-        process.stdout.write(JSON.stringify({assessment_event:n.params.event})+'\n');
-    }});
+    const run=async prompt=>{
+      const result=await harness.run(prompt,{sessionId:spec.session_id,onNotification:n=>{
+        if(n.method==='session.event' && n.params.sessionId===spec.session_id)
+          process.stdout.write(JSON.stringify({assessment_event:n.params.event})+'\n');
+      }});
+      // The SDK may resolve as idle following a transport error. Only a
+      // completed turn is eligible for the business submission correction.
+      const completion=turnCompletion(result,spec.session_id);
+      if(completion.status!=='completed')throw Error('评估会话未正常完成，已停止自动修正。');
+    };
     await run(spec.task_prompt);
     if(timedOut)throw Error('Assessment timed out');
     let accepted=false;

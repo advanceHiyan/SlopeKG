@@ -8,7 +8,10 @@ from typing import Any, Callable
 
 from pypdf import PdfReader
 
-GEOMETRY_VERSION = 'display-pdf-points-3-archive-drawings'
+from ..recognition.recognition_scope import IMAGE_POLICY
+from ..recognition.sheet_archive import plan_sheets
+
+GEOMETRY_VERSION = 'display-pdf-points-4-confirmed-sheets'
 
 
 @dataclass(frozen=True)
@@ -109,6 +112,12 @@ class PdfParser:
         fitz_doc = open_fitz(file)
         plumber_doc = open_pdfplumber(file)
         try:
+            # Only Basic uses the shared sheet planner. Knowledge's generic
+            # text/table adapter must not silently gain an exclusion pass.
+            sheets = {}
+            if not generic and fitz_doc is not None and page_limit > 0:
+                requested = sorted(selected) if selected is not None else list(range(1, page_limit + 1))
+                sheets = plan_sheets(fitz_doc, requested)
             for index, pypdf_page in enumerate(reader.pages):
                 page_no = index + 1
                 page_id = f"{doc_id}_p{page_no:04d}"
@@ -118,7 +127,8 @@ class PdfParser:
                         page_callback(page_no)
                     continue
 
-                layout = extract_layout_page(fitz_doc, index, pypdf_page)
+                sheet = sheets.get(page_no)
+                layout = extract_layout_page(fitz_doc, index, pypdf_page, confirmed_sheet=sheet is not None)
                 full_text = layout["text"]
                 compact = " ".join(full_text.split())
                 classification = classify_page(
@@ -130,7 +140,9 @@ class PdfParser:
                     width=layout["width"],
                     height=layout["height"],
                     image_count=layout["image_count"],
-                    drawing_count=layout["drawing_count"],
+                    drawing_count=layout["drawing_count"] or 0,
+                    confirmed_sheet=sheet is not None,
+                    geometry_unavailable=bool(layout.get("error")),
                 )
 
                 pages.append(
@@ -156,17 +168,17 @@ class PdfParser:
                         "ocr_region": classification.get("ocr_region"),
                         "table_candidate": classification["table_candidate"],
                         "is_scanned_or_drawing": classification["page_type"] in {"scanned", "drawing"},
-                        "image_policy": 'archive_figures_recognize_scanned_tables_v1',
-                        "archived_figures": ([{'page': page_no, 'bbox': [0, 0, 1, 1],
-                            'kind': 'drawing', 'status': 'archived_without_interpretation'}]
-                            if classification['page_type'] == 'drawing' else []),
+                        "image_policy": IMAGE_POLICY,
+                        "archived_figures": [sheet] if classification["page_type"] == "drawing" else [],
                         "extraction_error": layout.get("error"),
                     }
                 )
 
                 # Engineering drawings are retained as source pages. Do not
                 # expose their labels/dimensions to Basic's field extractor.
-                if classification['page_type'] == 'drawing':
+                if classification["page_type"] == "drawing":
+                    if page_callback:
+                        page_callback(page_no)
                     continue
                 for block_index, block in enumerate(layout["blocks"], start=1):
                     text = clean_text(block["text"])
@@ -198,7 +210,7 @@ class PdfParser:
                             "page_id": page_id,
                             "file_name": file.name,
                             "path": rel_path,
-                "source_document_id": source_ref["source_document_id"],
+                            "source_document_id": source_ref["source_document_id"],
                             "page": page_no,
                             "status": "pending",
                             "reason": classification["ocr_reason"],
@@ -244,7 +256,9 @@ def open_pdfplumber(file: Path) -> Any:
         return None
 
 
-def extract_layout_page(fitz_doc: Any, index: int, pypdf_page: Any) -> dict[str, Any]:
+def extract_layout_page(
+    fitz_doc: Any, index: int, pypdf_page: Any, *, confirmed_sheet: bool = False
+) -> dict[str, Any]:
     if fitz_doc is not None:
         try:
             page = fitz_doc.load_page(index)
@@ -260,10 +274,19 @@ def extract_layout_page(fitz_doc: Any, index: int, pypdf_page: Any) -> dict[str,
                     displayed &= page.rect
                     box = [round(float(v), 2) for v in displayed] if not displayed.is_empty else None
                     blocks.append({"text": text, "bbox": box, "block_type": "text"})
-            try:
-                drawings = len(page.get_cdrawings()) if hasattr(page, "get_cdrawings") else len(page.get_drawings())
-            except Exception:
-                drawings = 0
+            # The planner has already inspected the plot. Avoid expanding its
+            # potentially hundreds of thousands of paths a second time.
+            drawings = None
+            geometry_error = None
+            if not confirmed_sheet:
+                try:
+                    drawings = len(page.get_cdrawings()) if hasattr(page, "get_cdrawings") else len(page.get_drawings())
+                except Exception as exc:
+                    geometry_error = f"page_geometry:{exc}"
+            images = len(page.get_images(full=True))
+            if not confirmed_sheet and not images and not drawings and not blocks:
+                # Inline images do not appear in the PDF resource dictionary.
+                images = len(page.get_image_info())
             return {
                 "text": "\n".join(block["text"] for block in blocks),
                 "blocks": blocks,
@@ -271,10 +294,10 @@ def extract_layout_page(fitz_doc: Any, index: int, pypdf_page: Any) -> dict[str,
                 "height": float(page.rect.height),
                 "rotation": page.rotation,
                 "rotation_matrix": list(page.rotation_matrix),
-                "image_count": len(page.get_images(full=True)),
+                "image_count": images,
                 "drawing_count": drawings,
                 "extractor": "pymupdf",
-                "error": None,
+                "error": geometry_error,
             }
         except Exception as exc:
             fitz_error = str(exc)
@@ -324,28 +347,27 @@ def classify_page(
     height: float,
     image_count: int,
     drawing_count: int,
+    confirmed_sheet: bool = False,
+    geometry_unavailable: bool = False,
 ) -> dict[str, Any]:
     orientation = "landscape" if width > height * 1.08 else "portrait"
     table_candidate = looks_like_table(text)
-    # These engineering PDFs use landscape pages for both the report and the
-    # drawings. Vector line count alone therefore misclassifies report tables
-    # as drawings. Actual drawing sheets in the sample have almost no native
-    # text and thousands of vector primitives, which is a much stronger signal.
-    drawing_signal = kind in {"施工图", "勘察报告"} and text_chars < 200 and drawing_count >= 20
-    scanned_signal = text_chars < 20 and image_count > 0 and drawing_count < 10
+    # Vector paths can be grid lines or outlined text. Page statistics alone
+    # never establish that it is safe to suppress text extraction or OCR.
+    generic = kind == "通用资料"
+    scanned_signal = text_chars < 20 and image_count > 0 and (not generic or drawing_count < 10)
+    unresolved_graphics = not generic and text_chars < 120 and (drawing_count > 0 or geometry_unavailable)
 
     if table_candidate:
         page_type = "table"
-    elif drawing_signal:
+    elif confirmed_sheet and not geometry_unavailable:
         page_type = "drawing"
     elif scanned_signal:
         page_type = "scanned"
-    elif text_chars < 20 and image_count == 0 and drawing_count == 0:
-        page_type = "blank"
-    elif table_candidate:
-        page_type = "table"
-    elif image_count > 0 and text_chars < 300:
+    elif unresolved_graphics or (image_count > 0 and text_chars < 300):
         page_type = "mixed"
+    elif text_chars < (20 if generic else 1) and image_count == 0 and drawing_count == 0:
+        page_type = "blank"
     else:
         page_type = "native_text"
 
@@ -360,23 +382,25 @@ def classify_page(
         ocr_priority = 80 if kind == "规范" else 70
         processing_strategy = ["render_300dpi", "ocr_full_page", "layout_rebuild"]
     elif page_type == "drawing":
-        needs_ocr = False
-        ocr_region = "title_block" if needs_ocr else None
-        ocr_reason = "drawing_native_text_insufficient" if needs_ocr else None
-        ocr_priority = 60 if needs_ocr else 0
         processing_strategy = ["archive_source_page_only"]
-    elif page_type == "mixed" and text_chars < 120:
-        needs_ocr = True
-        ocr_region = "full_page"
-        ocr_reason = "mixed_page_sparse_native_text"
-        ocr_priority = 50
-        processing_strategy = ["native_layout", "ocr_full_page", "merge_native_ocr"]
     elif page_type == "table":
         processing_strategy = ["native_layout", "table_extractor"]
     elif page_type == "blank":
         processing_strategy = ["skip_blank"]
     else:
         processing_strategy = ["native_layout", "section_parser"]
+
+    # A native table heading does not make its scanned rows readable.
+    if (page_type == "mixed" and text_chars < 120) or (
+        page_type == "table" and not generic and text_chars < 120 and (image_count or unresolved_graphics)
+    ):
+        needs_ocr = True
+        ocr_region = "full_page"
+        ocr_reason = "mixed_page_sparse_native_text"
+        ocr_priority = 50
+        if page_type == "mixed":
+            processing_strategy = ["native_layout"]
+        processing_strategy.extend(["ocr_full_page", "merge_native_ocr"])
 
     return {
         "page_type": page_type,

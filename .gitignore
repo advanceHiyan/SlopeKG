@@ -51,4 +51,6 @@ __pycache__/
 /data/source_catalog.sqlite3*
 /config/source-processing.json
 /config/model-settings.json
+# Private VPN profiles stay on the machine that connects to the gateway.
+/config/models/roadsdata-*.json
 /retired-code/

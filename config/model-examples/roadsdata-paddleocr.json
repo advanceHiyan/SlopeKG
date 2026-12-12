@@ -1,0 +1,19 @@
+{
+  "name": "示例 VPN · PaddleOCR VL 1.6",
+  "enabled": true,
+  "base_url": "http://gateway.example.invalid/v1",
+  "credential_endpoint": "http://gateway.example.invalid/v1",
+  "model": "PaddleOCR-VL-1.6",
+  "api_key_file": ".secrets/roadsdata_api_key.txt",
+  "token_parameter": "max_tokens",
+  "max_output_tokens": 8192,
+  "kind": "ocr",
+  "input_modalities": [
+    "text",
+    "image"
+  ],
+  "supports_tools": false,
+  "context_window": 8192,
+  "output_budget": "server_remaining",
+  "allow_private_http": true
+}

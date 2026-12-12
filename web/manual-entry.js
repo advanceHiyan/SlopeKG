@@ -36,9 +36,9 @@
     const toggle=target.querySelector('.manual-edit-toggle'),editor=target.querySelector('.manual-editor');
     const href='./slope-library.html?slope_id='+encodeURIComponent(row.slope_id)+'#attributes';
     const link=document.createElement('a');link.className=toggle.className;link.href=href;
-    link.innerHTML=icon('edit')+'<span>录入 / 核对属性</span>';toggle.replaceWith(link);
+    link.innerHTML=icon('edit')+'<span>查看档案与修改属性</span>';toggle.replaceWith(link);
     editor.hidden=true;
-    editor.textContent='属性录入已统一到资料库。旧人工记录保留读取，新的修订分别保存来源、版本和核对意见。';
+    editor.textContent='可在资料库查看和修改档案。';
   }
 
   async function mountRuleForm(onChanged) {

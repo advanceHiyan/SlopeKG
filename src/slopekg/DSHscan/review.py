@@ -126,7 +126,7 @@ def _completion(root, run):
 
 
 def _validate(paths, root, run, facts):
-    from .pipeline import validate_outputs, sha
+    from .pipeline import validate_outputs, sha, selection_matches
     manifest = read_json(root / 'workspace/manifest.json', {})
     calls = []
     audit = root / 'control/tool_calls.jsonl'
@@ -145,7 +145,17 @@ def _validate(paths, root, run, facts):
         if any(not isinstance(span, dict) or any(not isinstance(span.get(k), str) or not span[k].strip()
                    for k in ('quote', 'locator')) for span in _spans(f)):
             errors.append('引句和定位必须为可核对的文字：' + str(f.get('id')))
-    if not _completion(root, run):
+    if run.get('summary', {}).get('archived_sheet_pages'):
+        protocol = read_json(root / 'control/protocol.json', {})
+        entries = {d['document_id']: d for d in manifest['documents']}
+        if (protocol.get('manifest_sha256') != sha(root / 'workspace/manifest.json') or
+                protocol.get('selection') != {d['id']: d['selection'] for d in run['documents']} or
+                any(not selection_matches(d, entries.get(d['id'], {})) for d in run['documents'])):
+            errors.append('原件选页或图纸归档范围已变化，请核对任务')
+    local_only = (run.get('local_archive_only') and run.get('processing_status') == 'completed'
+                  and run.get('summary', {}).get('archived_sheet_pages') and not active
+                  and not checked['objects'] and not any(d['selected_physical_pages'] for d in manifest['documents']))
+    if not local_only and not _completion(root, run):
         errors.append('原识别会话未正常结束或缺少终态凭据；人工更正不能将它改为识别完成')
     for doc in manifest.get('documents', []):
         for f in doc.get('files', []):
@@ -199,7 +209,8 @@ def project(paths, raw, *, validate=False):
         'history': [{k: e[k] for k in ('revision', 'reviewer', 'reason', 'created_at', 'changes')} for e in events],
         'original_status': raw.get('processing_status'), 'original_errors': raw.get('errors', [])}
     run['handoff_ready'] = validation['valid']
-    run['coverage'] = checked['coverage']
+    from .pipeline import include_sheets
+    run['coverage'] = include_sheets(checked['coverage'], run['documents'])
     run['validation_diagnostics'] = checked['diagnostics']
     run['summary'] = {**run.get('summary', {}), 'facts': len(facts), 'objects': len(checked['objects']),
         'actual_image_pages': checked.get('actual_image_pages', 0), 'deferred_facts': validation['deferred']}

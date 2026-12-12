@@ -7,6 +7,16 @@ from slopekg.graph.schema import attribute_dictionary_payload, interface_payload
 
 
 class GraphSchemaTests(unittest.TestCase):
+    def test_attribute_writes_are_listed_under_the_library(self) -> None:
+        endpoints = {row["path"]: row for row in interface_payload()["interfaces"]}
+        self.assertEqual(endpoints["/api/manual/slopes/{slope_id}"]["method"], "GET")
+        self.assertIn("关联", endpoints["/api/dossier-recognition"]["description"])
+        self.assertNotIn("写入所选静态字段", endpoints["/api/dossier-recognition"]["description"])
+        for name in ("attributes", "batch", "field-notes"):
+            endpoint = endpoints["/api/slope-library/" + name]
+            self.assertEqual(endpoint["method"], "GET/POST")
+            self.assertEqual(endpoint["status"], "implemented")
+
     def test_reserved_interfaces_are_visible(self) -> None:
         payload = interface_payload()
         reserved = [row for row in payload["interfaces"] if row["status"] != "implemented"]

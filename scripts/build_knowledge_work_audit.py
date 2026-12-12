@@ -16,10 +16,13 @@ import sys
 import zipfile
 
 ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/'src'))
+from slopekg.library.source_catalog import resolve
+
 OUT=ROOT/'outputs/知联调试'
 ASSETS=OUT/'assets/work_audit'
 SYN=ROOT/'outputs/20261101_复杂PDF国标流程'
-FULL=ROOT/'outputs/20261028_新知识路线对照/knowledge'
+USAGE=ROOT/'outputs/20261028_新知识路线对照/API调用与用量审计.json'
 SIX=ROOT/'outputs/20261029_知联v3选页实测/run'
 DENIED={'c325fc949c6ed19e380321693b8f2d7f109948a893fbfef6f3f7ae869cb227d4',
         'b10a9b843c1c02975009a7c48404fc60b073bc4985cb359896d9f3933c8ba9c7'}
@@ -185,16 +188,11 @@ def folder_inputs(p):return {f.stem:read(f) for f in sorted((p/'inputs').glob('*
 def build():
     OUT.mkdir(exist_ok=True);ASSETS.mkdir(parents=True,exist_ok=True)
     allsets=[]
-    full=read(FULL/'run.json');assert len(full['documents'])==1 and full['documents'][0]['source_sha256']==REAL
-    audit=read(FULL.parent/'API调用与用量审计.json')
-    allsets.append(dataset('g209-full','G209 127页全文 · 旧路线开发累计','real_whole_document',full,full['documents'][0],
-        folder_cache(FULL),folder_inputs(FULL),full.get('receipts',[]),Path(full['documents'][0]['path']),
-        {'historical_cost':audit['routes']['knowledge'],'historical_stages':{k:v for k,v in audit['stages'].items() if k.startswith('knowledge')},
-         'cost_note':'658 is historical multi-run development attempts, not one frozen production run. This final snapshot is a local replay with 0 calls and 0 receipts. Legacy saved cache records are incomplete relative to all historical receipts.'}))
-    print('Built full 127-page snapshot',flush=True)
+    # Keep only aggregate usage for the old 127-page run.
+    audit=read(USAGE)
     six=read(SIX/'run.json');assert six['documents'][0]['source_sha256']==REAL
     allsets.append(dataset('g209-six','G209 知联v3 · 6/127页真实实测','real_selected_pages',six,six['documents'][0],
-        folder_cache(SIX),folder_inputs(SIX),six['receipts'],Path(six['documents'][0]['path']),
+        folder_cache(SIX),folder_inputs(SIX),six['receipts'],resolve(ROOT,six['documents'][0]['path'],sha256=REAL),
         {'execution':read(SIX.parent/'execution.json'),'scope_note':'Only six pages; do not divide 658 by 9 to claim savings.'}))
     corpus=read(SYN/'资料目录.json');assert corpus['synthetic'] and corpus['development_only']
     archive=read(SYN/'归档隔离标识.json');assert archive['archive_only'] and not archive['automatic_ingestion_allowed']

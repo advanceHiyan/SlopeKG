@@ -4,12 +4,14 @@ from __future__ import annotations
 import base64
 from dataclasses import dataclass, field
 import hashlib
+import ipaddress
 import json
 import http.client
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 import os
 from pathlib import Path
+import socket
 from typing import Any, Callable, Protocol
 import urllib.error
 import urllib.parse
@@ -109,8 +111,6 @@ class ModelProfile:
     def check_transport(self):
         """Plain HTTP is allowed only for explicitly configured private VPN endpoints."""
         if urllib.parse.urlsplit(self.base_url).scheme == 'http':
-            import ipaddress
-            import socket
             host = urllib.parse.urlsplit(self.base_url).hostname
             addresses = {row[4][0] for row in socket.getaddrinfo(host, None)}
             networks = [ipaddress.ip_network(n) for n in ('10.0.0.0/8','172.16.0.0/12','192.168.0.0/16')]
@@ -135,6 +135,35 @@ class JsonVisionModel(Protocol):
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         raise ModelError("Model endpoint redirect refused")
+
+
+def _public_https(profile):
+    """A VPN hostname can look public. All resolved addresses must be public."""
+    url = urllib.parse.urlsplit(profile.base_url)
+    host = (url.hostname or '').rstrip('.')
+    if url.scheme != 'https' or profile.allow_private_http:
+        return False
+
+    def public(ip):
+        return ip.is_global and not ip.is_multicast
+
+    try:
+        return public(ipaddress.ip_address(host))
+    except ValueError:
+        if '.' not in host or host.endswith(('.localhost', '.local', '.internal', '.lan', '.vpn')):
+            return False
+    try:
+        addresses = socket.getaddrinfo(url.hostname, url.port or 443, type=socket.SOCK_STREAM)
+        return bool(addresses) and all(public(ipaddress.ip_address(row[4][0])) for row in addresses)
+    except (OSError, ValueError):
+        return False
+
+
+def _provider_opener(profile):
+    """Select one route before sending. ProxyHandler honors the OS bypass list."""
+    proxy = urllib.request.getproxies().get('https')
+    proxies = {'https': proxy} if proxy and _public_https(profile) else {}
+    return urllib.request.build_opener(urllib.request.ProxyHandler(proxies), NoRedirect())
 
 
 class CompatibleVisionClient:
@@ -203,8 +232,7 @@ class CompatibleVisionClient:
                 data=json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8"), method="POST",
                 headers={"Content-Type": "application/json", "Authorization": "Bearer " + self._key()})
             try:
-                # TLS verification stays enabled; no machine proxy/account fallback.
-                opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+                opener = _provider_opener(self.profile)
                 from .transport import open_generation
                 with open_generation(self.profile, request, opener.open) as response:
                     payload = json.loads(request.data)
@@ -297,7 +325,8 @@ class CompatibleVisionClient:
                 data=json.dumps({'model': self.profile.model, 'messages': messages}, ensure_ascii=False).encode('utf-8'),
                 method='POST', headers={'Content-Type': 'application/json', 'Authorization': 'Bearer ' + self._key()})
             try:
-                opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+                opener = _provider_opener(self.profile)
+                self.profile.check_transport()
                 with opener.open(request, timeout=self.profile.timeout_seconds) as response:
                     tokens = json.load(response)['data']['total_tokens']
             except urllib.error.HTTPError as exc:

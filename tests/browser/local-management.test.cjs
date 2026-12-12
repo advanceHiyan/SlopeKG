@@ -153,20 +153,22 @@ for(const entry of ['#nextLibrary','[data-store]'])test('agent library entry sub
       return {run_id:'current',processing_status:'completed',documents:[{id:'doc',name:'current.pdf'}],summary:{facts:1},rows:[],count:0};
     },
     requestJson:(url,options)=>{requests.push({url,...options});return new Promise((_resolve,reject)=>rejectWrite=reject);}
-  },'?run=current&tab=library');
+  },'?run=current&tab='+(entry==='#nextLibrary'?'results':'library'));
   p.w.SlopeKGNav={withReturn:x=>x};p.load('agent-recognition.js');await tick();await tick();
+  assert.equal(p.doc.querySelectorAll('[data-store],#nextLibrary:not([hidden])').length,1);
+  assert.equal(p.doc.querySelector(entry).hidden,false);
   p.doc.querySelector(entry).click();
   assert.equal(requests.length,1);
   assert.deepEqual(JSON.parse(JSON.stringify(requests[0].body)),{operation:'ingest',route:'agent',run:'current'});
   for(const b of p.doc.querySelectorAll('[data-store],#nextLibrary')){
-    assert.equal(b.disabled,true);assert.match(b.textContent,/正在添加/);b.click();
+    assert.equal(b.disabled,true);assert.match(b.textContent,/正在保存/);b.click();
   }
   assert.equal(requests.length,1);
   rejectWrite(Error('文件占用'));await tick();
   assert.equal(p.doc.querySelector('#error').hidden,false);
   assert.match(p.doc.querySelector('#error').textContent,/文件占用.*重试/);
   for(const b of p.doc.querySelectorAll('[data-store],#nextLibrary')){
-    assert.equal(b.disabled,false);assert.match(b.textContent,/添加到资料库核对/);
+    assert.equal(b.disabled,false);assert.match(b.textContent,/保存识别资料/);
   }
   p.doc.querySelector(entry).click();assert.equal(requests.length,2);
   rejectWrite(Error('仍被占用'));await tick();
@@ -205,7 +207,7 @@ for(const deleted of ['current','other'])test('agent deletion updates in place: 
   }
 });
 
-test('library lists recognized files together, shows partial execution separately, and links to attribute review', async t => {
+test('library separates partial recognition from filing and links to the dossier once', async t => {
   const draft={id:'snap',name:'partial.pdf',stage:'draft',label:'识别草稿 · 未核对',facts:2,recognition_status:'partial'};
   const requests=[];
   const p=page(t,'slope-library.html',{getJson:async url=>{
@@ -219,8 +221,12 @@ test('library lists recognized files together, shows partial execution separatel
   assert.ok(requests.some(u=>u.includes('snapshot_id=snap')));
   assert.equal(new URL(p.w.location.href).searchParams.has('review_binding'),false);
   assert.match(p.doc.querySelector('#detail').textContent,/识别执行：部分完成/);
-  const next=[...p.doc.querySelectorAll('#detail a')].find(a=>a.textContent.includes('核对属性'));
-  assert.match(next.href,/slope_id=s1&review_binding=b/);
+  assert.doesNotMatch(p.doc.querySelector('#detail').textContent,/核对属性/);
+  assert.equal(p.doc.querySelectorAll('#detail [data-dossier]').length,1);
+  const next=p.doc.querySelector('#detail [data-dossier]');
+  assert.match(next.textContent,/查看档案/);
+  assert.equal(new URL(next.href).searchParams.get('slope_id'),'s1');
+  assert.equal(new URL(next.href).searchParams.has('review_binding'),false);
   assert.ok(p.doc.querySelector('#rows [data-delete-source="snap"]'));
 });
 
@@ -268,27 +274,19 @@ test('confirmed attributes display the adopted version while edits remain separa
   const host=p.doc.querySelector('#detail');await p.w.SlopeKGAttributes.mount(host,{id:'s',name:'坡'});
   assert.equal(host.querySelector('[data-attribute-group="adopted"]').hidden,false);
   assert.match(host.querySelector('[data-attribute-group="adopted"]').textContent,/10 m/);
-  assert.equal(host.querySelector('[data-attribute-group="records"]').hidden,true);
-  host.querySelector('[data-latest-record]').click();
-  assert.equal(host.querySelector('[data-attribute-group="records"]').hidden,false);
-  assert.match(host.querySelector('[data-attribute-group="records"]').textContent,/12 m/);
-  assert.match(host.querySelector('[data-attribute-group="records"]').textContent,/尚未替代已采用版本/);
+  assert.equal(host.querySelector('[data-archive]').open,false);
+  assert.match(host.querySelector('[data-archive]').textContent,/12 m/);
+  assert.match(host.querySelector('[data-archive]').textContent,/当前档案保留第 1 版/);
+  assert.equal(host.querySelector('[data-attribute-group="adopted"] [data-edit-record]'),null);
 });
-test('candidate pagination preserves the chosen candidate and an unfinished edit', async t => {
-  const candidates=Array.from({length:25},(_,i)=>({candidate_id:'c'+i,field_code:'height',field_label:'坡高 '+i,raw_value:i,unit:'m',identity_ready:true,source:{kind:'document_excerpt',binding_id:'b',physical_page:1,quote:'原文 '+i}}));
-  const p=page(t,'slope-library.html',{getJson:async url=>url.includes('attribute-dictionary')?{compiled_contract:{fields:[{code:'height',label:'坡高',selectable:true}]}}:{records:[],sources:[{binding_id:'b',document:'sample.pdf',pdf_url:'/sample.pdf'}],candidates,legacy:[]}});
-  p.w.SlopeKGEvidenceScope={summary:()=>'',editor:()=>''};p.load('slope-attributes.js');
+test('a completed dossier never offers a second verification queue, even via an old link', async t=>{
+  const candidates=Array.from({length:50},(_,i)=>({candidate_id:'c'+i,field_code:'height',raw_value:i,unit:'m',identity_ready:true}));
+  const p=page(t,'slope-library.html',{getJson:async url=>url.includes('attribute-dictionary')?{compiled_contract:{fields:[]}}:{records:[],adopted_records:[],sources:[{binding_id:'b'}],candidates,legacy:[]}},'?review_binding=b');
+  p.w.SlopeKGEvidenceScope={};p.load('slope-attributes.js');
   const host=p.doc.querySelector('#detail');await p.w.SlopeKGAttributes.mount(host,{id:'s',name:'坡'});
-  host.querySelector('[data-attribute-tab="candidates"]').click();
-  assert.equal(host.querySelectorAll('[data-use-candidate]').length,12);
-  host.querySelector('[data-candidate-page="1"]').click();
-  host.querySelector('[data-use-candidate="12"]').click();
-  const draft=host.querySelector('[data-attribute-form]');
-  assert.equal(draft.elements.raw_value.value,'12');draft.elements.reason.value='尚未提交的核对依据';
-  host.querySelector('[data-candidate-page="2"]').click();
-  assert.equal(host.querySelectorAll('[data-use-candidate]').length,1);
-  assert.equal(host.querySelector('[data-attribute-form]'),draft);
-  assert.equal(draft.elements.reason.value,'尚未提交的核对依据');
+  assert.equal(host.querySelector('[data-use-candidate],[data-attribute-tab],[data-archive]'),null);
+  assert.doesNotMatch(host.textContent,/核对这项属性|修改记录|待核对|识别值/);
+  assert.match(host.querySelector('a').href,/library-batch.html\?slope_id=s&view=add/);
 });
 
 test('static page links and resources point to existing files', () => {
@@ -471,31 +469,32 @@ test('source navigation keeps all slopes visible after saving one and restores t
   },requestJson:async()=>{linked=true;return {slope:{id:'s1'}};}},'?snapshot_id=snap&case=b0');
   p.w.SlopeKGNav={withReturn:x=>x};p.load('slope-library.js');await tick();await tick();
   assert.equal(p.doc.querySelector('#caseSelect').options.length,8);
-  assert.match(p.doc.querySelector('.document-progress').textContent,/待建档 8 处/);
+  assert.match(p.doc.querySelector('.document-progress').textContent,/8 个识别项.*已关联 0 处档案 · 待关联 8 项/);
   p.doc.querySelector('[data-bind="0"]').click();await tick();
   p.doc.querySelector('#bindTarget').value='__new';p.doc.querySelector('#bindTarget').dispatchEvent(new p.w.Event('change'));await tick();
   p.doc.querySelector('#bindForm').dispatchEvent(new p.w.Event('submit',{cancelable:true}));await tick();await tick();
   assert.equal(new URL(p.w.location.href).searchParams.get('snapshot_id'),'snap');
-  assert.match(p.doc.querySelector('.document-progress').textContent,/已建档 1 处 · 待建档 7 处/);
-  assert.match(p.doc.querySelector('.case-status').textContent,/已建档 · 属性待核对/);
+  assert.match(p.doc.querySelector('.document-progress').textContent,/已关联 1 处档案 · 待关联 7 项/);
+  assert.match(p.doc.querySelector('.case-status').textContent,/已建档 · 仅关联原文/);
   p.doc.querySelector('[data-case="b1"]').click();
   assert.equal(p.doc.querySelector('#caseSelect').value,'b1');
   assert.equal(new URL(p.w.location.href).searchParams.get('case'),'b1');
   assert.match(p.doc.querySelector('.case-status').textContent,/待建档/);
   p.doc.querySelector('#caseSelect').value='b7';p.doc.querySelector('#caseSelect').dispatchEvent(new p.w.Event('change',{bubbles:true}));
-  assert.match(p.doc.querySelector('.case-navigation').textContent,/第 8 \/ 8 处/);
+  assert.match(p.doc.querySelector('.case-navigation').textContent,/第 8 \/ 8 项/);
   assert.equal([...p.doc.querySelectorAll('[data-case]')].at(-1).disabled,true);
 });
 
 test('attribute names retain their hierarchy and selectable fields are grouped',async t=>{
   const fields=[{code:'slope.height.value',label:'数值',label_path:'坡体 / 坡高 / 数值',section_label:'坡体',selectable:true},{code:'rock.height.value',label:'数值',label_path:'危岩 / 高度 / 数值',section_label:'危岩',selectable:true}];
   const candidates=fields.map((f,i)=>({field_code:f.code,candidate_id:'c'+i,raw_value:10+i,unit:'m',identity_ready:true,source:{binding_id:'b',physical_page:1,quote:'原文'}}));
-  const p=page(t,'slope-library.html',{getJson:async url=>url.includes('attribute-dictionary')?{compiled_contract:{fields}}:{records:[],adopted_records:[],sources:[{binding_id:'b'}],candidates,legacy:[]}},'?review_binding=b');
+  const records=candidates.map((x,i)=>({...x,record_id:'r'+i,revision:1,status:'adopted'}));
+  const p=page(t,'slope-library.html',{getJson:async url=>url.includes('attribute-dictionary')?{compiled_contract:{fields}}:{records,adopted_records:records,sources:[{binding_id:'b'}],candidates,legacy:[]}});
   p.w.SlopeKGEvidenceScope={summary:()=>'',editor:()=>''};p.load('slope-attributes.js');
   const host=p.doc.querySelector('#detail');await p.w.SlopeKGAttributes.mount(host,{id:'s'});
   assert.deepEqual([...host.querySelectorAll('.attribute-section>h4')].map(n=>n.textContent),['坡体 （1 项）','危岩 （1 项）']);
   assert.match(host.textContent,/坡体 \/ 坡高 \/ 数值/);assert.match(host.textContent,/危岩 \/ 高度 \/ 数值/);
-  host.querySelector('[data-use-candidate="1"]').click();
+  host.querySelector('[data-edit-record="r1"]').click();
   assert.equal(host.querySelector('[name=field_code]').value,'rock.height.value');
   assert.equal(host.querySelectorAll('[name=field_code] optgroup').length,2);
 });

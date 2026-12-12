@@ -1,0 +1,24 @@
+{
+  "name": "示例 VPN · DeepSeek V4 Flash",
+  "base_url": "http://gateway.example.invalid/v1",
+  "model": "DeepSeek-V4-Flash-0731-w8a8",
+  "credential_endpoint": "http://gateway.example.invalid/v1",
+  "api_key_file": ".secrets/roadsdata_api_key.txt",
+  "api_key_env": "",
+  "api_key_field": "",
+  "token_parameter": "max_tokens",
+  "max_output_tokens": 262144,
+  "timeout_seconds": 600,
+  "request_options": {},
+  "image_options": {},
+  "image_url_options": {},
+  "enabled": true,
+  "kind": "llm",
+  "input_modalities": [
+    "text"
+  ],
+  "supports_tools": true,
+  "context_window": 262144,
+  "output_budget": "server_remaining",
+  "allow_private_http": true
+}

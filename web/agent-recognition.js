@@ -23,27 +23,69 @@
   const active=s=>['preparing','running','stopping'].includes(s);
   const number=v=>Number(v||0).toLocaleString('zh-CN');
   const shortDate=v=>v?new Date(v).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}):'';
-  const artifact=(p,id=runId)=>'/api/agent-recognition/artifact?'+new URLSearchParams({run:id,path:p});
+  const artifact=(p,id=runId)=>{
+    const page=workspace.pages?.find(item=>item.archived_sheet&&item.path===p);
+    if(page)return '/api/recognition-debug/page.png?'+new URLSearchParams({route:'agent',run:id,document:page.document_id,page:page.page});
+    return '/api/agent-recognition/artifact?'+new URLSearchParams({run:id,path:p});
+  };
+  const archiveReady=()=>current.processing_status==='completed'&&current.summary?.archived_sheet_pages>0;
   const label=p=>p.split(/[\\/]/).pop();
   function error(message=''){ $('error').textContent=message;$('error').hidden=!message; }
   let librarySaving=false;
+  function libraryEntry(receipt,selectedSource){
+    const params=new URLSearchParams({route:'agent',run:runId});
+    const snapshots=receipt?.snapshots||[];
+    if(!snapshots.length)return {label:'保存识别资料 →',state:current.summary?.facts?'保存后，可整表核对并入库':'工程图已归档，未提取图内数据'};
+    if(!selectedSource&&!documentId){
+      if(receipt.errors?.length)return {choose:true,label:'查看保存结果 →',state:`${receipt.errors.length} 份资料保存失败`};
+      if(snapshots.length>1)return {choose:true,label:'选择资料 →',state:`共 ${snapshots.length} 份资料，请选择一份打开`};
+    }
+    const source=selectedSource||(documentId?snapshots.find(s=>s.document_id===documentId):snapshots[0]);
+    const docId=source?.document_id||documentId;
+    if(docId)params.set('document',docId);
+    if(source?.id)params.set('snapshot_id',source.id);
+    const library=assessmentUrl('./slope-library.html?'+params);
+    if(!source?.id)return {href:library,label:'查看保存结果 →',state:'所选资料尚未保存'};
+    const counts=snapshots.length===1?receipt.counts:null;
+    const total=source.recognized_slopes??counts?.recognized_slopes;
+    const linked=source.linked_slopes??counts?.linked_slopes??0;
+    if(total===0||(total==null&&source.facts===0))return {href:library,label:'查看资料与图片 →',state:'未识别到明确边坡'};
+    const complete=total>0&&total===linked;
+    return {
+      href:'./library-batch.html?'+new URLSearchParams({snapshot_id:source.id}),
+      label:complete?'整表修改 →':'整表核对并入库 →',
+      state:complete?`已关联全部 ${total} 项 · 已入库 ${source.adopted_fields??counts?.adopted_fields??0} 项属性`:total?`已关联 ${linked} 项，还有 ${total-linked} 项未关联边坡`:'识别资料已保存',
+      library,secondary:linked?'查看档案与原文':'查看原文与图片'
+    };
+  }
   function libraryActions(){
+    const entry=libraryEntry(current.slope_library);
+    const available=!!current.summary?.facts||archiveReady()||!!current.slope_library?.snapshots?.length;
+    const state=$('finishedActions').querySelector('span');
+    state.textContent=available?entry.state:'本次没有可核对的识别值';
+    state.hidden=tab==='library';
+    $('nextLibrary').hidden=!available||tab==='library';
     for(const button of document.querySelectorAll('[data-store],#nextLibrary')){
       button.disabled=librarySaving;
-      button.textContent=librarySaving?'正在添加到资料库…':button.id==='nextLibrary'&&current.slope_library?.snapshots?.length?'选择边坡 / 核对属性 →':'添加到资料库核对 →';
+      button.textContent=librarySaving?'正在保存识别资料…':entry.label;
     }
+  }
+  function openReceipt(receipt){
+    const entry=libraryEntry(receipt);
+    if(entry.choose)document.querySelector('[data-tab="library"]').click();
+    else location.href=entry.href;
   }
   async function openLibrary(){
     if(librarySaving||!runId)return;
-    const sourceRun=runId,url=assessmentUrl('./slope-library.html?'+new URLSearchParams({route:'agent',run:sourceRun}));
-    if(current.slope_library?.snapshots?.length){location.href=url;return;}
+    const sourceRun=runId,sourceDocument=documentId;
+    if(current.slope_library?.snapshots?.length){openReceipt(current.slope_library);return;}
     librarySaving=true;libraryActions();error();
     try{
       const receipt=await requestJson('/api/slope-library',{method:'POST',body:{operation:'ingest',route:'agent',run:sourceRun}});
-      if(runId!==sourceRun)return;
-      if(receipt.errors?.length)throw Error(receipt.errors.map(x=>x.document+'：'+x.reason).join('；'));
-      location.href=url;
-    }catch(e){if(runId===sourceRun)error('添加到资料库失败：'+e.message+'。可再次点击重试。');}
+      if(runId!==sourceRun||documentId!==sourceDocument)return;
+      if(!receipt.snapshots?.length)throw Error(receipt.errors?.map(x=>x.document+'：'+x.reason).join('；')||receipt.message||'未保存识别资料');
+      openReceipt(receipt);
+    }catch(e){if(runId===sourceRun)error('保存识别资料失败：'+e.message+'。可再次点击重试。');}
     finally{librarySaving=false;libraryActions();}
   }
   function rich(text){return esc(text).replace(/^#{1,6} (.+)$/gm,'<h3>$1</h3>').replace(/\*\*([^*\n]+)\*\*/g,'<strong>$1</strong>').replace(/`([^`\n]+)`/g,'<code>$1</code>');}
@@ -51,7 +93,7 @@
     const blocked=busy||sending,hasModel=profiles.some(p=>p.id===$('model').value);
     $('run').disabled=blocked||!selected.size||!hasModel;
     $('prepare').disabled=blocked||!selected.size||!hasModel;
-    $('instruction').disabled=$('model').disabled=$('chooseFiles').disabled=blocked;
+    $('archiveSheets').disabled=$('instruction').disabled=$('model').disabled=$('chooseFiles').disabled=blocked;
     $('selectedCount').textContent=selected.size?`(${selected.size})`:'';$('dialogCount').textContent=`已选 ${selected.size} 份`;
     $('selectedChips').innerHTML=[...selected].map(p=>{const file=files.find(f=>(f.source_ref||f.path)===p);return `<span class="chip" title="${esc(file?.path||p)}">▤ ${esc(label(file?.path||p))}</span>`;}).join('');
     document.querySelectorAll('[data-choose]').forEach(button=>button.disabled=blocked);
@@ -83,18 +125,32 @@
   function welcome(){if(busy)return `<div class="welcome"><h2>正在等待后台任务</h2><p>${busyMessage()}</p><button class="primary" data-choose disabled>选择资料</button></div>`;if(selected.size)return `<div class="welcome"><div class="agent-avatar">▤</div><h2>已选 ${selected.size} 份资料</h2><p>填写识别要求，点击开始识别。</p><button class="primary" data-choose>核对资料与发送范围</button></div>`;return '<div class="welcome"><div class="agent-avatar">✦</div><h2>选择资料，开始识别</h2><p>上传或选择 PDF，再填写识别要求。</p><button class="primary" data-choose>选择资料</button></div>';}
   function dossierLink() {
     if (!['completed', 'partial', 'failed', 'cancelled','interrupted'].includes(current.processing_status)) return '';
-    const params = new URLSearchParams({ route:'agent', run: runId });
-    if (documentId) params.set('document', documentId);
-    const sources=current.slope_library?.snapshots||[],stored=!!sources.length,counts=current.slope_library?.counts;
-    if(!stored && !(current.summary?.facts > 0)) return '<p>本次没有可核对的识别结果。</p><button class="button secondary" data-delete-task>删除任务…</button>';
-    const state=counts?`${counts.recognized_slopes??0} 处边坡 · 已建档 ${counts.linked_slopes??0} 处 · 已采用 ${counts.adopted_fields??0} 项属性`:`已保存 ${sources.length} 份识别资料，属性仍需逐项核对`;
-    return `<p>${stored?state:'结果已保存在本任务中，尚未添加到资料库。'}</p><p>${stored?`<a class="button" href="${esc(assessmentUrl('./slope-library.html?' + params))}">选择边坡 / 核对属性 →</a>`:'<button class="button" data-store>添加到资料库核对 →</button>'} <button class="button secondary" data-delete-task>删除任务…</button></p>`;
+    const receipt=current.slope_library,entry=libraryEntry(receipt);
+    if(!receipt?.snapshots?.length){
+      if(!current.summary?.facts&&!archiveReady())return '<p>本次没有可保存的识别结果。</p>';
+      return `<p>${entry.state}</p><button class="button" data-store>${entry.label}</button>`;
+    }
+    function links(item,name=''){
+      return `<p>${name?`<strong>${esc(name)}</strong> · `:''}${esc(item.state)}</p>
+        <p><a class="button" href="${esc(item.href)}">${item.label}</a>${item.library?` <a class="button secondary" href="${esc(item.library)}">${item.secondary}</a>`:''}</p>`;
+    }
+    if(!entry.choose)return links(entry);
+    const errors=(receipt.errors||[]).map(e=>`<p role="alert">${esc(e.document)} 保存失败，${esc(e.reason)}</p>`).join('');
+    const retry=errors?`<a class="button secondary" href="${esc(assessmentUrl('./slope-library.html?'+new URLSearchParams({route:'agent',run:runId})))}">查看失败原因与重试</a>`:'';
+    return errors+retry+receipt.snapshots.map((source,index)=>links(libraryEntry(receipt,source),
+      source.name||current.documents?.find(d=>d.id===source.document_id)?.name||`资料 ${index+1}`)).join('');
+  }
+  function resumeNotice() {
+    const verified=Number(current.summary?.checkpoint_pages)||0;
+    return verified
+      ? `新建关联记录，先校验 ${verified} 页阶段成果。其余页面和存疑处需重新读取，校验不通过的页也会重读。`
+      : '新建关联记录，原记录保留。没有可核验的阶段成果，需重新读取全部选定的入模页。';
   }
   function recoveryAction() {
     if (!current.can_resume) return '';
     const waiting = pendingResume?.source === runId;
     const facts = current.summary?.facts || 0;
-    return `<p>${facts ? '可沿用已有识别内容继续处理。' : '尚无识别结果；将沿用原资料和识别要求重新发起任务。'}</p>
+    return `<p>${facts ? '沿用已有草稿。' : '沿用原资料和识别要求。'}${resumeNotice()}</p>
       <p class="small">重试或继续识别会再次调用模型。</p><button type="button" class="button secondary" data-resume ${waiting || busy || sending ? 'disabled' : ''}>${waiting ? '正在启动…' : facts ? '继续识别' : '使用原资料重试'}</button>
       ${resumeError ? `<p role="alert">${esc(resumeError)}</p>` : ''}`;
   }
@@ -173,7 +229,7 @@
         }catch(e){$('candidateReviewStatus').textContent=e.message;button.disabled=false;}};
     }catch(e){error(e.message);refresh();}
   }
-  function libraryHTML(){return `<section class="assessment-handoff"><h3>资料库核对</h3>${dossierLink()}</section>`;}
+  function libraryHTML(){return `<section class="assessment-handoff"><h3>入库与档案</h3>${dossierLink()}</section>`;}
   function ownershipIds(errors) {
     return [...new Set(errors.filter(item => typeof item === 'string')
       .map(item => /^(?:Fact\/object document mismatch|Fact\/evidence document mismatch|Unknown fact object|Invalid evidence): (.+)$/.exec(item)?.[1]).filter(Boolean))];
@@ -206,10 +262,10 @@
   }
 
   function assessmentHTML(){
-    return `<section class="assessment-handoff"><h3>风险研判</h3><p>采用已核对的边坡属性后，再进行风险研判。</p>${dossierLink()}<a class="button secondary" href="${esc(assessmentUrl('./slope-assessment.html'))}">打开风险研判</a></section>`;
+    return `<section class="assessment-handoff"><h3>风险研判</h3><p>边坡入库后，可查看风险研判结果和依据。</p><a class="button secondary" href="${esc(assessmentUrl('./slope-assessment.html'))}">打开风险研判</a></section>`;
   }
   function runErrors(){return (workspace.errors||[]).map(e=>`<p class="small">${esc(e)}</p>`).join('');}
-  function summary(){const s=current.summary||{};return `<div class="run-summary compact-summary"><div class="stats">${[['pages','资料页'],['facts','识别值'],['objects','识别对象']].map(([k,l])=>`<div><b>${number(s[k])}</b><small>${l}</small></div>`).join('')}</div><div class="summary-context"><p>${active(current.processing_status)?'正在处理资料，结果持续保存':s.facts?'识别内容已保存，属性尚需人工核对':'本次没有可核对的识别值'}</p><details><summary>运行记录 · ${shortDate(current.started_at)}</summary><p>${esc(current.model?.model||'')} · ${current.elapsed_seconds!=null?`${(current.elapsed_seconds/60).toFixed(1)} 分钟`:''}</p>${runErrors()}${current.resumed_from?`<p>从中断任务接续。<a href="?run=${encodeURIComponent(current.resumed_from)}">查看原任务与用量</a></p>`:''}</details></div></div>`;}
+  function summary(){const s=current.summary||{};return `<div class="run-summary compact-summary"><div class="stats">${[['pages','资料页'],['facts','识别值'],['objects','识别对象']].map(([k,l])=>`<div><b>${number(s[k])}</b><small>${l}</small></div>`).join('')}</div><div class="summary-context"><p>${active(current.processing_status)?'正在处理资料，结果持续保存':s.facts?'识别内容已保存':'本次没有可核对的识别值'}</p>${s.archived_sheet_pages?`<p>其中 ${number(s.archived_sheet_pages)} 页工程图在本地归档，未送模型。<button class="text-button" data-source="${esc(workspace.pages?.find(p=>p.archived_sheet)?.path||'')}">查看原页</button></p>`:''}<details><summary>运行记录 · ${shortDate(current.started_at)}</summary><p>${esc(current.model?.model||'')} · ${current.elapsed_seconds!=null?`${(current.elapsed_seconds/60).toFixed(1)} 分钟`:''}</p>${runErrors()}${current.resumed_from?`<p>从中断任务接续。<a href="?run=${encodeURIComponent(current.resumed_from)}">查看原任务与用量</a></p>`:''}</details></div></div>`;}
   function traceHTML(){let lastStep;const rows=workspace.rows||[];
     if(tab==='chat'){
       const messages=rows.filter(r=>r.kind==='assistant');
@@ -231,13 +287,13 @@
     return html;
   }
   function resultsHTML(){
-    const controls=tab==='results'?`<div class="result-toolbar"><span data-help="识别值说明">这里显示模型从原文提取的内容。保存资料后，还需选择所属边坡，核对字段、数值与原文并确认采用，才成为边坡属性。</span><select id="resultStage" aria-label="结果类型">${[['facts','识别值'],['objects','对象与关系'],['coverage','逐页覆盖'],['errors','缺口与错误']].map(([k,l])=>`<option value="${k}" ${k===resultStage?'selected':''}>${l}</option>`).join('')}</select><select id="resultDocument" aria-label="筛选结果文档"><option value="">全部文档</option>${(current.documents||[]).map(d=>`<option value="${esc(d.id)}" ${d.id===documentId?'selected':''}>${esc(d.name)}</option>`).join('')}</select></div>`:'<p class="muted small">查看每次模型调用的用量、耗时和截断状态。新任务只保存调用回执。</p>';
+    const controls=tab==='results'?`<div class="result-toolbar"><span data-help="识别值说明">这里显示从原文提取的识别值。入库前，可在整表中核对所属边坡、数值和原文。</span><select id="resultStage" aria-label="结果类型">${[['facts','识别值'],['objects','对象与关系'],['coverage','逐页覆盖'],['errors','缺口与错误']].map(([k,l])=>`<option value="${k}" ${k===resultStage?'selected':''}>${l}</option>`).join('')}</select><select id="resultDocument" aria-label="筛选结果文档"><option value="">全部文档</option>${(current.documents||[]).map(d=>`<option value="${esc(d.id)}" ${d.id===documentId?'selected':''}>${esc(d.name)}</option>`).join('')}</select></div>`:'<p class="muted small">查看每次模型调用的用量、耗时和截断状态。新任务只保存调用回执。</p>';
     const records=(current.rows||[]).map(({document_id,record:r,artifacts:links})=>{
       if (tab === 'results' && resultStage === 'coverage') {
         const document = (current.documents || []).find(item => item.id === document_id);
         const source = (workspace.pages || []).find(item => item.document_id === document_id && item.page === r.physical_page);
         const remaining = Array.isArray(r.remaining) ? r.remaining : [];
-        const status = r.status === 'complete' && !remaining.length ? '覆盖检查通过' :
+        const status = r.status === 'archived_figure' ? '工程图仅归档，未送模型' : r.status === 'complete' && !remaining.length ? '覆盖检查通过' :
           r.status === 'unread' ? '未读' : r.status === 'partial' ? '有内容未读完' : '覆盖记录待核对';
         return `<article class="record-card"><h3>${esc(document?.name || document_id)} · 第 ${esc(r.physical_page)} 页</h3><p>${status}</p>
           ${remaining.length ? `<ul>${remaining.map(item => `<li>${esc(item)}</li>`).join('')}</ul>` : ''}
@@ -261,7 +317,7 @@
         ${quote?`<blockquote class="fact-quote">${esc(quote)}</blockquote>`:''}<details><summary>完整字段、归属与证据</summary><pre>${esc(JSON.stringify(r,null,2))}</pre></details><div class="record-links">${sourceButtons}
         ${tab==='results'&&resultStage==='facts'&&r.id&&!active(current.processing_status)?`<button data-review-fact="${esc(r.id)}">更正归属 / 暂不采用</button>`:''}</div></article>`;
     }).join('')||'<p class="muted">当前没有记录。运行中的产物可以先在右侧生成文件查看。</p>';
-    return controls+(tab==='results'?dossierLink():'')+records+`<div class="pagination"><button data-page="${Math.max(0,offset-30)}" ${offset===0?'disabled':''}>上一页</button><span>${current.count?offset+1:0}–${Math.min(offset+30,current.count||0)} / ${current.count||0}</span><button data-page="${offset+30}" ${offset+30>=(current.count||0)?'disabled':''}>下一页</button></div>`;
+    return controls+records+`<div class="pagination"><button data-page="${Math.max(0,offset-30)}" ${offset===0?'disabled':''}>上一页</button><span>${current.count?offset+1:0}–${Math.min(offset+30,current.count||0)} / ${current.count||0}</span><button data-page="${offset+30}" ${offset+30>=(current.count||0)?'disabled':''}>下一页</button></div>`;
   }
   function render(){
     $('taskTitle').textContent=draft?'新建智能识别任务':(current.documents||[]).map(d=>d.name.replace(/\.pdf$/i,'')).join('、')||(active(current.processing_status)?'正在准备所选资料':'选择资料，开始识别');$('taskTitle').title=$('taskTitle').textContent;
@@ -272,12 +328,11 @@
     if(signature!==html){const feed=$('feed'),wasBottom=feed.scrollHeight-feed.scrollTop-feed.clientHeight<70,oldTop=feed.scrollTop;const open=[...feed.querySelectorAll('details[open]')].map((d)=>d.parentElement?.querySelector('h3')?.textContent);feed.innerHTML=html;signature=html;for(const d of feed.querySelectorAll('details'))if(open.includes(d.parentElement?.querySelector('h3')?.textContent)&&d.parentElement?.querySelector('h3'))d.open=true;feed.scrollTop=active(current.processing_status)&&wasBottom?feed.scrollHeight:oldTop;}
     const u=current.usage||{};$('usage').textContent=current.run_id&&!draft?`输入 ${number(u.prompt_tokens)} · 输出 ${number(u.completion_tokens)}${u.ocr_requests?` · OCR ${number(u.ocr_requests)} 次`:""}`:'';$('usage').title=`缓存命中 ${number(u.prompt_cache_hit_tokens)} · 新输入 ${number(u.prompt_cache_miss_tokens)}`;
     $('activity').textContent=globalJob.run_id===runId&&globalJob.message?globalJob.message:workspace.active?`正在执行第 ${workspace.active.step} 步 · 已请求 ${current.summary?.calls||0} 次`:`正在处理资料 · 已请求 ${current.summary?.calls||0} 次`;
-    $('finishedActions').querySelector('span').textContent=current.summary?.facts?(current.slope_library?.snapshots?.length?'资料已添加，下一步核对属性':'结果已保存在本任务，尚未添加到资料库'):'本次没有可核对的识别值';$('nextLibrary').hidden=!current.summary?.facts;$('nextLibrary').textContent=current.slope_library?.snapshots?.length?'选择边坡 / 核对属性 →':'添加到资料库核对 →';
     history();updateActions();libraryActions();$('taskComposer').hidden=!draft&&!!current.run_id&&!active(current.processing_status);$('finishedActions').hidden=draft||!current.run_id||active(current.processing_status);document.querySelector('.tabs').hidden=draft||!current.run_id;remember();if(restoreScroll&&current.run_id){restoreScroll=false;try{$('feed').scrollTop=Number(sessionStorage.getItem('slopekg-agent-scroll:'+runId+':'+tab))||0;}catch(_){}}
   }
   function side(){
     const pages=workspace.pages||[],previous=$('pageSelect').value;
-    $('pageSelect').innerHTML=pages.length?pages.map(p=>`<option value="${esc(p.path)}">${esc(p.name)} · 物理 ${p.page} 页</option>`).join(''):'<option value="">暂无原页</option>';
+    $('pageSelect').innerHTML=pages.length?pages.map(p=>`<option value="${esc(p.path)}">${esc(p.name)} · 物理 ${p.page} 页${p.archived_sheet?' · 工程图仅归档':''}</option>`).join(''):'<option value="">暂无原页</option>';
     if(pages.some(p=>p.path===previous))$('pageSelect').value=previous;
     if(sourceToRestore&&pages.some(p=>p.path===sourceToRestore)){$('pageSelect').value=sourceToRestore;sourceToRestore='';}
     if(pageToRestore){const match=pages.find(p=>p.page===pageToRestore&&(!documentId||p.path.includes(documentId)));if(match){$('pageSelect').value=match.path;pageToRestore=0;document.querySelector('.workspace').classList.remove('evidence-hidden');}}
@@ -337,7 +392,7 @@
     if(!job.run_id)throw Error('服务未返回新任务编号，请刷新服务版本后再试');
     jobWarning='';jobId=job.id;runId=job.run_id;pendingStart={jobId,runId};pendingResume=null;draft=false;tab='chat';offset=0;traceOffset=-1;documentId='';signature='';busy=true;current={run_id:runId,processing_status:'preparing',documents:(job.options?.input_pdfs||[...selected]).map(p=>({name:files.find(f=>(f.source_ref||f.path)===p)?.name||'所选资料'}))};globalJob=job;blockingJob=job;workspace={};render();
   }
-  async function start(prepareOnly){if(busy||sending)return;sending=true;updateActions();error();$('feed').textContent='正在提交本次任务…';try{const j=await requestJson('/api/pipeline/jobs',{method:'POST',body:{recognizer:'agent',input_pdfs:[...selected],model_profile:$('model').value,prepare_only:prepareOnly,allow_external:!prepareOnly,agent_settings:{task_instruction:$('instruction').value}}});enterJob(j);await refresh();}catch(e){signature='';render();error(e.message);}finally{sending=false;updateActions();}}
+  async function start(prepareOnly){if(busy||sending)return;sending=true;updateActions();error();$('feed').textContent='正在提交本次任务…';try{const j=await requestJson('/api/pipeline/jobs',{method:'POST',body:{recognizer:'agent',input_pdfs:[...selected],model_profile:$('model').value,prepare_only:prepareOnly,allow_external:!prepareOnly,agent_settings:{task_instruction:$('instruction').value,...($('archiveSheets').checked?{}:{archive_sheets:false})}}});enterJob(j);await refresh();}catch(e){signature='';render();error(e.message);}finally{sending=false;updateActions();}}
   async function resume(){
     if(busy||sending||pendingResume||!current.can_resume)return;
     const source=runId,known=new Set(runs.map(r=>r.run_id));
@@ -346,7 +401,7 @@
       return d.name+(pages.length ? `（原选定 ${pages.length} 页）` : '');
     }).join('\n');
     const action=current.summary?.facts?'继续核对旧任务的草稿，将把原选定页面及草稿':'本次没有识别结果，将把原资料和识别要求';
-    if(!window.confirm(`${action}再次发送到 ${current.model?.base_url||'https://api.deepseek.com'}。\n\n${names}\n\n确认后再次调用模型？`))return;
+    if(!window.confirm(`${resumeNotice()}\n${action}再次发送到 ${current.model?.base_url||'https://api.deepseek.com'}。\n\n${names}\n\n确认后再次调用模型并产生用量？`))return;
     sending=true;resumeError='';render();
     try{
       const job=await requestJson('/api/pipeline/jobs',{method:'POST',
@@ -364,14 +419,12 @@
   $('feed').addEventListener('click',e=>{const b=e.target.closest('[data-review-fact]');if(b)reviewFact(b.dataset.reviewFact);});
   $('feed').addEventListener('click',e=>{if(e.target.closest('[data-resume]'))resume();});
   $('feed').addEventListener('click',e=>{
-    const store=e.target.closest('[data-store]'),del=e.target.closest('[data-delete-task]');
-    if(del){window.SlopeKGDeletion.open({kind:'task',id:runId,route:'agent'});return;}
-    if(store)openLibrary();
+    if(e.target.closest('[data-store]'))openLibrary();
   });
   $('feed').addEventListener('change',e=>{if(e.target.id==='resultStage'){resultStage=e.target.value;offset=0;refresh();}if(e.target.id==='resultDocument'){documentId=e.target.value;offset=0;refresh();}});
   $('files').addEventListener('change',e=>{if(e.target.type==='checkbox'){if(e.target.checked)selected.add(e.target.value);else selected.delete(e.target.value);updateActions();}});
   $('chooseFiles').onclick=choose;$('confirmFiles').onclick=()=>{if(!selected.size){$('uploadStatus').textContent='请先选择至少一份 PDF';return;}draft=true;runId='';jobId='';pendingStart=null;current={};workspace={};signature='';historyReplace('/web/pdf-ingestion.html?new=1');$('filesDialog').close();render();$('instruction').focus();};$('searchFiles').oninput=renderFiles;$('model').onchange=()=>{endpoint();};
-  $('newTask').onclick=()=>{jobWarning='';jobId='';pendingStart=null;saveScroll();$('sourceQuote').hidden=true;draft=true;restoreScroll=false;clearTimeout(timer);revision++;tab='chat';runId='';current={};workspace={};selected.clear();$('instruction').value='';signature='';document.querySelector('.workspace').classList.remove('show-tasks');const url=new URL(location.href);url.search='?new=1';historyReplace(url);side();render();choose();refresh();};
+  $('newTask').onclick=()=>{$('archiveSheets').checked=true;jobWarning='';jobId='';pendingStart=null;saveScroll();$('sourceQuote').hidden=true;draft=true;restoreScroll=false;clearTimeout(timer);revision++;tab='chat';runId='';current={};workspace={};selected.clear();$('instruction').value='';signature='';document.querySelector('.workspace').classList.remove('show-tasks');const url=new URL(location.href);url.search='?new=1';historyReplace(url);side();render();choose();refresh();};
   $('nextLibrary').onclick=openLibrary;
   $('deleteTask').onclick=()=>window.SlopeKGDeletion.open({kind:'task',id:runId,route:'agent'});
   document.addEventListener('record-deleted',e=>{

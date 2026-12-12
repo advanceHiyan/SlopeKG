@@ -2,13 +2,13 @@
   --bg: #f4f7f7;
   --panel: #ffffff;
   --ink: #18212b;
-  --muted: #65717d;
+  --muted: #4e606e;
   --line: #d8e0e2;
-  --accent: #0f7569;
+  --accent: #0b665d;
   --accent-soft: #e9f5f2;
-  --warning: #9b681e;
+  --warning: #805212;
   --warning-soft: #fff6df;
-  --danger: #ad3f4d;
+  --danger: #9b3040;
   --danger-soft: #fff0f2;
   --info: #4657a8;
   font-family: "Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif;
@@ -96,11 +96,11 @@ a { color: inherit; }
 .filters input, .filters select { height: 38px; border: 1px solid var(--line); border-radius: 7px; padding: 0 10px; background: #fff; }
 .filters input { width: 280px; min-width: 0; max-width: 100%; }
 .button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 38px; border: 1px solid transparent; border-radius: 8px; background: var(--accent); color: #fff; padding: 8px 14px; cursor: pointer; font-size: 13px; font-weight: 600; line-height: 1.4; text-decoration: none; white-space: nowrap; transition: background .15s, border-color .15s, box-shadow .15s; }
-.button:hover:not(:disabled) { background: #0c6258; }
-.button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, summary:focus-visible { outline: 3px solid #98cfc7; outline-offset: 3px; }
+.button:hover:not(:disabled) { background: #084e47; }
+.button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, summary:focus-visible { outline: 3px solid #12675a; outline-offset: 3px; }
 .button.small { min-height: 34px; padding: 6px 11px; font-size: 12px; }
 .button svg { width: 16px; height: 16px; flex: 0 0 auto; }
-.button:disabled { opacity: .55; cursor: not-allowed; }
+.button:disabled { cursor: not-allowed; }
 .button.secondary { color: var(--accent); background: var(--accent-soft); border: 1px solid #9dd0c8; }
 .button.secondary:hover:not(:disabled), .button.secondary[aria-expanded="true"] { background: #d9eee8; border-color: #72b7aa; }
 .button.ghost { color: var(--ink); background: #fff; border: 1px solid var(--line); }

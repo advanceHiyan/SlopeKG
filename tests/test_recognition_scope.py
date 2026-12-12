@@ -11,12 +11,13 @@ from slopekg.visual_scan.visual_pipeline import VisualPipeline
 
 
 class RecognitionScopeTests(TestCase):
-    def test_basic_scanned_table_keeps_ocr_but_drawing_does_not(self):
+    def test_basic_scanned_table_keeps_ocr_but_confirmed_sheet_does_not(self):
         args=dict(kind='施工图',page_no=1,page_count=1,width=800,height=600)
         scan=classify_page(**args,text='',text_chars=0,image_count=1,drawing_count=0)
-        drawing=classify_page(**args,text='',text_chars=0,image_count=0,drawing_count=100)
+        drawing=classify_page(**args,text='',text_chars=0,image_count=0,drawing_count=100,confirmed_sheet=True)
         self.assertEqual(scan['page_type'],'scanned');self.assertTrue(scan['needs_ocr'])
         self.assertEqual(drawing['page_type'],'drawing');self.assertFalse(drawing['needs_ocr'])
+        self.assertIsNone(drawing['ocr_region'])
 
     def test_knowledge_does_not_recreate_drawing_ocr_jobs(self):
         parsed={'documents':[{'id':'d'}],'pages':[{'id':'p1','page':1,'page_type':'drawing','drawing_count':100},

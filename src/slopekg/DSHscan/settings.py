@@ -1,7 +1,7 @@
 """Fifth-route execution controls, separate from semantic reading decisions."""
 from dataclasses import InitVar, dataclass
 
-VERSION = 'agent-v0.6'
+VERSION = 'agent-v0.8.1'
 
 
 @dataclass(frozen=True)
@@ -12,8 +12,11 @@ class AgentSettings:
     reasoning_effort: str = 'max'
     record_model_inputs: InitVar[bool] = False
     task_instruction: str = ''
+    archive_sheets: bool = True
 
     def __post_init__(self, record_model_inputs):
+        if type(self.archive_sheets) is not bool:
+            raise ValueError('自动归档图纸须为开关')
         for key, lo, hi in [('max_calls', 1, None), ('timeout_seconds', 1, None), ('page_edge', 1000, 4500)]:
             value = getattr(self, key)
             if value is None and key != 'page_edge': continue

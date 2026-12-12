@@ -269,18 +269,16 @@ class HybridLifecycleTests(unittest.TestCase):
         from slopekg.library import slope_attributes
         from slopekg.assessment.evidence_contract import normalize_fact_scope
         current = slope_attributes.view(self.paths, self.slope['id'])
-        saved = slope_attributes.append_record(self.paths, {
-            'slope_id': self.slope['id'], 'version': current['version'],
+        self.assertFalse(any(e.get('attribute_record_id') for e in self.api.sources(self.slope['id'])['evidence']))
+        adopted = slope_attributes.save_adopted(self.paths, {
+            'slope_id': self.slope['id'], 'version': current['version'], 'confirmed': True,
             'field_code': 'cracks.exists', 'raw_value': True, 'actor': 'recorder', 'reason': 'field observation',
             'source': {'kind': 'field_observation', 'observer': 'observer', 'observed_at': '2020-01-01',
                        'original_description': '后缘可见浅表裂缝'},
             'fact_scope': normalize_fact_scope({'subject': {'part_raw': '后缘'}}, object_id=self.slope['id'])})
-        self.assertFalse(any(e.get('attribute_record_id') for e in self.api.sources(self.slope['id'])['evidence']))
-        adopted = slope_attributes.review_record(self.paths, {'slope_id': self.slope['id'], 'version': saved['version'],
-            'record_id': saved['record']['record_id'], 'record_revision': 1, 'decision': 'adopt',
-            'confirmed': True, 'actor': 'reviewer', 'reason': 'checked observer and location'})
         selection = self.api.sources(self.slope['id'])
         evidence = next(e for e in selection['evidence'] if e.get('attribute_record_id'))
+        self.assertEqual(evidence['review_status'], 'archive_adopted')
         case = self.api.create({**self.body, 'selection_version': selection['selection_version'],
                                'evidence_ids': [evidence['evidence_id']]})['case']
         frozen = case['packet']['evidence'][0]
@@ -293,19 +291,19 @@ class HybridLifecycleTests(unittest.TestCase):
             self.api.create({**self.body, 'selection_version': selection['selection_version'],
                 'evidence_ids': [evidence['evidence_id']], 'evidence_annotations': {
                     evidence['evidence_id']: {'confirmed': True, 'fact_scope': wrong_scope}}})
-        pending = slope_attributes.append_record(self.paths, {
+        correction = {
             'slope_id': self.slope['id'], 'version': adopted['version'],
-            'field_code': 'cracks.exists', 'raw_value': False, 'actor': 'recorder', 'reason': 'correction awaiting review',
-            'supersedes_record_id': saved['record']['record_id'],
-            'record_revision': saved['record']['revision'],
+            'field_code': 'cracks.exists', 'raw_value': False, 'actor': 'recorder', 'reason': 'checked correction',
+            'supersedes_record_id': adopted['record']['record_id'],
+            'record_revision': adopted['record']['revision'],
             'source': {'kind': 'field_observation', 'observer': 'observer', 'observed_at': '2020-01-01',
-                       'original_description': '更正记录：后缘未见裂缝'}, 'fact_scope': deepcopy(frozen['fact_scope'])})
+                       'original_description': '更正记录：后缘未见裂缝'}, 'fact_scope': deepcopy(frozen['fact_scope'])}
+        with self.assertRaises(ValueError):
+            slope_attributes.save_adopted(self.paths, correction)
         self.assertEqual(self.api.staleness(case), [])
         self.assertEqual(next(e for e in self.api.sources(self.slope['id'])['evidence']
                               if e.get('attribute_record_id'))['attribute_revision'], 1)
-        slope_attributes.review_record(self.paths, {'slope_id': self.slope['id'], 'version': pending['version'],
-            'record_id': saved['record']['record_id'], 'record_revision': 2, 'decision': 'adopt',
-            'confirmed': True, 'actor': 'reviewer', 'reason': 'checked corrected observation'})
+        slope_attributes.save_adopted(self.paths, {**correction, 'confirmed': True})
         self.assertTrue(self.api.staleness(case))
         self.assertEqual(self.api.get(case['case_id'])['case'], case)
 

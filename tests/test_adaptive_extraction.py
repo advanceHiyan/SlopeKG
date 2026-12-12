@@ -38,10 +38,11 @@ class AdaptivePageStrategyTests(unittest.TestCase):
         self.assertEqual(row["page_type"], "scanned")
         self.assertEqual(row["ocr_region"], "full_page")
 
-    def test_vector_drawing_uses_title_block_ocr(self):
-        row = self.classify(text="图号", text_chars=20, drawing_count=500)
-        self.assertEqual(row["page_type"], "drawing")
-        self.assertEqual(row["ocr_region"], "title_block")
+    def test_vector_count_and_a_title_do_not_exclude_the_rest_of_the_page(self):
+        row = self.classify(text="图号", text_chars=2, drawing_count=500)
+        self.assertNotEqual(row["page_type"], "drawing")
+        self.assertTrue(row["needs_ocr"])
+        self.assertEqual(row["ocr_region"], "full_page")
 
     def test_table_prefers_native_table_extractor(self):
         text = "边坡治理方案一览表 序号 桩号 安全系数 " + " ".join(str(i) for i in range(15))

@@ -57,7 +57,7 @@ async function workbench(t, name='risk', options={}) {
 test('legacy risk entry goes to the same permanent slope attribute service without old writes',async t=>{
   const {page,requests}=await workbench(t);
   const link=page.locator('a.manual-edit-toggle');
-  assert.match(await link.textContent(),/录入 \/ 核对属性/);
+  assert.match(await link.textContent(),/查看档案与修改属性/);
   assert.equal(await link.getAttribute('href'),'./slope-library.html?slope_id=s1#attributes');
   assert.equal(await page.locator('.manual-slope-form').count(),0);
   assert.deepEqual(requests,[]);

@@ -34,6 +34,8 @@ Git 仓库保留源码、测试和技术说明。`output/`、`outputs/` 下的 O
 
 ## 环境
 
+内网模型的示例配置保存在 [config/model-examples](config/model-examples/)。需要使用时，将对应的 JSON 文件复制到 `config/models/`，保留文件名，再把 `base_url` 和 `credential_endpoint` 改成相同的实际服务地址。密钥保存在配置指定的 `.secrets/` 文件中。Git 会忽略本机的 `config/models/roadsdata-*.json` 和密钥文件。直接使用官方 DeepSeek 图文识别无需复制这些示例。
+
 Conda:
 
 ```bash

@@ -162,13 +162,16 @@ class DocumentContracts(unittest.TestCase):
             paths=workspace_paths(Path(tmp));paths.raw_dir.mkdir(parents=True)
             (paths.raw_dir/'sample.pdf').write_bytes(b'not read')
             p=paths.root/'config/models';p.mkdir(parents=True)
-            (p/'test.json').write_text(json.dumps({'name':'test','model':'fixture','base_url':'https://fixture.invalid'}))
+            (p/'test.json').write_text(json.dumps({'name':'test','model':'fixture','base_url':'https://fixture.invalid',
+                'credential_endpoint':'https://fixture.invalid','api_key_file':'.secrets/unused-fixture.txt'}))
             with patch('slopekg.document_scan.document_service.run_document_recognition',return_value={'marker':'fourth'}):
                 self.assertEqual(DemoPipeline(paths).run(recognizer='document',input_pdfs=['x'],model_profile='x')['route']['id'],'document')
             with patch('slopekg.server.PATHS',paths):
                 body={'recognizer':'document','input_pdfs':['sample.pdf'],'model_profile':'test'}
                 self.assertTrue(SlopeKGHandler.pipeline_options(None,body)['prepare_only'])
                 with self.assertRaises(ValueError):SlopeKGHandler.pipeline_options(None,{**body,'prepare_only':False})
+                self.assertFalse(SlopeKGHandler.pipeline_options(None,
+                    {**body,'prepare_only':False,'allow_external':True})['prepare_only'])
 
     def test_full_route_and_cache_replay_keep_identical_ids(self):
         class Model:

@@ -88,7 +88,6 @@
         const adopted = Object.values(state.adopted).filter(value => value.source_id === source.id).length;
         return `<details class="detail-block"><summary>${e(source.document)} · ${e(source.object)}</summary>
           <p>${facts.length} 条识别候选，${adopted} 项已写入档案。</p>
-          <a class="button secondary small" href="./slope-library.html?slope_id=${encodeURIComponent(slope.id)}&route=agent&run=${encodeURIComponent(source.run_id)}#attributes">在资料库核对属性</a>
           <details class="detail-block"><summary>查看全部候选和原页</summary>
             ${facts.map(fact => `<div class="detail-row"><strong>${e(fact.label)} · ${e(detected(fact))}</strong>
               ${fact.condition ? `<small>${e(fact.condition)}</small>` : ""}${sourceEvidence(fact)}</div>`).join("")}
@@ -145,7 +144,7 @@
         submission(data => request("link", { ...Object.fromEntries(data), same_object_confirmed: data.get("same_object_confirmed") === "on" }), result => {
           state = result;
           render();
-          message.textContent = "已关联。请打开该资料核对候选值。";
+          message.textContent = "已关联，可在下方查看原文。";
         });
       } catch (err) {
         message.textContent = err.message;

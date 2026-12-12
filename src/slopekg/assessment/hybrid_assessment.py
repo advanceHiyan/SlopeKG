@@ -63,8 +63,32 @@ class HybridAssessment:
         self.runner = runner
 
     def sources(self, slope_id):
-        """Expose the latest snapshot per binding; select sources, not merged fields."""
+        """Read-only display hints stay outside the source hash and frozen packet."""
+        from .assessment_rule_library import catalog
+        from .assessment_suggestions import scope_hint, suggest
+
+        selection = self._selection(slope_id)
+        rows = selection["evidence"]
+        for row in rows:
+            row["scope_hint"] = scope_hint(row)
+        try:
+            rules = catalog(self.paths)["entries"] if rows else []
+        except (OSError, ValueError, KeyError):
+            logging.getLogger(__name__).warning("读取研判建议所需的规则失败", exc_info=True)
+            rules = []
+        selection["suggestions"] = suggest(rows, rules)
+        return selection
+
+    def field_report(self, slope_id):
+        from ..library.field_report import project
+
         detail = slope_library.detail(self.paths, slope_id=slope_id)
+        return project(detail, self._selection(slope_id, detail=detail))
+
+    def _selection(self, slope_id, *, detail=None):
+        """Expose the latest snapshot per binding; select sources, not merged fields."""
+        if detail is None:
+            detail = slope_library.detail(self.paths, slope_id=slope_id)
         rows, sources = [], []
         for binding in detail["sources"]:
             if not binding["versions"]:
@@ -114,7 +138,7 @@ class HybridAssessment:
         actor, reason = _text(body.get("actor"), "核对人"), _text(body.get("reason"), "核对说明")
         if body.get("evidence_reviewed") is not True:
             raise ValueError("请先核对所选证据的原页、对象和评价时段")
-        current = self.sources(slope_id)
+        current = self._selection(slope_id)
         if body.get("selection_version") != current["selection_version"]:
             raise VersionConflict("资料或归属已变化，请刷新后核对")
         selected = body.get("evidence_ids")
@@ -309,11 +333,7 @@ class HybridAssessment:
         if target and target.get("attribute_record_id"):
             append["supersedes_record_id"] = target["attribute_record_id"]
             append["record_revision"] = target["attribute_revision"]
-        saved = slope_attributes.append_record(self.paths, append)
-        adopted = slope_attributes.review_record(self.paths, {
-            "slope_id": old["slope_id"], "version": saved["version"],
-            "record_id": saved["record"]["record_id"], "record_revision": saved["record"]["revision"],
-            "decision": "adopt", "confirmed": True, "actor": actor, "reason": reason})
+        adopted = slope_attributes.save_adopted(self.paths, {**append, "confirmed": True})
         record_id = adopted["record"]["record_id"]
         added = [copy.deepcopy(e) for e in slope_attributes.adopted_evidence(self.paths, old["slope_id"])
                  if e["attribute_record_id"] == record_id]

@@ -4,9 +4,9 @@
   --panel: #ffffff;
   --panel-2: #eef3f2;
   --ink: #18212b;
-  --muted: #66717f;
+  --muted: #4e606e;
   --line: #d7dde3;
-  --accent: #0f7b6c;
+  --accent: #0b665d;
   --accent-2: #cc6b2c;
   --accent-3: #4657a8;
   --danger: #b53b4a;
@@ -150,7 +150,7 @@ a {
 }
 
 .run-row button:disabled {
-  opacity: 0.55;
+  opacity: 1;
   cursor: wait;
 }
 
@@ -326,7 +326,7 @@ input[type="search"]:focus {
 }
 
 .ocr-status.pending {
-  color: #99702a;
+  color: #805212;
   border-color: rgba(153, 112, 42, 0.3);
   background: rgba(153, 112, 42, 0.08);
 }

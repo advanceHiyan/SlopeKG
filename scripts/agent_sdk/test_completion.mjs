@@ -80,6 +80,7 @@ async function replay(t, {events, cancelled = false, timeout = false, checks = [
     catch(error){if(error.code === 'ENOENT')return null; throw error;}};
   assert.equal(await fs.readFile(path.join(workspace, 'outputs', 'facts.jsonl'), 'utf8'), 'retained candidate\n');
   return {code, stdout, stderr, completion: await read('sdk-completion.json'),
+    provider: (await read('profile.patch.json')).find(p => p.id === 'llm-deepseek').config,
     calls: await read('calls.json'), checks: await read('checks.json'), repair: await read('delivery-repair.json')};
 }
 
@@ -99,6 +100,12 @@ test('normal completion remains successful', async t => {
   assert.equal(result.completion.status, 'completed');
   assert.equal(result.calls, 1);
   assert.equal(result.checks, 1);
+  // Long sessions must not re-upload their entire first hour of images.
+  const {fileExpiresAfterSeconds, fileRefreshMarginSeconds, filesApiTimeoutMs} = result.provider;
+  assert.ok(fileExpiresAfterSeconds - fileRefreshMarginSeconds > 3600);
+  assert.ok(fileExpiresAfterSeconds <= 7200);
+  assert.ok(filesApiTimeoutMs > 120000);
+  assert.deepEqual(result.provider.retryPolicy,{mode:'normal',maxRetries:0});
 });
 
 for (const [name, events] of [

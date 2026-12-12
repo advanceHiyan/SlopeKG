@@ -18,12 +18,14 @@ from contextlib import contextmanager
 from email import policy
 from email.parser import BytesParser
 from http import HTTPStatus
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer as _ThreadingHTTPServer
+import socket
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from .graph import queries
+from .amap import route as amap_route
 from .jobs import PipelineJobManager, PdfDirectoryWatcher, automatic_basic_options
 from .config import PATHS
 from .models.llm import DEFAULT_DEEPSEEK_MODEL
@@ -306,6 +308,8 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
 
     def do_GET(self) -> None:  # noqa: N802
         parsed = urlparse(self.path)
+        if amap_route(self, parsed, PATHS):
+            return
         from .models.settings import route as model_settings_route
         if model_settings_route(self, parsed, PATHS): return
         from .library.deletion_http import route as deletion_route
@@ -355,6 +359,8 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
 
     def _dispatch_post(self):
         parsed = urlparse(self.path)
+        if amap_route(self, parsed, PATHS):
+            return
         from .models.settings import route as model_settings_route
         if model_settings_route(self, parsed, PATHS): return
         if parsed.path.startswith('/api/recognition-debug/'):
@@ -682,7 +688,7 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
                 if not isinstance(body, dict) or body.get("operation") not in ("link", "adopt"):
                     raise ValueError("请选择关联资料或写入档案")
                 if body["operation"] == "adopt":
-                    self.write_json({"error": "属性核对已统一到资料库，旧候选保留读取。请先保存来源并在通用属性记录中核对。",
+                    self.write_json({"error": "旧识别结果仍可查看。请在边坡资料库打开整表，确认要写入档案的属性。",
                                      "url": "/web/slope-library.html?slope_id=" + quote(str(body.get("slope_id", ""))) + "#attributes"},
                                     status=HTTPStatus.GONE)
                     return True
@@ -813,7 +819,7 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
                 self.write_json({"error": f"unknown slope: {slope_id}"}, status=HTTPStatus.NOT_FOUND)
                 return True
             self.read_json_body()
-            self.write_json({"error": "属性补录已统一到资料库；旧记录保持可读，请新增带来源的属性版本并核对采用。",
+            self.write_json({"error": "旧补录入口已停用。请在边坡资料库打开档案，添加或修改属性并确认保存。",
                              "url": "/web/slope-library.html?slope_id=" + quote(slope_id) + "#attributes"},
                             status=HTTPStatus.GONE)
             return True
@@ -988,7 +994,7 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
         parsed = urlparse(self.path)
         if parsed.path.startswith("/api/manual/slopes/"):
             slope_id = parsed.path.rsplit("/", 1)[-1]
-            self.write_json({"error": "旧人工记录保留历史。请在资料库修订属性并明确核对采用状态。",
+            self.write_json({"error": "旧人工记录仅供查看，未删除。需要更正时，请在边坡资料库修改档案属性。",
                              "url": "/web/slope-library.html?slope_id=" + quote(slope_id) + "#attributes"},
                             status=HTTPStatus.GONE)
             return
@@ -1182,10 +1188,25 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
             return "application/json"
         return mimetypes.guess_type(path)[0] or "application/octet-stream"
 
+    def log_request(self, code="-", size="-") -> None:
+        # The JS SDK puts its key and coordinates in the query string.
+        if not getattr(self, "path", "").startswith(("/_AMapService/", "/api/amap/")):
+            super().log_request(code, size)
+
     def end_headers(self) -> None:
         if self.path.startswith(("/web/", "/api/", "/output/demo/web/data/")):
             self.send_header("Cache-Control", "no-store, max-age=0")
         super().end_headers()
+
+
+class ThreadingHTTPServer(_ThreadingHTTPServer):
+    """On Windows REUSEADDR permits two watchers to serve the same workspace port."""
+    if hasattr(socket, 'SO_EXCLUSIVEADDRUSE'):
+        allow_reuse_address = False
+
+        def server_bind(self):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            super().server_bind()
 
 
 def run_server(host: str = "127.0.0.1", port: int = 8765) -> None:

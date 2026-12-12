@@ -62,7 +62,10 @@ class CompletionContracts(unittest.TestCase):
                         value.setdefault('session_id', spec['session_id'])
                         dump(control/'sdk-completion.json', value)
                     if stopped: dump(control/'stop.request.json', {})
+                    dump(control/'exchanges/receipts.json', [{**Gateway.receipts[0], 'number':1,
+                        'finished_at':'2026-12-11T10:00:01Z','image_hashes':['page']}])
                     (control/'tool_calls.jsonl').write_text(json.dumps({'tool': 'view_image', 'status': 'ok',
+                        'full_page':True,'image_sha256':'page','time':'2026-12-11T10:00:00Z',
                         'args': {'path': 'inputs/p2.png'}})+'\n', encoding='utf-8')
                 def poll(self): return self.returncode
                 def wait(self, **kwargs): return self.returncode
@@ -101,6 +104,16 @@ class CompletionContracts(unittest.TestCase):
         self.assertEqual(result['processing_status'], 'completed')
         self.assertEqual(result['errors'], [])
         self.assertEqual(result['summary']['facts'], 1)
+
+    def test_last_complete_page_is_checkpointed_even_if_turn_stopped_before_check(self):
+        def save_coverage(workspace):
+            dump(workspace/'outputs/coverage.json',{'pages':[{'document_id':'d','physical_page':2,
+                'status':'complete','image_viewed':True,'remaining':[]}]})
+        result = self.run_fixture({'status':'failed'},code=1,output_edit=save_coverage)
+        self.assertEqual(result['processing_status'],'partial')
+        self.assertEqual(result['summary']['checkpoint_pages'],1)
+        result = self.run_fixture({'status':'failed'},code=1,output_edit=save_coverage,incomplete=True)
+        self.assertEqual(result['summary']['checkpoint_pages'],0)
 
     def test_local_budget_rejection_overrides_a_success_receipt_without_charging(self):
         result = self.run_fixture({'status': 'completed'}, rejections=[{'code': 'generation_call_limit', 'limit': 1}])

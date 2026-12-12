@@ -18,19 +18,26 @@ are registered as references, not engineering facts. Existing archived figures
 can be referenced; URI registration does not fetch URLs. Neither is exported
 as assessment evidence.
 
-## Storage and review
+## Saving and editing dossier attributes
 
-`GET/POST /api/slope-library/attributes` uses the library SQLite database.
-Additive tables `attribute_versions` and `attribute_reviews` retain all original
-versions and review events. No automatic migration or bulk adoption of old
-extraction results is performed.
+Use the [report table](slope-library.md) to check locations, sources and
+values before filing. `GET /api/slope-library/batch` previews a report by
+`snapshot_id` or a dossier by `slope_id`. POST the selected rows, view
+`version`, `actor`, `reason` and `confirmed: true` to the same endpoint.
+The selected changes are committed together. Unselected material remains
+available in the original report.
 
-Append requests carry a view `version`, field code, original value, repeat-item
-key, source, factual scope, recorder and reason. Corrections also carry
-`supersedes_record_id` and the exact `record_revision`. A correction starts
-pending and leaves the previously adopted revision effective. Once a newer
-revision is adopted, rejecting or invalidating it never revives an ancestor.
-Restoration requires another explicit revision and review.
+For a single edit, read `GET /api/slope-library/attributes?slope_id=...`.
+POST `operation: save_adopted` with the slope ID, view `version`, field code,
+original value, repeat-item key, source, factual scope, recorder, reason and
+`confirmed: true`. Corrections also carry `supersedes_record_id` and the
+exact `record_revision`. The change and its adoption event are saved in
+one transaction. The library keeps the history in `attribute_versions` and
+`attribute_reviews`.
+
+Site reports submitted through `/api/slope-library/field-notes` are handled
+separately. Only a pending site report can be accepted or declined with
+`operation: handle_report` on `/api/slope-library/attributes`.
 
 Source kinds are `document_excerpt` (archived identity/hash/page/quote),
 `field_observation` (observer/date/original description), and

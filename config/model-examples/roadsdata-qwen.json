@@ -1,0 +1,18 @@
+{
+  "name": "示例 VPN · Qwen3.6 35B A3B",
+  "enabled": true,
+  "base_url": "http://gateway.example.invalid/v1",
+  "credential_endpoint": "http://gateway.example.invalid/v1",
+  "model": "Qwen3.6-35B-A3B-W8A8",
+  "api_key_file": ".secrets/roadsdata_api_key.txt",
+  "token_parameter": "max_tokens",
+  "max_output_tokens": 135168,
+  "kind": "llm",
+  "input_modalities": [
+    "text"
+  ],
+  "supports_tools": false,
+  "context_window": 135168,
+  "output_budget": "server_remaining",
+  "allow_private_http": true
+}

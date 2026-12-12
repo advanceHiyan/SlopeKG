@@ -9,7 +9,7 @@ import json
 import re
 from .gateway import dump, utc_now
 from .trace import trace_snapshot
-from .pipeline import AgentPipeline, sha
+from .pipeline import AgentPipeline, sha, selection_matches
 from .settings import AgentSettings
 from ..core.pipeline_lock import pipeline_run_guard
 from ..recognition.recognition import visual_job_options
@@ -48,8 +48,7 @@ def resume_inputs(paths, run):
         entry = saved.get(doc['id'], {})
         selected = doc.get('selection', {}).get('selected_pages')
         if (not source.is_relative_to(raw) or source.suffix.lower() != '.pdf' or not source.is_file()
-                or not selected or entry.get('selected_physical_pages') != selected
-                or entry.get('original_source_sha256') != doc.get('source_sha256')
+                or not selection_matches(doc, entry)
                 or sha(source) != doc.get('source_sha256')):
             raise ValueError('原 PDF 或所选页与旧任务不一致：'+doc['name']+'。请先恢复原资料，再接续。')
         files.append(source.relative_to(raw).as_posix())
@@ -73,7 +72,7 @@ def agent_job_options(paths, body):
     options = visual_job_options(paths, {**body,'model_profile':chosen,'visual_settings':{}})
     options.pop('visual_settings'); options.pop('review_profile')
     limits = body.get('agent_settings', {})
-    if not isinstance(limits,dict) or set(limits)-{'max_calls','timeout_seconds','record_model_inputs','task_instruction'}:
+    if not isinstance(limits,dict) or set(limits)-{'max_calls','timeout_seconds','record_model_inputs','task_instruction','archive_sheets'}:
         raise ValueError('无效自主识别设置')
     if resume:
         from ..models.model_client import ModelProfile
@@ -266,9 +265,20 @@ def agent_workspace(paths, *, run_id='', offset=-1, limit=40, event=None):
     trace=trace_snapshot(root,project=paths.root,offset=offset,limit=limit,event=event)
     if event is not None:return trace
     manifest=read_json(root/'workspace/manifest.json',{})
-    pages=[{'document_id':d['document_id'],'name':d.get('original_filename',d['document_id']),
-            'page':f['physical_page'],'path':'workspace/'+f['path']}
-        for d in manifest.get('documents',[]) for f in d.get('files',[]) if f['kind']=='source_page_image']
+    selected = {d['id']: d.get('selection', {}) for d in run.get('documents', [])}
+    pages = []
+    for d in manifest.get('documents', []):
+        doc_id = d['document_id']
+        images = {f['physical_page']: 'workspace/'+f['path'] for f in d.get('files', [])
+                  if f['kind'] == 'source_page_image'}
+        selection = selected.get(doc_id, {})
+        archived = set(selection.get('archived_sheet_pages', []))
+        for p in selection.get('selected_pages') or images:
+            if p not in archived and p not in images:
+                continue
+            pages.append({'document_id':doc_id, 'name':d.get('original_filename',doc_id),
+                          'page':p, 'path':images.get(p, f'archive/{doc_id}/p{p}.png'),
+                          'archived_sheet':p in archived})
     files=[]
     for folder in ['workspace/outputs','workspace/scratch']:
         for p in sorted((root/folder).rglob('*')):

@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from ..models.model_client import CompatibleVisionClient, ModelProfile, ModelError, NoRedirect
+from ..models.model_client import CompatibleVisionClient, ModelProfile, ModelError, _provider_opener
 from ..models.transport import open_generation, read_page
 from .files import AgentFiles
 
@@ -59,7 +59,7 @@ class AgentGateway(AbstractContextManager):
         self._lock = threading.Lock()
         self.receipts = []
         self.local_rejections = []
-        self.transport = transport or urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect()).open
+        self.transport = transport or _provider_opener(profile).open
         self.ocr_profile = ocr_profile
         self.ocr_receipts = []
         self.allowed_tools = DOCUMENT_TOOLS if allowed_tools is None else frozenset(allowed_tools)
@@ -125,6 +125,11 @@ class AgentGateway(AbstractContextManager):
                     names = {t.get('function',{}).get('name') for t in payload.get('tools',[])}
                     if names-owner.allowed_tools:
                         return self.reject(400, 'SDK tool catalog changed; compatibility check required')
+                    stale = owner.files.expired_references(payload.get('messages', []))
+                    if stale:
+                        # The SDK can refresh these exact IDs once. No provider
+                        # request has been made, so no generation receipt is due.
+                        return self.reject(400, 'Expired file IDs: ' + ', '.join(stale))
                     with owner._lock:
                         if owner.max_calls is not None and len(owner.receipts) >= owner.max_calls:
                             # This request never reaches the provider. Keep its terminal
@@ -221,14 +226,35 @@ class AgentGateway(AbstractContextManager):
                       if isinstance(message.get('content'), list) for part in message['content']]
             receipt['file_images'] = sum(p.get('type') == 'file' and bool(p.get('file_id')) for p in images)
             receipt['inline_images'] = sum(p.get('type') == 'image_url' for p in images)
+            # Bind completed requests to the actual image bytes, not just tool invocations.
+            refs = {part['file_id'] for part in images
+                    if part.get('type')=='file' and isinstance(part.get('file_id'),str)}
+            with self.files.lock:
+                records = [self.files.files.get(key,{}) for key in refs]
+                valid = all(r.get('validated') and r['cleanup']=='pending' for r in records)
+                hashes = {r.get('sha256') for r in records}
+            if not valid:
+                receipt.update(status='local_rejection',error='图片引用无效或来源冲突，未发送到模型。')
+                return handler.reject(400,receipt['error'])
+            for part in images:
+                if part.get('type') != 'image_url':
+                    continue
+                inline = part.get('image_url')
+                url = inline.get('url') if isinstance(inline,dict) else None
+                if isinstance(url,str) and url.startswith('data:image/') and ';base64,' in url:
+                    try:
+                        hashes.add(hashlib.sha256(base64.b64decode(url.split(',',1)[1],validate=True)).hexdigest())
+                    except ValueError:
+                        pass  # Cannot be evidence of a delivered page.
+            receipt['image_hashes'] = sorted(h for h in hashes if h)
             if (receipt['inline_images'] or receipt['file_images']) and 'image' not in self.profile.input_modalities:
                 receipt.update(status='local_rejection',error='纯文本模型不能接收图像')
                 return handler.reject(400, receipt['error'])
             if len(body) > 48 * 1024 * 1024:
                 receipt.update(status='local_rejection', error='模型请求超过 48 MiB，未发送；需使用图片文件引用。')
                 return handler.reject(413, receipt['error'], 'request_body_too_large')
-            if receipt['inline_images'] and self.files.last_error:
-                receipt.update(status='local_rejection', error=self.files.last_error + '；已停止内嵌回退，避免遗漏页面或再次超限。')
+            if receipt['inline_images'] and (error := self.files.inline_error()):
+                receipt.update(status='local_rejection', error=error + '；已停止内嵌回退，避免遗漏页面或再次超限。')
                 return handler.reject(400, receipt['error'], 'image_upload_failed')
             with open_generation(self.profile, request, self.transport) as upstream:
                 receipt['initial_requested_max_output_tokens'] = receipt['requested_max_output_tokens']
@@ -283,6 +309,8 @@ class AgentGateway(AbstractContextManager):
                 receipt['truncated'] = any(v in {'length', 'max_tokens'} for v in reasons)
         except urllib.error.HTTPError as exc:
             detail = self.provider_error(exc)
+            if exc.code in (400,404,410):
+                self.files.reject_references(refs, detail)
             receipt.update(status='http_error', http_status=exc.code,
                            error=f'模型请求 HTTP {exc.code}（{len(body)/1048576:.2f} MiB）：{detail}')
             if not sent_headers:
@@ -302,8 +330,10 @@ class AgentGateway(AbstractContextManager):
             self.server.shutdown()
             self.server.server_close()
             self.thread.join(timeout=5)
-        self.files.close()
-        self._key = None
+        try:
+            self.files.close()
+        finally:
+            self._key = None
 
     def usage(self):
         fields = ('prompt_tokens', 'completion_tokens', 'total_tokens',

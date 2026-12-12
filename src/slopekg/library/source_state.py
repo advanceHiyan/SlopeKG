@@ -53,9 +53,14 @@ def describe(tables):
         cases = slope_groups([{**bindings[r['binding_id']], 'object':index.payload(r)}
                              for r in rows if r['binding_id'] in bindings])
         for case in cases:
-            case['adopted_fields'] = len(set().union(*(adopted_bindings[(sid, bid)] for bid in case['member_ids'])))
+            # One dossier can have several source parts and a separate retaining wall.
+            # Count the adopted attributes of this dossier within this source only.
+            owner = case['slope_id']
+            members = [b['id'] for b in owners if owner and b['slope_id'] == owner]
+            case['adopted_fields'] = len(set().union(*(adopted_bindings[(sid, bid)] for bid in members)))
         linked_cases = sum(bool(c['slope_id']) for c in cases)
-        label = (f"{len(cases)} 处边坡 · 已建档 {linked_cases} 处 · 待建档 {len(cases)-linked_cases} 处"
+        dossiers = len({c['slope_id'] for c in cases if c['slope_id']})
+        label = (f"{len(cases)} 个识别项 · 已关联 {dossiers} 处档案 · 待关联 {len(cases)-linked_cases} 项"
                  if cases else '已保存识别资料 · 尚未识别到明确边坡')
         result[sid] = {'stage':stage, 'label':label, 'slope_groups':cases,
             'recognized_slopes':len(cases), 'linked_slopes':linked_cases,

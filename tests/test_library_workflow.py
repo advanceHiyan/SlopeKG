@@ -28,14 +28,11 @@ class LibraryWorkflowTests(unittest.TestCase):
         self.assertEqual(lib.receipt_for_run(self.paths,run['run_id'])['snapshots'][0]['stage'],'linked')
         view=attrs.view(self.paths,slope)
         self.assertFalse(view['adopted_records'])
-        saved=attrs.append_record(self.paths,{'slope_id':slope,'version':view['version'],
+        self.assertEqual(lib.catalog(self.paths)['snapshots'][0]['adopted_fields'],0)
+        adopted=attrs.save_adopted(self.paths,{'slope_id':slope,'version':view['version'],'confirmed':True,
             'candidate_id':view['candidates'][0]['candidate_id'],'field_code':'height',
             'actor':'reviewer','reason':'原页核对','fact_scope':{'subject':{'part_raw':'整坡'}}})
-        self.assertEqual(lib.catalog(self.paths)['snapshots'][0]['adopted_fields'],0)
-        row=saved['record']
-        adopted=attrs.review_record(self.paths,{'slope_id':slope,'version':saved['version'],
-            'record_id':row['record_id'],'record_revision':row['revision'],'review_revision':0,
-            'decision':'adopt','actor':'reviewer','reason':'checked value and source','confirmed':True})
+        row=adopted['record']
         self.assertEqual(adopted['record']['status'],'adopted')
         state=lib.catalog(self.paths)['snapshots'][0]
         self.assertEqual((state['stage'],state['adopted_fields']),('adopted',1))
@@ -145,7 +142,7 @@ class SlopeGroupsTests(unittest.TestCase):
             'name':'第一处','actor':'reviewer','reason':'test original','confirmed':True})
         after=lib.detail(self.paths,snapshot_id=sid)['document']
         self.assertEqual((after['recognized_slopes'],after['linked_slopes'],after['adopted_fields']),(2,1,0))
-        self.assertIn('待建档 1 处',after['label'])
+        self.assertIn('已关联 1 处档案 · 待关联 1 项',after['label'])
         receipt=lib.receipt_for_run(self.paths,run['run_id'])
         self.assertEqual(receipt['counts']['documents'],1)
         self.assertEqual(receipt['counts']['linked_slopes'],1)

@@ -26,10 +26,14 @@ const patch=[
   ...['persistent-bash','persistent-pwsh','str-replace-editor','terminal-bash','terminal-pwsh',
       'session-log-deepseek','plugin-package-inventory-deepseek'].map(id=>({id,disabled:true})),
   {id:'llm-deepseek',config:{apiKeyEnv:'DEEPSEEK_API_KEY',baseURL:spec.gateway_url,
+    // A transport failure does not establish whether generation was billed.
+    retryPolicy:{mode:'normal',maxRetries:0},
     thinking:'enabled',reasoningEffort:spec.reasoning_effort,maxTokens:spec.max_tokens,
     defaultContextWindow:spec.context_window??1000000,streamIdleTimeoutMs:600000,models:[model],
     maxInlineRequestImageBytes:20*1024*1024,maxRequestFilesBytes:128*1024*1024,maxImagesPerRequest:600,
-    fileExpiresAfterSeconds:3600,fileRefreshMarginSeconds:300}},
+    // Allow the gateway's upload budget plus local processing before SDK fallback.
+    // Delete run-owned files on exit. Keep the expiry backstop beyond hour-long readings.
+    filesApiTimeoutMs:180000,fileExpiresAfterSeconds:7200,fileRefreshMarginSeconds:300}},
   {id:'agent-spine',config:{includeHarnessIdentity:false,includeRuntimeContext:false,
     persona:spec.system_prompt,workspaceContext:false,skills:{enabled:false},toolBash:false,toolJobs:false,
     maxParallelToolCalls:4}},

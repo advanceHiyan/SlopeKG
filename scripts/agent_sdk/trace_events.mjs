@@ -3,6 +3,7 @@ const visible = new Set([
 ]);
 
 export function visibleTraceEvent(event) {
+  if(event?.type==='tool/result' && event.surfaceOp?.op==='replace')return false;
   return visible.has(event?.type) ||
     (event?.type === 'assistant/chunk' && event.data?.chunk?.type === 'text-delta');
 }

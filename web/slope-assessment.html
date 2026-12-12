@@ -7,7 +7,7 @@
   <link rel="stylesheet" href="./pages.css?v=20261102-nav3"/>
   <link rel="stylesheet" href="./navigation.css?v=20261109-workbench"/>
   <link rel="stylesheet" href="./slope-assessment.css?v=20261110-history"/>
-  <link rel="stylesheet" href="./assessment-hybrid.css?v=20261203-rules"/>
+  <link rel="stylesheet" href="./assessment-hybrid.css?v=20261212-review"/>
   <link rel="stylesheet" href="./slope-attributes.css?v=20261202"/>
 </head>
 <body class="portal-body">
@@ -15,8 +15,7 @@
   <main class="page-main slope-workbench">
     <div class="page-heading">
       <div>
-        <p class="workbench-kicker">资料证据 · 规则 · 计算 · 人工复核</p>
-        <h1>风险研判</h1>
+        <h1>专业研判</h1>
 
       </div>
       <div class="workbench-actions">
@@ -24,7 +23,7 @@
         <a class="button ghost" href="./risk.html?legacy=1">历次评估与 P1—P4 筛查</a>
         <small id="wsRuleVersion"></small><a class="button ghost" href="./overview.html#export">导出离线成果</a></div></details>
       </div>
-    </div><details open class="local-records" data-record-kinds="assessment,assessment_run"><summary>评估记录</summary><div data-record-list role="region" aria-label="评估记录">正在读取…</div></details>
+    </div><details class="local-records" data-record-kinds="assessment,assessment_run"><summary>管理评估记录</summary><div data-record-list role="region" aria-label="评估记录">正在读取…</div></details>
     <section id="hybridAssessment" class="assessment-app" aria-label="资料与规则研判"><p role="status">正在读取规则与资料…</p></section>
     <details id="wsLegacy" class="assessment-legacy"><summary>既有国标评估与历史</summary>
     <div id="wsTestBanner" class="notice" hidden>模拟验收工作区。本页的资料、评估和人工复核仅用于本次测试。</div>
@@ -62,11 +61,11 @@
       </footer>
     </form>
   </dialog>
-  <script src="./navigation.js?v=20261109-workbench"></script>
+  <script src="./navigation.js?v=20261212-field"></script>
   <script src="./api.js?v=20261028"></script>
   <script src="./slope-assessment.js?v=20261110-history"></script>
   <script src="./rule-reading.js?v=20261203-rules"></script>
   <script src="./evidence-scope.js?v=20261202"></script>
-<script src="./assessment-hybrid.js?v=20261203-rules"></script>
+<script src="./assessment-hybrid.js?v=20261212-review"></script>
 <script src="./deletion.js"></script><script src="./record-actions.js"></script></body>
 </html>

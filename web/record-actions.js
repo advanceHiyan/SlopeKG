@@ -116,7 +116,7 @@
       dialog.querySelector('[role=status]').textContent = states[catalog.status] || catalog.status || '已保存';
       const result = dialog.querySelector('[data-result]');
       if (!catalog.documents.length) { result.textContent = '该任务没有产生可查看的资料结果。'; return; }
-      result.innerHTML = `<div class="action-row"><label>内容 <select data-stage>${catalog.stages.map(s => `<option value="${esc(s.id)}">${esc(s.id==='facts'?'识别结果':s.id==='errors'?'失败与未完成项':s.label)}</option>`).join('')}</select></label><button data-prev>上一页</button><button data-next>下一页</button><span data-count></span></div><div data-rows></div><p><a href="./slope-library.html?${esc(params)}">保存结果 / 选择边坡 / 核对属性 →</a></p>`;
+      result.innerHTML = `<div class="action-row"><label>内容 <select data-stage>${catalog.stages.map(s => `<option value="${esc(s.id)}">${esc(s.id==='facts'?'识别结果':s.id==='errors'?'失败与未完成项':s.label)}</option>`).join('')}</select></label><button data-prev>上一页</button><button data-next>下一页</button><span data-count></span></div><div data-rows></div><p><a href="./slope-library.html?${esc(params)}">打开资料库 →</a></p>`;
       let offset = 0, version = 0;
       const select = result.querySelector('select');
       const documents = document.createElement('select'); documents.setAttribute('aria-label', '结果资料');

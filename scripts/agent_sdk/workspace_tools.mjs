@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {createRequire} from 'node:module';
 import {pathToFileURL} from 'node:url';
-import {randomUUID} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {checkDelivery} from './delivery_check.mjs';
 
 const requireRuntime = createRequire(path.join(process.env.SLOPEKG_DSH_MODULES, '..', 'package.json'));
@@ -39,7 +39,19 @@ export async function apply(ctx) {
   function register(name,description,parameters,execute,output=jsonOutput,readOnly=true){
     ctx.tools.register(defineTool({name,description,parameters,output,isConcurrencySafe:()=>readOnly,
       async execute(args,exec){
-        try{const result=await execute(args,exec);await record({tool:name,args,status:'ok',...(name==='read_page'?{reading_mode:'ocr',full_page:!result.crop}: {})});return result;}
+        const callSeq=name==='view_image' ? exec.agent?.session?.events?.findLast(
+          e=>e.type==='tool/call' && e.data.name===name && e.data.callId===exec.callId)?.seq : undefined;
+        try{
+          const result=await execute(args,exec);
+          const page=name==='view_image'||name==='read_page';
+          await record({tool:name,args,status:'ok',...(page ? {
+            reading_mode:name==='read_page'?'ocr':'image',full_page:!result.crop,
+            image_sha256:result.image_sha256, call_id:exec.callId,call_seq:callSeq,
+            attachment_id:result.image?.attachmentId
+          } : {})});
+          if(page)delete result.image_sha256;
+          return result;
+        }
         catch(e){await record({tool:name,args,status:'error',error:String(e.message)});throw e;}
       }}));
   }
@@ -74,17 +86,18 @@ export async function apply(ctx) {
       const scale=a.scale??1;if(scale<1||scale>4)throw Error('Scale must be 1 to 4');
       if(scale!==1)im=im.resize({width:Math.round((a.width??info.width)*scale)});
       const data=await im.png().toBuffer();
+      const image_sha256=createHash('sha256').update(data).digest('hex');
       if(textOnly){
         const response=await fetch(process.env.DEEPSEEK_BASE_URL+'/ocr',{method:'POST',
           headers:{'Content-Type':'application/json',Authorization:'Bearer '+process.env.DEEPSEEK_API_KEY},
           body:JSON.stringify({png:data.toString('base64')}),signal:AbortSignal.timeout(610000)});
         const result=await response.json();if(!response.ok)throw Error(result.error?.message||'OCR failed');
-        return {...result,path:a.path,original_width:info.width,original_height:info.height,
+        return {...result,image_sha256,path:a.path,original_width:info.width,original_height:info.height,
           crop:hasCrop?{left:a.left,top:a.top,width:a.width,height:a.height}:null};
       }
       if(hasCrop||scale!==1){renderedPath='scratch/crop-'+randomUUID()+'.png';const target=await confined(root,renderedPath,true);await fs.mkdir(path.dirname(target),{recursive:true});await fs.writeFile(target,data);}
       const ref=await ctx.attachments.saveImage({data,mediaType:'image/png',name:renderedPath});
-      return {path:a.path,rendered_path:renderedPath,original_width:info.width,original_height:info.height,
+      return {image_sha256,path:a.path,rendered_path:renderedPath,original_width:info.width,original_height:info.height,
         crop:hasCrop?{left:a.left,top:a.top,width:a.width,height:a.height}:null,image:ref};
     },textOnly?jsonOutput:{schema:{type:'json'},render:(_a,v)=>[{type:'text',text:JSON.stringify({...v,image:{...v.image}})},
       {type:'image',attachment:v.image}]});
@@ -98,7 +111,14 @@ export async function apply(ctx) {
       if(a.append&&!a.jsonl)throw Error('Append is only supported for JSONL');
       const p=await confined(root,a.path,true);await fs.mkdir(path.dirname(p),{recursive:true});
       const text=a.jsonl?(Array.isArray(a.value)?a.value:[a.value]).map(v=>JSON.stringify(v)).join('\n')+'\n':JSON.stringify(a.value,null,2)+'\n';
-      await fs.writeFile(p,text,{encoding:'utf8',flag:a.append?'a':'w'});return {path:a.path,bytes:Buffer.byteLength(text),append:!!a.append};
+      await fs.writeFile(p,text,{encoding:'utf8',flag:a.append?'a':'w'});
+      const result={path:a.path,bytes:Buffer.byteLength(text),append:!!a.append};
+      if(p===path.join(root,'outputs','coverage.json') && process.env.SLOPEKG_DELIVERY_CHECK_SCRIPT){
+        const checked=await checkDelivery({python:process.env.SLOPEKG_RECOGNITION_PYTHON,
+          script:process.env.SLOPEKG_DELIVERY_CHECK_SCRIPT,workspace:root,audit});
+        if(checked.recognition?.checkpoint)result.checkpoint=checked.recognition.checkpoint;
+      }
+      return result;
     },jsonOutput,false);
   register('check_outputs','Check recognition deliverables and figure locations before storage in the slope library. Fix only issues supported by the original pages. Missing evidence and conflicts must remain explicit.',{},async()=>{
     const checked=await checkDelivery({python:process.env.SLOPEKG_RECOGNITION_PYTHON,

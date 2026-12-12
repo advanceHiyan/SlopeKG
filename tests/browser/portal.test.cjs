@@ -115,6 +115,7 @@ test('workbench distinguishes unknown conditions and keeps excluded original evi
 
 test('overview shows the two graph metrics and keeps completeness on the data page', async t => {
   const page = await portalPage(t, {
+    '/api/slope-library': { slopes: [] },
     '/api/status': { graph: { nodes: 1451, node_type_counts: { Slope: 63 } } },
     '/api/monitoring/catalog': { series: [] },
     '/api/completeness': { summary: { slopes: 63, average_risk_data_completeness: 0.356 }, reports: [] },
@@ -122,9 +123,9 @@ test('overview shows the two graph metrics and keeps completeness on the data pa
     '/api/evaluation': {},
   });
   await page.goto('http://slopekg.test/web/index.html');
-  await page.waitForURL('**/slope-assessment.html');
-  assert.deepEqual(await page.locator('.app-nav > a').allTextContents(), ['风险研判', '边坡资料库', '规则库']);
-  await page.getByText('后台管理', {exact:true}).click();
+  await page.waitForURL('**/field.html');
+  await page.getByRole('heading', {name:'查边坡'}).waitFor();
+  await page.getByText('专业工作台', {exact:true}).click();
   await page.getByRole('link', {name:'项目总览与导出'}).click();
   const overview = page.locator('#dashboardMetrics');
   await overview.getByText('候选边坡').waitFor();

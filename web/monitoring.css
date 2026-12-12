@@ -2,7 +2,7 @@
 .monitor-controls label { display:flex; flex-direction:column; gap:7px; font-size:13px; }
 .monitor-controls input,.monitor-controls select { padding:8px; border:1px solid var(--line); border-radius:5px; }
 .monitor-controls button,.page-heading button { padding:9px 13px; border:1px solid var(--accent); color:var(--accent); background:#fff; border-radius:5px; cursor:pointer; }
-button:disabled { opacity:.5; cursor:default; }
+button:disabled { cursor:not-allowed; }
 .replay-slider { flex:1; min-width:230px; }
 .monitor-note { color:var(--muted); font-size:13px; line-height:1.6; }
 .monitor-chart-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; }

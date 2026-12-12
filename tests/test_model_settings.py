@@ -57,7 +57,7 @@ class ModelSettingsTests(unittest.TestCase):
 
     def test_explicit_private_http_refuses_public_and_loopback_addresses(self):
         p=replace(fixture_profile(),base_url='http://vpn.invalid/v1',credential_endpoint='http://vpn.invalid/v1',allow_private_http=True)
-        for ip,allowed in [('192.168.35.20',True),('8.8.8.8',False),('127.0.0.1',False)]:
+        for ip,allowed in [('192.168.42.7',True),('8.8.8.8',False),('127.0.0.1',False)]:
             with patch('socket.getaddrinfo',return_value=[(2,1,6,'',(ip,80))]):
                 if allowed:p.check_transport()
                 else:

@@ -133,6 +133,12 @@ class ReviewRegressionTests(unittest.TestCase):
                     server.save_pdf_upload(root, "sample.pdf", b"%PDF-complete")
             self.assertEqual(list(root.iterdir()), [])
 
+    def test_single_listener_per_demo_address(self):
+        with server.ThreadingHTTPServer(('127.0.0.1', 0), server.SlopeKGHandler) as running:
+            with self.assertRaises(OSError):
+                with server.ThreadingHTTPServer(running.server_address, server.SlopeKGHandler):
+                    pass
+
     def test_listener_does_not_start_when_server_binding_fails(self):
         with patch("slopekg.server.ThreadingHTTPServer", side_effect=OSError("port busy")), patch("slopekg.server.PDF_WATCHER") as watcher:
             with self.assertRaises(OSError):

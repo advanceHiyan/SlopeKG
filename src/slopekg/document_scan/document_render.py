@@ -21,6 +21,13 @@ def render_report(result,out):
         body.append(detail('本次输入、模型和范围',{'sha256':doc['source_sha256'],'selection':doc['selection'],'model':result['model'],'settings':result['settings']}))
         body.append('<h3>1 · 原页与恢复后的连续内容</h3>')
         for page in doc['pages']:
+            if page.get('archive_only'):
+                title = escape(page.get('caption') or '工程图纸')
+                if page.get('bookmark'):
+                    title += ' · PDF 书签 ' + escape(page['bookmark'])
+                body.append(f"<article><strong>物理页 {page['page']} · {title}</strong>"
+                            "<p>已按整页归档，可按页码查阅原 PDF。未向模型发送此页。</p></article>")
+                continue
             body.append('<div class="reading"><a href="'+escape(page['image'],quote=True)+'" target="_blank"><img loading="lazy" src="'+escape(page['image'],quote=True)+'" alt="原始物理页'+str(page['page'])+'"></a><div><h4>物理页 '+str(page['page'])+'</h4>')
             for b in page.get('blocks',[]):
                 body.append('<article id="'+escape(doc['id']+'_'+b['id'],quote=True)+'"><p class="meta">'+escape(b['id']+' · '+b['kind']+' · '+b['source_type'])+'</p><pre class="source">'+escape(b['text'])+'</pre>'+detail('来源与转录状态',{k:v for k,v in b.items() if k!='text'})+'</article>')

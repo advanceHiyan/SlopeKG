@@ -82,7 +82,9 @@ test('PDF entry posts the source identity, physical page, literal quote and orig
   assert.equal(body.raw_value,10);assert.equal(body.source.kind,'document_excerpt');assert.equal(body.source.physical_page,2);
   assert.equal(body.source.source_hash,'a'.repeat(64));assert.equal(body.fact_scope.observation_time.precision,'unknown');
   assert.equal(body.fact_scope.report_time.start,'2026-11');assert.equal(body.fact_scope.report_time.precision,'month');
-  assert.match(ui.host.textContent,/已保存待核对/);
+  assert.equal(body.operation,'save_adopted');assert.equal(body.confirmed,true);
+  assert.match(ui.host.textContent,/已保存到档案/);
+  assert.doesNotMatch(ui.host.textContent,/保存待核对|核对这项属性/);
 });
 
 test('field entry has real observer metadata and never posts a fabricated PDF identity',async t=>{
@@ -93,12 +95,14 @@ test('field entry has real observer metadata and never posts a fabricated PDF id
   assert.equal(body.fact_scope.subject.part_raw,'坡脚');
 });
 
-test('candidate entry preserves all original references and repeat-item association',async t=>{
+test('editing one adopted record keeps all PDF sources and never opens an adoption step',async t=>{
   const source=pdfSource();
-  const ui=await setup(t,{candidates:[{candidate_id:'c1',field_code:'components.items.kind',field_label:'部件原称',
-    raw_value:'旧式护罩',unit:'',item_key:'坡脚设施 A',source,fact_scope:factScope(),reported_scope:{scope:'坡脚'},identity_ready:true,issues:[]}]});
-  ui.click('[data-use-candidate]');ui.fill('actor','录入人');ui.fill('reason','核对原页');await ui.submit();
-  const body=ui.state.requests[0];assert.equal(body.candidate_id,'c1');assert.equal(body.item_key,'坡脚设施 A');
+  const current=record({field_code:'components.items.kind',status:'adopted',
+    raw_value:'旧式护罩',unit:'',item_key:'坡脚设施 A',source});
+  const ui=await setup(t,{records:[current],adopted_records:[current]});
+  assert.equal(ui.host.querySelector('[data-handle-report]'),null);
+  ui.click('[data-edit-record]');ui.fill('actor','录入人');ui.fill('reason','核对原页');await ui.submit();
+  const body=ui.state.requests[0];assert.equal(body.operation,'save_adopted');assert.equal(body.item_key,'坡脚设施 A');
   assert.deepEqual(body.source.references,source.references);assert.equal(body.raw_value,'旧式护罩');
   assert.equal(body.field_code,'components.items.kind');
 });
@@ -120,16 +124,16 @@ test('pending revision shows the effective older adopted value and sends an expl
   const old=record({status:'adopted',raw_value:10,review_revision:1});
   const newest=record({revision:2,raw_value:12,effective_revision:1,effective_record:old,history:[old]});
   const ui=await setup(t,{records:[newest],summary:{records:1,pending:1,adopted:1,blocked:0}});
-  assert.match(ui.host.textContent,/当前研判仍使用第 1 版：10/);
+  assert.match(ui.host.textContent,/当前档案保留第 1 版 · 10/);
   ui.click('[data-edit-record]');ui.fill('actor','修订人');ui.fill('reason','更正录入');await ui.submit();
   assert.equal(ui.state.requests[0].supersedes_record_id,'r1');assert.equal(ui.state.requests[0].record_revision,2);
 });
 
-test('review saves the exact record revision and explicit human confirmation',async t=>{
-  const ui=await setup(t,{records:[record()]});ui.click('[data-review-record]');
+test('only an actual field report offers handling with an explicit confirmation',async t=>{
+  const ui=await setup(t,{records:[record({is_field_report:true})]});ui.click('[data-handle-report]');
   ui.fill('decision','adopt');ui.fill('actor','核对甲');ui.fill('reason','已核对现场描述');
-  ui.host.querySelector('[name=confirmed]').checked=true;await ui.submit('[data-attribute-review]');
-  const body=ui.state.requests[0];assert.equal(body.operation,'review');assert.equal(body.record_id,'r1');
+  ui.host.querySelector('[name=confirmed]').checked=true;await ui.submit('[data-report-form]');
+  const body=ui.state.requests[0];assert.equal(body.operation,'handle_report');assert.equal(body.record_id,'r1');
   assert.equal(body.record_revision,1);assert.equal(body.confirmed,true);assert.equal(body.decision,'adopt');
 });
 

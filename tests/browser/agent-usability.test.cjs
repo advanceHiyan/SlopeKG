@@ -5,7 +5,7 @@ const {test} = require('node:test');
 const {JSDOM, VirtualConsole} = require('jsdom');
 const web = path.resolve(__dirname, '../../web');
 const tick = () => new Promise(resolve => setImmediate(resolve));
-async function page(t, {facts=0, latest={status:'none'}, query='?run=failed&tab=library', viewedJob}={}) {
+async function page(t, {facts=0, summary={}, latest={status:'none'}, query='?run=failed&tab=library', viewedJob}={}) {
   const errors=[], requests=[];
   const console=new VirtualConsole();console.on('jsdomError',e=>errors.push(e.message));
   const dom=new JSDOM(readFileSync(path.join(web,'pdf-ingestion.html'),'utf8'), {url:'http://slopekg.test/web/pdf-ingestion.html'+query,runScripts:'outside-only',virtualConsole:console});
@@ -22,7 +22,7 @@ async function page(t, {facts=0, latest={status:'none'}, query='?run=failed&tab=
     if(url.endsWith('/profiles'))return {profiles:[{id:'test-model',model:'deepseek-flash',endpoint:'https://api.deepseek.com'}]};
     if(url.endsWith('/documents'))return {documents:[{path:'report.pdf',name:'报告.pdf'}]};
     if(url.includes('/workspace?'))return {rows:[],pages:[],files:[],errors:['Missing deliverable: D:/private/run/facts.json']};
-    return {run_id:'failed',processing_status:'failed',can_resume:true,summary:{facts,pages:32},documents:[{id:'doc',name:'核对报告.pdf'}],rows:[],count:0,errors:['ConnectionAbortedError: remote disconnected','识别会话未正常完成；已有候选已保留，需继续核对后才能标为完成。']};
+    return {run_id:'failed',processing_status:'failed',can_resume:true,summary:{facts,pages:32,...summary},documents:[{id:'doc',name:'核对报告.pdf'}],rows:[],count:0,errors:['ConnectionAbortedError: remote disconnected','识别会话未正常完成；已有候选已保留，需继续核对后才能标为完成。']};
   };
   w.SlopeKGApi.requestJson=async(url,options)=>{requests.push({url,...options});throw Error('synthetic retry rejection');};
   w.confirm=()=>false;
@@ -31,6 +31,21 @@ async function page(t, {facts=0, latest={status:'none'}, query='?run=failed&tab=
   await tick();await tick();
   return {w,doc,fixture,requests};
 }
+
+test('sheet archiving is optional per new task and never disables reading by accident on opt-out',async t=>{
+  const p=await page(t,{query:'?new=1&file=report.pdf'});
+  const checkbox=p.doc.querySelector('#archiveSheets');
+  assert.equal(checkbox.checked,true);
+  checkbox.click();
+  p.doc.querySelector('#prepare').click();
+  await tick();
+  assert.equal(p.requests.length,1);
+  assert.equal(p.requests[0].body.agent_settings.archive_sheets,false);
+  assert.equal(p.requests[0].body.prepare_only,true);
+  p.doc.querySelector('#newTask').click();
+  await tick();
+  assert.equal(checkbox.checked,true);
+});
 
 test('failed zero-result task puts truthful recovery before collapsed technical details',async t=>{
   const p=await page(t),panel=p.doc.querySelector('[data-task-recovery]');
@@ -49,6 +64,18 @@ test('failed zero-result task puts truthful recovery before collapsed technical 
 test('failed task reports retained facts as pending review',async t=>{
   const p=await page(t,{facts:7});
   assert.match(p.doc.querySelector('[data-task-recovery]').textContent,/7 条.*待.*核对/);
+  assert.match(p.doc.querySelector('[data-task-recovery]').textContent,/重新读取全部/);
+});
+
+test('resume distinguishes checked pages from drafts and discloses a new session',async t=>{
+  const p=await page(t,{facts:7,summary:{checkpoint_pages:8,read_pages:21,model_pages:25}});
+  assert.match(p.doc.querySelector('[data-task-recovery]').textContent,/8 页.*重新读取/);
+  let message;
+  p.w.confirm=value=>{message=value;return false;};
+  p.doc.querySelector('[data-resume]').click();
+  assert.match(message,/新建.*记录/);
+  assert.match(message,/8 页/);
+  assert.equal(p.requests.length,0);
 });
 
 test('busy explanation follows actual occupying job while old task remains selected',async t=>{

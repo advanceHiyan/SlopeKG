@@ -6,7 +6,7 @@ import re
 import urllib.error
 import urllib.request
 
-from .model_client import CompatibleVisionClient, ModelError, NoRedirect
+from .model_client import CompatibleVisionClient, ModelError, _provider_opener
 
 
 def remaining_budget(message, context):
@@ -44,6 +44,7 @@ def open_generation(profile, request, transport):
         payload[profile.token_parameter] = allowed
         request.data = json.dumps(payload, ensure_ascii=False).encode('utf-8')
         # Exactly one retry, only after definitive validation failure (no tokens generated).
+        profile.check_transport()
         return transport(request, timeout=profile.timeout_seconds)
 
 
@@ -59,7 +60,7 @@ def read_page(profile, root, png):
     client = CompatibleVisionClient(profile, root)
     request = urllib.request.Request(profile.base_url.rstrip('/')+'/chat/completions',
         data=json.dumps(payload).encode(), headers={'Content-Type':'application/json','Authorization':'Bearer '+client._key()})
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+    opener = _provider_opener(profile)
     try:
         with open_generation(profile, request, opener.open) as response:
             result = json.load(response)

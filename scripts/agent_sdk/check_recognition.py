@@ -6,14 +6,19 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT/'src'))
 from slopekg.DSHscan.pipeline import load, validate_outputs
+from slopekg.DSHscan.checkpoints import verified_pages
 
 
 def check_delivery(workspace, audit):
     manifest = load(workspace / 'manifest.json')
     calls = [json.loads(line) for line in audit.read_text(encoding='utf-8').splitlines() if line.strip()]
     checked = validate_outputs(workspace, manifest, calls)
+    _, checkpoint = verified_pages(workspace, manifest, checked, calls, save=True)
     recognition = {'facts': len(checked['facts']), 'objects': len(checked['objects']),
                    'errors': checked['errors']}
+    if checkpoint:
+        recognition['checkpoint'] = {'verified':len(checkpoint['pages']),
+                                     'unverified':checkpoint['unverified']}
     if checked['errors']:
         return {'ok': False, 'stage': 'recognition', 'recognition': recognition,
                 'errors': checked['errors']}

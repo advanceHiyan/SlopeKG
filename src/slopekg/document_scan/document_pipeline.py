@@ -21,6 +21,7 @@ from ..core.provenance import runtime_identity
 from ..core.storage import write_json, write_jsonl, read_json
 from ..visual_scan.visual_contract import ContractError
 from ..visual_scan.visual_document import VisualDocument
+from ..visual_scan.visual_geometry import image_line_cells
 from ..visual_scan.visual_runtime import VisualRuntime
 from .document_workflow import (
     wire_claim,
@@ -33,6 +34,18 @@ from .document_workflow import (
 
 def wire_block(block):
     return {k:block[k] for k in ('id','page','kind','text','bbox','source_ids','source_type','heading_path') if k in block}
+
+
+def _reading_windows(pages, size):
+    """A missing physical page (including an archived sheet) ends the window."""
+    window = []
+    for page in pages:
+        if window and (len(window) == size or page['page'] != window[-1]['page'] + 1):
+            yield window
+            window = []
+        window.append(page)
+    if window:
+        yield window
 
 
 def fits(instruction,context,settings):
@@ -100,6 +113,7 @@ class DocumentPipeline:
         result['environment_variables_used']=sorted({v for r in result['receipts'] for v in r.get('environment_variables_used',[])})
         docs=result['documents'];facts=[f for d in docs for f in d['facts']]
         result['summary']={'documents':len(docs),'pages':sum(len(d['pages']) for d in docs),
+            'archived_sheet_pages':sum(len(d['coverage']['archived_sheet_pages']) for d in docs),
             'blocks':sum(len(d['blocks']) for d in docs),'groups':sum(len(d['groups']) for d in docs),
             'claims':sum(len(d['claims']) for d in docs),'facts':len(facts),
             'source_aligned':sum(f['status']=='source_aligned' for f in facts),
@@ -128,6 +142,37 @@ class DocumentPipeline:
             self.runtime.version=VERSION
             job['elapsed_seconds']=round(time.monotonic()-started,3);self._save(result)
 
+    def _prepare(self, document, doc):
+        from ..recognition.sheet_archive import plan_sheets
+        numbers = doc['selection']['selected_pages']
+        sheets = plan_sheets(document.pdf, numbers)
+        images = {}
+        doc['archived_figures'] = []
+        doc['coverage'] = {'archived_sheet_pages': [], 'reconstruction_pages': []}
+        for number in numbers:
+            info = document.page_info(number)
+            if number in sheets:
+                sheet = sheets[number]
+                doc['archived_figures'].append(sheet)
+                doc['coverage']['archived_sheet_pages'].append(number)
+                doc['pages'].append({**info, 'status': 'archived_without_interpretation',
+                                     'archive_only': True, 'caption': sheet.get('caption', ''),
+                                     'bookmark': sheet.get('bookmark', '')})
+                continue
+            image = document.render(number, edge=self.settings.page_edge,
+                                    max_pixels=self.settings.max_pixels_per_image)
+            images[number] = image
+            # Reconstruction only uses native lines and a visible-content flag.
+            # Do not render tiny embedded objects, some are sub-pixel CAD marks.
+            native = document.native_line_evidence(number)
+            doc['coverage']['reconstruction_pages'].append(number)
+            doc['pages'].append({**info, 'native_sources': native,
+                                 'image': image.path.relative_to(self.output_dir).as_posix(),
+                                 'image_sha256': hashlib.sha256(image.path.read_bytes()).hexdigest(),
+                                 'has_visible_content': bool(native or image_line_cells(image.path)),
+                                 'status': 'prepared'})
+        return images
+
     def run(self,pdfs,*,prepare_only=False,page_selections=None):
         sources=[Path(p).resolve(strict=True) for p in pdfs]
         if not sources or len(set(sources))!=len(sources) or any(p.suffix.lower()!='.pdf' for p in sources):
@@ -142,6 +187,8 @@ class DocumentPipeline:
             self.runtime.reset()
             previous=read_json(self.output_dir/'run.json',{})
             if previous:write_json(self.output_dir/'history'/(content_hash(previous)+'.json'),previous)
+            # An archive-only run has no request to replace the previous live trace.
+            write_json(self.output_dir/'debug-trace.json', [])
             result={'schema_version':VERSION,'recognizer':'document','producer':runtime_identity(),
                 'model':self.model.identity(),'review_model':self.review_model.identity(),'settings':asdict(self.settings),
                 'started_at':datetime.now(timezone.utc).isoformat(),'processing_status':'running','documents':[],
@@ -163,21 +210,17 @@ class DocumentPipeline:
                         ref = register(self.project_root, source)
                         doc.update(source_document_id=ref['source_document_id'], path=ref['relative_path'])
                     result['documents'].append(doc);self.runtime.document_id=doc['id']
-                    images={}
-                    for number in numbers:
-                        image=document.render(number,edge=self.settings.page_edge,max_pixels=self.settings.max_pixels_per_image)
-                        images[number]=image
-                        geometry=document.geometric_evidence(number)
-                        native=[a for a in geometry if a['source']=='pdf_native_line']
-                        doc['pages'].append({**document.page_info(number),'native_sources':native,
-                            'image':str(image.path.relative_to(self.output_dir)).replace('\\','/'),
-                            'image_sha256':hashlib.sha256(image.path.read_bytes()).hexdigest(),
-                            'has_visible_content':bool(geometry),'status':'prepared'})
+                    images=self._prepare(document, doc)
                     self._save(result)
                     if not prepare_only:
                         try:self._read(result,doc,images)
                         except (ModelError,ContractError) as exc:
                             doc['errors'].append(str(exc));doc['status']='partial' if doc['blocks'] or doc['claims'] else 'failed'
+                        from ..recognition.recognition_scope import figure
+                        doc['archived_figures'].extend(figure(b['page'], b['bbox'], caption=b['text'])
+                                                       for b in doc['blocks'] if b['kind'] == 'figure')
+                        doc['archived_figures'].sort(key=lambda item: item['page'])
+                        doc['coverage']['archived_figures'] = len(doc['archived_figures'])
                         # Retain all successfully emitted candidates even if a later stage failed.
                         if doc['claims'] and not doc['facts']:doc['facts']=consolidate(doc['claims'], self.attribute_contract)
                     if document._hash()!=document.sha256:raise ValueError('Source changed during run')
@@ -192,8 +235,8 @@ class DocumentPipeline:
             return result
 
     def _read(self,result,doc,images):
-        for start in range(0,len(doc['pages']),self.settings.window_pages):
-            pages=doc['pages'][start:start+self.settings.window_pages]
+        reading = [p for p in doc['pages'] if not p.get('archive_only')]
+        for pages in _reading_windows(reading, self.settings.window_pages):
             context={'pages':[{k:p[k] for k in ('page','width','height','native_sources','has_visible_content')} for p in pages]}
             answer=self._ask(result,doc,'document_reconstruct',prompts.RECONSTRUCT,context,
                 [images[p['page']] for p in pages],lambda a:reconstruct(a,pages))
@@ -201,9 +244,9 @@ class DocumentPipeline:
                 state=next(p for p in doc['pages'] if p['page']==page['page']);state.update(page)
                 doc['blocks'].extend(page['blocks'])
             self._save(result)
-        doc['source_repairs']=repair_source_links(doc['pages'])
+        doc['source_repairs']=repair_source_links(reading)
         doc['repair_queue']=[]
-        repair_pages=[p for p in doc['pages'] if p.get('issues')]
+        repair_pages=[p for p in reading if p.get('issues')]
         for page in repair_pages[:self.settings.max_structure_repairs]:
             before=deepcopy(page)
             context={'pages':[{k:page[k] for k in ('page','width','height','native_sources','has_visible_content')}],
@@ -216,20 +259,18 @@ class DocumentPipeline:
                 doc['source_repairs'].extend(repair_source_links([page]))
             except (ModelError,ContractError) as exc:
                 doc['repair_queue'].append({'stage':'reconstruction','page':page['page'],'reason':str(exc)})
-        for page in doc['pages']:
+        for page in reading:
             if page.get('issues'):
                 doc['repair_queue'].append({'stage':'reconstruction','page':page['page'],'reason':page['issues']})
-        doc['blocks']=[b for page in doc['pages'] for b in page['blocks']]
-        from ..recognition.recognition_scope import figure
-        doc['archived_figures'] = [figure(b['page'], b['bbox'], caption=b['text'])
-                                   for b in doc['blocks'] if b['kind'] == 'figure']
+        doc['blocks']=[b for page in reading for b in page['blocks']]
         # Original reconstruction stays in doc['blocks']; illustration text is
         # not input to grouping, extraction or reconciliation.
         blocks=[b for b in doc['blocks'] if b['kind'] != 'figure' and
                 '图片仅归档' not in b.get('exclusion_proposed', '')]
         if not blocks:
-            doc.update(status='completed', workflow_complete=True, facts=[], relations=[],
-                       coverage={'content_blocks': 0, 'archived_figures': len(doc['archived_figures'])})
+            incomplete = doc['repair_queue'] or any(p['status']=='partial' for p in reading)
+            doc.update(status='partial' if incomplete else 'completed', workflow_complete=True, facts=[], relations=[])
+            doc['coverage']['content_blocks'] = 0
             return
         context={'blocks':[wire_block(b) for b in blocks]}
         if not fits(prompts.ZONE,context,replace(self.settings,max_images=12)):
@@ -237,7 +278,7 @@ class DocumentPipeline:
         proposed=self._ask(result,doc,'document_zone',prompts.ZONE,context,[],lambda a:zone_plan(a,blocks))
         doc['proposed_plan']=proposed;doc['reviewed_plan']=proposed
         doc['zone_review_mode']='integrated_with_dossier_source_review'
-        doc['groups']=proposed['groups'];doc['structure_links']=proposed['links'];doc['coverage']=proposed['coverage']
+        doc['groups']=proposed['groups'];doc['structure_links']=proposed['links'];doc['coverage'].update(proposed['coverage'])
         self._save(result)
         planning=replace(self.settings,max_prompt_chars=max(12000,min(self.settings.dossier_chars,self.settings.max_prompt_chars)))
         batches=list(extraction_batches(doc['groups'],blocks,planning,doc['structure_links'],self.attribute_dictionary))
