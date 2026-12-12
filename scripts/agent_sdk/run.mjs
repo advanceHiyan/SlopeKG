@@ -19,14 +19,15 @@ if(sdkManifest.version!==runtimeManifest.version)throw Error('SDK/runtime versio
 if(spec.expected_version && runtimeManifest.version!==spec.expected_version)throw Error('Runtime changed: recheck the candidate SDK and update the project runtime selection explicitly');
 const {DeepSeekHarness}=await import(pathToFileURL(requireRuntime.resolve('@deepseek-ai/dsh-sdk-client')).href);
 const plugin=path.join(path.dirname(fileURLToPath(import.meta.url)),'workspace_tools.mjs');
-const model={id:spec.model,name:spec.model,contextWindow:1000000,maxTokens:spec.max_tokens,
-  inputModalities:['text','image'],imagePixelBudget:4000000,imageMaxBytes:5242880};
+const model={id:spec.model,name:spec.model,contextWindow:spec.context_window??1000000,maxTokens:spec.max_tokens,
+  inputModalities:spec.input_modalities??['text','image'],
+  ...(spec.reading_mode==='ocr'?{}:{imagePixelBudget:4000000,imageMaxBytes:5242880})};
 const patch=[
   ...['persistent-bash','persistent-pwsh','str-replace-editor','terminal-bash','terminal-pwsh',
       'session-log-deepseek','plugin-package-inventory-deepseek'].map(id=>({id,disabled:true})),
   {id:'llm-deepseek',config:{apiKeyEnv:'DEEPSEEK_API_KEY',baseURL:spec.gateway_url,
     thinking:'enabled',reasoningEffort:spec.reasoning_effort,maxTokens:spec.max_tokens,
-    defaultContextWindow:1000000,streamIdleTimeoutMs:600000,models:[model],
+    defaultContextWindow:spec.context_window??1000000,streamIdleTimeoutMs:600000,models:[model],
     maxInlineRequestImageBytes:20*1024*1024,maxRequestFilesBytes:128*1024*1024,maxImagesPerRequest:600,
     fileExpiresAfterSeconds:3600,fileRefreshMarginSeconds:300}},
   {id:'agent-spine',config:{includeHarnessIdentity:false,includeRuntimeContext:false,
@@ -34,7 +35,7 @@ const patch=[
     maxParallelToolCalls:4}},
   {insert:[{id:'token-meter',name:'@deepseek-ai/dsh-token-meter'},
     {id:'compaction-basic',name:'@deepseek-ai/dsh-compaction-basic',config:{
-      maxTokens:spec.max_tokens,thresholdRatio:(1000000-spec.max_tokens-32000)/1000000,retainRatio:0.16}},
+      maxTokens:spec.max_tokens,thresholdRatio:spec.output_budget==='server_remaining'?0.6:Math.max(0.2,((spec.context_window??1000000)-spec.max_tokens-32000)/(spec.context_window??1000000)),retainRatio:0.16}},
     {id:'slopekg-context-guard',name:new URL('./context_guard.mjs',import.meta.url).href},
     {id:'slopekg-attachments',name:'@deepseek-ai/dsh-attachment-local',config:{dshHome:spec.dsh_home,
     normalizedImageMaxPixels:8000000,normalizedImageMaxBytes:8388608}},
@@ -53,7 +54,7 @@ Object.assign(childEnv,{DSH_HOME:spec.dsh_home,HOME:spec.user_home,USERPROFILE:s
   DEEPSEEK_API_KEY:process.env.SLOPEKG_GATEWAY_TOKEN,DEEPSEEK_BASE_URL:spec.gateway_url,
   DSH_MAX_TOKENS_AS_SUCCESS:'false',SLOPEKG_DSH_MODULES:spec.modules,
   SLOPEKG_AGENT_WORKSPACE:spec.workspace,SLOPEKG_AGENT_TOOL_AUDIT:path.join(spec.control_dir,'tool_calls.jsonl'),
-  SLOPEKG_RECOGNITION_PYTHON:spec.recognition_python,
+  SLOPEKG_RECOGNITION_PYTHON:spec.recognition_python,SLOPEKG_READING_MODE:spec.reading_mode??'image',
   SLOPEKG_DELIVERY_CHECK_SCRIPT:spec.delivery_check_script});
 for(const dir of [childEnv.APPDATA,childEnv.LOCALAPPDATA,childEnv.TEMP,childEnv.XDG_CONFIG_HOME,childEnv.XDG_CACHE_HOME])
   await fs.mkdir(dir,{recursive:true});

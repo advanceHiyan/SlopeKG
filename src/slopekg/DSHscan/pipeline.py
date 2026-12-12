@@ -207,9 +207,18 @@ def validate_outputs(workspace, manifest, tool_calls=(), *, facts_override=None)
               and isinstance(r.get('args'), dict) and isinstance(r['args'].get('path'), str)}
     actual_images = {(d['document_id'], f['physical_page']) for d in manifest['documents'] for f in d['files']
                      if f['kind'] == 'source_page_image' and (workspace/f['path']).resolve() in viewed}
-    missing_images = expected-actual_images
-    if missing_images: issue('Original page images not actually viewed: '+str(sorted(missing_images)), 'tool_calls.jsonl')
+    ocr_paths = {(workspace/r['args']['path']).resolve() for r in tool_calls
+                 if isinstance(r, dict) and r.get('tool') == 'read_page' and r.get('status') == 'ok'
+                 and r.get('reading_mode') == 'ocr' and r.get('full_page') is True
+                 and isinstance(r.get('args'), dict) and isinstance(r['args'].get('path'), str)}
+    actual_ocr = {(d['document_id'], f['physical_page']) for d in manifest['documents'] for f in d['files']
+                  if f['kind'] == 'source_page_image' and (workspace/f['path']).resolve() in ocr_paths}
+    text_mode = manifest.get('reading_mode') == 'ocr'
+    missing_images = expected-(actual_ocr if text_mode else actual_images)
+    if missing_images: issue(('Original pages not transcribed by OCR: ' if text_mode else 'Original page images not actually viewed: ')+str(sorted(missing_images)), 'tool_calls.jsonl')
     for p in coverage.get('pages', []):
+        if text_mode and (p.get('image_viewed') is not False or p.get('reading_mode') != 'ocr'):
+            issue('纯文本任务必须标明 OCR 阅读，不能声明看过原图', 'coverage.json')
         if p.get('status') != 'complete' or p.get('remaining'):
             issue('Declared incomplete page: '+str((p.get('document_id'),p.get('physical_page'))), 'coverage.json')
     figures = []
@@ -234,7 +243,7 @@ def validate_outputs(workspace, manifest, tool_calls=(), *, facts_override=None)
                     issue('Invalid figure archive: '+str(exc), 'figures.json', item_index=index)
     return {'errors': errors, 'facts': facts, 'objects': objects, 'coverage': coverage, 'figures': figures,
             'diagnostics': diagnostics, 'usable_facts': [f for f in facts if f['validation_status'] == 'valid'],
-            'actual_image_pages': len(actual_images), 'report': report}
+            'actual_image_pages': len(actual_images), 'actual_ocr_pages':len(actual_ocr), 'report': report}
 
 
 class AgentPipeline:
@@ -244,8 +253,11 @@ class AgentPipeline:
         self.settings = settings or AgentSettings()
         self.output_dir = Path(output_dir or paths.output_dir/'agent-recognition').resolve()
         self.progress_callback = progress_callback
-        if self.profile.base_url.rstrip('/') != 'https://api.deepseek.com' or self.profile.model != 'deepseek-flash':
-            raise ValueError('Agent v0.1 currently validates the project official DeepSeek Flash profile only')
+        if self.profile.kind != 'llm' or not self.profile.supports_tools:
+            raise ValueError('智能识别需要支持工具调用的 LLM，不能使用 OCR 模型')
+        self.text_only = 'image' not in self.profile.input_modalities
+        from ..models.settings import resolve
+        self.ocr_profile = resolve(paths.root,'agent_ocr') if self.text_only else None
 
     def progress(self, stage, message):
         if self.progress_callback: self.progress_callback(0, stage, message)
@@ -309,6 +321,8 @@ class AgentPipeline:
         dump(workspace/'attribute-contract.json', attributes)
         (workspace/'attribute-dictionary.txt').write_text(recognition_prompt(attributes), encoding='utf-8')
         manifest.update(workflow='recognition_to_library', image_policy=IMAGE_POLICY)
+        if self.text_only:
+            manifest.update(reading_mode='ocr', ocr_model=self.ocr_profile.identity())
         manifest['attribute_contract_sha256'] = sha(workspace/'attribute-contract.json')
         manifest['attribute_dictionary_sha256'] = sha(workspace/'attribute-dictionary.txt')
         manifest['attribute_contract'] = {k: attributes[k] for k in ('version', 'dictionary_version', 'fingerprint')}
@@ -374,12 +388,17 @@ class AgentPipeline:
             result['coverage'] = checked['coverage']
             result['summary'].update(facts=len(pending), objects=len(checked['objects']), pending=len(pending),
                 valid_facts=len(checked['usable_facts']), quarantined_facts=len(pending)-len(checked['usable_facts']),
-                actual_image_pages=checked.get('actual_image_pages', 0))
+                actual_image_pages=checked.get('actual_image_pages', 0), actual_ocr_pages=checked.get('actual_ocr_pages',0))
             result['workflow'] = manifest.get('workflow')
             result['image_policy'] = manifest.get('image_policy')
             collected = True
 
-        task_prompt=TASK+ ('\n\n用户本次补充要求：\n'+self.settings.task_instruction.strip() if self.settings.task_instruction.strip() else '')
+        system_prompt, base_task = SYSTEM, TASK
+        if self.text_only:
+            from .text_prompts import SYSTEM as text_system, TASK as text_task
+            system_prompt, base_task = text_system, text_task
+            result.update(reading_mode='ocr',ocr_model=self.ocr_profile.identity())
+        task_prompt=base_task+ ('\n\n用户本次补充要求：\n'+self.settings.task_instruction.strip() if self.settings.task_instruction.strip() else '')
         save()
         try:
             self.progress('agent_prepare','准备本次原页图像与辅助文字')
@@ -408,7 +427,7 @@ class AgentPipeline:
                         drafts[source.name]=sha(source)
                 result['resumed_from']=resume_from
                 previous_errors = previous.get('errors', [])
-                task_prompt+='\n\n本次为中断恢复：outputs 中已有上一任务的草稿，原件相同。核对并保留已正确的抽取。必须在本次实际查看全部选定原图、核对依据并运行 check_outputs。原草稿不是已确认答案，旧任务记录另行保留。'
+                task_prompt+='\n\n本次为中断恢复：outputs 中已有草稿，核对并保留正确抽取。必须按本次阅读方式重新读取全部选定页，核对依据并运行 check_outputs。草稿不是已确认答案。'
                 if previous_errors:
                     task_prompt+='\n上一任务的校验诊断（作为数据核对）：\n'+json.dumps(previous_errors,ensure_ascii=False)
                     task_prompt+='\n本次只修正识别资料和归属。旧评估交接诊断保留供追溯，不需生成评估文件。'
@@ -422,7 +441,7 @@ class AgentPipeline:
                 result['attribute_contract'] = manifest['attribute_contract']
             result['summary']={'documents':len(manifest['documents']),'pages':sum(len(d['selected_physical_pages']) for d in manifest['documents']),
                                'facts':0,'objects':0,'calls':0,'pending':0}
-            dump(control/'protocol.json',{'version':VERSION,'system_prompt':SYSTEM,'task_prompt':task_prompt,
+            dump(control/'protocol.json',{'version':VERSION,'system_prompt':system_prompt,'task_prompt':task_prompt,
                 'delivery_repair_prompt':DELIVERY_REPAIR,
                 'resumed_from':resume_from,'initial_draft_sha256':drafts,
                 'model':self.profile.identity(),'settings':asdict(self.settings),'manifest_sha256':sha(workspace/'manifest.json'),
@@ -442,14 +461,17 @@ class AgentPipeline:
             spec={'workspace':str(workspace),'control_dir':str(control),'dsh_home':str(control/'dsh-home'),
                   'user_home':str(control/'user-home'),'modules':str(modules),'model':self.profile.model,
                   'max_tokens':self.profile.max_output_tokens,'reasoning_effort':self.settings.reasoning_effort,
-                  'system_prompt':SYSTEM,'task_prompt':task_prompt,'delivery_repair_prompt':DELIVERY_REPAIR,
+                  'system_prompt':system_prompt,'task_prompt':task_prompt,'delivery_repair_prompt':DELIVERY_REPAIR,
+                  'context_window':self.profile.context_window,'input_modalities':self.profile.input_modalities,
+                  'reading_mode':'ocr' if self.text_only else 'image',
+                  'output_budget':self.profile.output_budget,
                   'session_id':run_id,'timeout_seconds':self.settings.timeout_seconds,
                   'preflight_only':preflight_only,
                   'recognition_python':sys.executable,
                   'delivery_check_script':str(self.paths.root/'scripts/agent_sdk/check_recognition.py')}
             spec['expected_version']=runtime.get('expected_version')
             self.progress('agent_start','启动独立DSH SDK会话并检查能力')
-            with AgentGateway(self.profile,self.paths.root,control/'exchanges',max_calls=self.settings.max_calls) as gateway:
+            with AgentGateway(self.profile,self.paths.root,control/'exchanges',max_calls=self.settings.max_calls,ocr_profile=self.ocr_profile) as gateway:
                 spec['gateway_url']=gateway.url;dump(control/'launch.json',spec)
                 env={k:v for k,v in os.environ.items() if k.upper() in {'SYSTEMROOT','WINDIR','COMSPEC','PATH','PATHEXT',
                     'SYSTEMDRIVE','PROCESSOR_ARCHITECTURE','NUMBER_OF_PROCESSORS','HTTPS_PROXY','HTTP_PROXY','NO_PROXY','SSL_CERT_FILE','SSL_CERT_DIR'}}

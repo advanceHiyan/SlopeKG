@@ -46,7 +46,8 @@ def utcnow():
 
 def configured_model(paths):
     from ..models.model_client import CompatibleVisionClient, ModelProfile
-    profile = ModelProfile.load(paths.root/'config/models/deepseek-knowledge.json')
+    from ..models.settings import resolve
+    profile = resolve(paths.root,'standard')
     return CompatibleVisionClient(profile, paths.root)
 
 

@@ -937,3 +937,32 @@ test('历史协议只读不冒充来源变化，保留原结果且可重新选�
   ui.click('[data-action=new-version]');await waitFor(()=>ui.find('#haCreateForm')&&!ui.find('#haCreateForm').closest('section').hidden);
   assert.equal(ui.requests.some(r=>r.operation==='hybrid-run'),false);
 });
+
+
+test('unknown scenario can be saved without inventing a condition or calling the model', async t => {
+  const ui = setup(t, 'slope-assessment.html', '?slope_id=s1', req => {
+    if (req.operation === 'hybrid-create') { const data=caseData();data.case.packet.scope.scenario.code=req.body.scenario;return data; }
+  });
+  await waitFor(() => ui.find('#haCreateForm'));
+  ui.set('[name=haEvidence][value=e1]', true); ui.set('[name=haRule][value=r1]', true); fillScope(ui);
+  let refreshed=0; ui.document.addEventListener('records-changed',()=>refreshed++);
+  ui.set('#haCreateForm [name=scenario]', 'unknown'); ui.set('#haCreateForm [name=reviewed]', true);
+  ui.click('[data-action=create-only]');
+  await waitFor(() => ui.find('#haNotice').textContent.includes('本次证据与规则版本已保存'));
+  assert.equal(ui.requests.find(r => r.operation === 'hybrid-create').body.scenario, 'unknown');
+  assert.equal(refreshed,1);
+  assert.equal(ui.requests.some(r => r.operation === 'hybrid-run'), false);
+});
+
+
+test('starting unknown-scenario evidence preserves the draft without creating a case or job', async t => {
+  const ui=setup(t,'slope-assessment.html','?slope_id=s1');
+  await waitFor(()=>ui.find('#haCreateForm'));
+  ui.set('[name=haEvidence][value=e1]',true);ui.set('[name=haRule][value=r1]',true);fillScope(ui);
+  ui.set('#haCreateForm [name=scenario]','unknown');ui.set('#haCreateForm [name=reviewed]',true);
+  ui.submit('#haCreateForm');
+  await waitFor(()=>ui.find('#haNotice').textContent.includes('工况待核对'));
+  assert.equal(ui.requests.some(r=>r.operation==='hybrid-create'||r.operation==='hybrid-run'),false);
+  assert.equal(ui.find('#haCreateForm [name=scenario]').value,'unknown');
+  assert.equal(ui.find('[name=haEvidence][value=e1]').checked,true);
+});

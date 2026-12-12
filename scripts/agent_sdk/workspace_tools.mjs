@@ -12,7 +12,8 @@ const {defineTool} = await import(pathToFileURL(requireRuntime.resolve('@deepsee
 const {default: sharp} = await import(pathToFileURL(requireRuntime.resolve('sharp')).href);
 export const name = 'slopekg-document-tools';
 export const inject = ['tools', 'attachments'];
-export const ALLOWED = ['list_files','read_text','search_text','view_image','write_text','write_json','check_outputs'];
+const textOnly=process.env.SLOPEKG_READING_MODE==='ocr';
+export const ALLOWED = ['list_files','read_text','search_text',textOnly?'read_page':'view_image','write_text','write_json','check_outputs'];
 
 export async function confined(root, name, write=false) {
   if(typeof name!=='string' || !name || name.includes('\0'))throw Error('Invalid workspace path');
@@ -38,7 +39,7 @@ export async function apply(ctx) {
   function register(name,description,parameters,execute,output=jsonOutput,readOnly=true){
     ctx.tools.register(defineTool({name,description,parameters,output,isConcurrencySafe:()=>readOnly,
       async execute(args,exec){
-        try{const result=await execute(args,exec);await record({tool:name,args,status:'ok'});return result;}
+        try{const result=await execute(args,exec);await record({tool:name,args,status:'ok',...(name==='read_page'?{reading_mode:'ocr',full_page:!result.crop}: {})});return result;}
         catch(e){await record({tool:name,args,status:'error',error:String(e.message)});throw e;}
       }}));
   }
@@ -65,7 +66,7 @@ export async function apply(ctx) {
       const offset=a.offset??0;if(offset<0)throw Error('Invalid offset');
       return {total:matches.length,matches:matches.slice(offset,offset+100),next_offset:offset+100<matches.length?offset+100:null};
     });
-  register('view_image','View an original page or a precise crop. Coordinates are pixels of the original file. Crop and enlarge as needed for dense tables, graph legends and formulas; no fixed reading order.',
+  register(textOnly?'read_page':'view_image',textOnly?'Read an original page through OCR. Returns text, not an image. OCR can misread tables, formulas and checkboxes; preserve uncertainty. Read each full selected page before crops.':'View an original page or a precise crop. Coordinates are pixels of the original file. Crop and enlarge as needed for dense tables, graph legends and formulas; no fixed reading order.',
     {path:str('Workspace-relative PNG/JPEG/WebP'),left:integer('Crop left pixel'),top:integer('Crop top pixel'),width:integer('Crop width'),height:integer('Crop height'),scale:{type:'number',description:'Optional crop enlargement, 1 to 4'}},async a=>{
       const p=await confined(root,a.path);const info=await sharp(p).metadata();let im=sharp(p);let renderedPath=a.path;
       const hasCrop=['left','top','width','height'].some(k=>a[k]!==undefined);
@@ -73,11 +74,19 @@ export async function apply(ctx) {
       const scale=a.scale??1;if(scale<1||scale>4)throw Error('Scale must be 1 to 4');
       if(scale!==1)im=im.resize({width:Math.round((a.width??info.width)*scale)});
       const data=await im.png().toBuffer();
+      if(textOnly){
+        const response=await fetch(process.env.DEEPSEEK_BASE_URL+'/ocr',{method:'POST',
+          headers:{'Content-Type':'application/json',Authorization:'Bearer '+process.env.DEEPSEEK_API_KEY},
+          body:JSON.stringify({png:data.toString('base64')}),signal:AbortSignal.timeout(610000)});
+        const result=await response.json();if(!response.ok)throw Error(result.error?.message||'OCR failed');
+        return {...result,path:a.path,original_width:info.width,original_height:info.height,
+          crop:hasCrop?{left:a.left,top:a.top,width:a.width,height:a.height}:null};
+      }
       if(hasCrop||scale!==1){renderedPath='scratch/crop-'+randomUUID()+'.png';const target=await confined(root,renderedPath,true);await fs.mkdir(path.dirname(target),{recursive:true});await fs.writeFile(target,data);}
       const ref=await ctx.attachments.saveImage({data,mediaType:'image/png',name:renderedPath});
       return {path:a.path,rendered_path:renderedPath,original_width:info.width,original_height:info.height,
         crop:hasCrop?{left:a.left,top:a.top,width:a.width,height:a.height}:null,image:ref};
-    },{schema:{type:'json'},render:(_a,v)=>[{type:'text',text:JSON.stringify({...v,image:{...v.image}})},
+    },textOnly?jsonOutput:{schema:{type:'json'},render:(_a,v)=>[{type:'text',text:JSON.stringify({...v,image:{...v.image}})},
       {type:'image',attachment:v.image}]});
   register('write_text','Write or append a complete text file under outputs/ or scratch/. Split large deliverables into explicit batches instead of truncating them.',
     {path:str('Output path'),text:str('Complete text for this write'),append:{type:'boolean'}},async a=>{

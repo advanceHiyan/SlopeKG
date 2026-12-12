@@ -6,6 +6,7 @@
   const fields={namespace:'编号所属单位 / 项目',external_id:'外部边坡编号',route_code:'路线编号',side:'左右侧',start_station_m:'起点桩号',end_station_m:'终点桩号'};
   let catalog={slopes:[],unassigned:[],snapshots:[]},allSlopes=[],current=null,selection='',binding=null,generation=0,evidence=[],identityPreview=null,masterIdentity=null,previewGeneration=0;
   let catalogGeneration=0,selectionKind='slope',activeCase=q.get('case')||'';
+  let sourceAssessment=null,sourceAssessmentUnavailable=false;
   const value=v=>typeof v==='object'?JSON.stringify(v,null,2):String(v??'');
   const date=v=>v?new Date(v).toLocaleString('zh-CN',{hour12:false}):'未记录';
   document.addEventListener('click',e=>{const b=e.target.closest('[data-delete-slope],[data-delete-source]');if(b)window.SlopeKGDeletion.open({kind:b.dataset.deleteSlope?'slope':'source',id:b.dataset.deleteSlope||b.dataset.deleteSource});});
@@ -32,6 +33,29 @@
     }catch(err){note('删除已完成，列表更新失败：'+err.message);}
   });
   function note(text){$('message').textContent=text;}
+  async function loadSourceAssessment(){
+    const id=q.get('hybrid_case');if(!id)return;
+    try{
+      const data=await getJson('/api/slope-assessment/hybrid-case?'+new URLSearchParams({case_id:id}));
+      if(data.case?.case_id!==id||!data.case.slope_id)throw Error('评价来源不匹配');
+      sourceAssessment=data.case;
+    }catch(_){sourceAssessmentUnavailable=true;}
+  }
+  function assessmentLinks(slope){
+    const params=new URLSearchParams({slope_id:slope.id});
+    if(sourceAssessment?.slope_id===slope.id){
+      params.set('hybrid_case',sourceAssessment.case_id);
+      const original='./slope-assessment.html?'+params;
+      params.set('editing','1');
+      return `<nav class="action-row" aria-label="补证后继续评价"><a class="button secondary" data-return-assessment href="${esc(original)}">返回原评价</a><a class="button" data-revise-assessment href="./slope-assessment.html?${esc(params)}">用新增证据建立新评价</a></nav><p class="small muted">核对并采用新增属性后，可重新选择证据；原评价和结果保留。</p>`;
+    }
+    return `${sourceAssessmentUnavailable?'<p class="library-warning">来源评价暂不可用，可从本边坡的研判历史重新查找。</p>':''}<p><a href="./slope-assessment.html?${esc(params)}">查看本边坡的研判与历史</a></p>`;
+  }
+  function refreshAssessmentLinks(){
+    const host=$('assessmentContinuation'),slope=current?.slope;
+    // Only update the navigation: remounting the detail would discard attribute edits.
+    if(host&&slope&&host.dataset.slopeId===slope.id)host.innerHTML=assessmentLinks(slope);
+  }
   function station(v){if(v===undefined||v===null||v==='')return '';const n=Number(v),text=String(v);if(!Number.isFinite(n)||n<0||text.includes('e'))return text;const whole=Math.trunc(n),fraction=text.includes('.')?'.'+text.split('.')[1]:'';return `K${Math.floor(whole/1000)}+${String(whole%1000).padStart(3,'0')}${fraction}`;}
   function stationMeters(v){const match=/^K(\d+)\+(\d{1,3}(?:\.\d+)?)$/i.exec(v);return match?String(Number(match[1])*1000+Number(match[2])):v;}
   function attributesHTML(attrs={}){return '<dl class="identity-attributes">'+Object.entries(fields).map(([k,label])=>`<div><dt>${esc(label)}</dt><dd>${esc(k.endsWith('_m')?(station(attrs[k])||'未提供'):(attrs[k]??'未提供'))}</dd></div>`).join('')+'</dl>';}
@@ -91,7 +115,7 @@
   }
   function sourceHTML(s){
     const i=current.sources.indexOf(s);
-    return `<section class="library-source"><header><div><h3>${esc(s.label)}</h3><span class="small muted">${s.slope_id?'已关联：'+esc(allSlopes.find(x=>x.id===s.slope_id)?.name||s.label):'尚未关联边坡'}</span></div><div class="action-row"><button class="button secondary" data-bind="${i}">${s.slope_id?(s.identity_ready?'更换所属边坡':'重新核对所属边坡'):'选择边坡 / 新建档案'}</button>${s.identity_ready?`<a class="button" href="?${new URLSearchParams({slope_id:s.slope_id,review_binding:s.id,...(current.document?{snapshot:current.document.id,case:activeCase}:{})})}#attributes">核对属性 →</a>`:''}</div></header>${s.identity_issues?.length?`<p class="library-warning">${esc(s.identity_issues.join('；'))}</p>`:''}${s.versions.length?versionHTML(s.versions[0]):''}${s.versions.length>1?`<details><summary>其他识别版本（${s.versions.length-1}）</summary>${s.versions.slice(1).map(versionHTML).join('')}</details>`:''}<details><summary>关联记录（${s.history.length}）</summary>${s.history.map(h=>`<p>${esc(date(h.at))} · ${esc(h.actor)}：${esc(h.reason)}</p>`).join('')||'<p>尚无关联记录。</p>'}</details></section>`;
+    return `<section class="library-source"><header><div><h3>${esc(s.label)}</h3><span class="small muted">${s.slope_id?'已关联：'+esc(allSlopes.find(x=>x.id===s.slope_id)?.name||s.label):'尚未关联边坡'}</span></div><div class="action-row"><button class="button secondary" data-bind="${i}">${s.slope_id?(s.identity_ready?'更换所属边坡':'重新核对所属边坡'):'选择边坡 / 新建档案'}</button>${s.identity_ready?`<a class="button" href="?${new URLSearchParams({slope_id:s.slope_id,review_binding:s.id,...(q.get('hybrid_case')?{hybrid_case:q.get('hybrid_case')}:{}),...(current.document?{snapshot:current.document.id,case:activeCase}:{})})}#attributes">核对属性 →</a>`:''}</div></header>${s.identity_issues?.length?`<p class="library-warning">${esc(s.identity_issues.join('；'))}</p>`:''}${s.versions.length?versionHTML(s.versions[0]):''}${s.versions.length>1?`<details><summary>其他识别版本（${s.versions.length-1}）</summary>${s.versions.slice(1).map(versionHTML).join('')}</details>`:''}<details><summary>关联记录（${s.history.length}）</summary>${s.history.map(h=>`<p>${esc(date(h.at))} · ${esc(h.actor)}：${esc(h.reason)}</p>`).join('')||'<p>尚无关联记录。</p>'}</details></section>`;
   }
   function documentHTML(doc){
     const cases=doc.slope_groups||[];
@@ -103,7 +127,7 @@
     const linked=cases.filter(c=>c.slope_id).length;
     let html=`<div class="document-progress"><strong>识别到 ${cases.length} 处边坡</strong><span>已建档 ${linked} 处 · 待建档 ${cases.length-linked} 处 · 已采用 ${doc.adopted_fields||0} 项属性</span><button data-delete-source="${esc(doc.id)}" class="library-text-action">删除这份资料…</button></div>`;
     if(c){
-      html+=`<nav class="case-navigation" aria-label="逐处查看边坡"><button data-case="${esc(cases[position-1]?.id||'')}" ${position===0?'disabled':''}>← 上一处</button><label>第 ${position+1} / ${cases.length} 处<select aria-label="选择识别到的边坡" id="caseSelect">${cases.map((item,i)=>`<option value="${esc(item.id)}" ${item.id===c.id?'selected':''}>${i+1}. ${esc(item.label)} · ${esc(caseState(item))}</option>`).join('')}</select></label><button data-case="${esc(cases[position+1]?.id||'')}" ${position===cases.length-1?'disabled':''}>下一处 →</button></nav><p class="case-status">${esc(caseState(c))}${c.slope_id?` · <a href="?${new URLSearchParams({slope_id:c.slope_id,snapshot:doc.id,case:c.id})}#attributes">查看边坡档案与属性 →</a>`:''}</p>`;
+      html+=`<nav class="case-navigation" aria-label="逐处查看边坡"><button data-case="${esc(cases[position-1]?.id||'')}" ${position===0?'disabled':''}>← 上一处</button><label>第 ${position+1} / ${cases.length} 处<select aria-label="选择识别到的边坡" id="caseSelect">${cases.map((item,i)=>`<option value="${esc(item.id)}" ${item.id===c.id?'selected':''}>${i+1}. ${esc(item.label)} · ${esc(caseState(item))}</option>`).join('')}</select></label><button data-case="${esc(cases[position+1]?.id||'')}" ${position===cases.length-1?'disabled':''}>下一处 →</button></nav><p class="case-status">${esc(caseState(c))}${c.slope_id?` · <a href="?${new URLSearchParams({slope_id:c.slope_id,snapshot:doc.id,case:c.id,...(q.get('hybrid_case')?{hybrid_case:q.get('hybrid_case')}: {})})}#attributes">查看边坡档案与属性 →</a>`:''}</p>`;
       const primary=members.find(s=>s.id===c.id);if(primary)html+=sourceHTML(primary);
       const related=new Map();
       for(const s of members.filter(s=>s.id!==c.id)){const kind=s.versions[0]?.object?.kind||'关联内容';if(!related.has(kind))related.set(kind,[]);related.get(kind).push(s);}
@@ -120,7 +144,7 @@
     let html=`<header class="library-detail-heading"><h2>${esc(slope?.name||doc?.name||current.sources[0]?.label||'识别资料')}</h2><span class="library-badge">${esc(slope?(statusNames[slope.identity_status]||'边坡信息待确认'):'识别资料')}</span></header>`;
     if(doc)html+=`<p class="small">识别执行：${esc(recognitionStates[doc.recognition_status]||doc.recognition_status||'未记录')} · ${doc.facts} 条识别值${doc.facts?'':'（仅保存原件，没有可核对的属性）'}</p>`;
     if(slope)html+=`<section class="identity-box"><div class="identity-title"><strong>边坡信息</strong><div><button id="editIdentity" class="button secondary">编辑边坡信息</button> <button data-delete-slope="${esc(slope.id)}" class="button secondary">删除边坡…</button></div></div>${attributesHTML(identity?.attributes)}<details><summary>修改记录</summary><p class="small muted">系统编号：<code>${esc(slope.id)}</code></p>${(identity?.history||[]).map(h=>`<p>${esc(date(h.at))} · ${esc(h.actor)}：${esc(h.reason)}</p>`).join('')||'<p>暂无修改记录。</p>'}</details></section>`;
-    if(slope)html+=`${q.get('snapshot')?`<p><a href="?${new URLSearchParams({snapshot_id:q.get('snapshot'),case:activeCase})}">← 返回资料，继续下一处边坡</a></p>`:''}<p><a href="./slope-assessment.html?slope_id=${encodeURIComponent(slope.id)}">查看本边坡的研判与历史</a></p><section id="attributes" data-attribute-panel></section>`;
+    if(slope)html+=`${q.get('snapshot')?`<p><a href="?${new URLSearchParams({snapshot_id:q.get('snapshot'),case:activeCase,...(q.get('hybrid_case')?{hybrid_case:q.get('hybrid_case')}:{})})}">← 返回资料，继续下一处边坡</a></p>`:''}<div id="assessmentContinuation" data-slope-id="${esc(slope.id)}">${assessmentLinks(slope)}</div><section id="attributes" data-attribute-panel></section>`;
     if(current.legacy_fields?.length)html+=`<p class="small"><a href="./slopes.html?slope_id=${encodeURIComponent(slope.id)}">查看旧档案及来源详情 ↗</a> · <a href="./graph.html?slope_id=${encodeURIComponent(slope.id)}">查看关系图谱</a></p>`;
     if(!current.sources.length)html+='<p class="library-warning">还没有关联资料。可先识别 PDF，再将资料关联到此边坡。</p>';
     if(slope&&current.sources.length)html+=`<details class="library-originals"><summary>来源资料与识别原文（${current.sources.length} 处对象）</summary>`;
@@ -204,6 +228,7 @@
     $('saveRun').onclick=async()=>{$('saveRun').disabled=true;try{const result=await requestJson('/api/slope-library',{method:'POST',body:{operation:'ingest',route:q.get('route')||'agent',run:q.get('run')||'live'}});$('saveRun').hidden=result.status==='stored'&&!!result.snapshots?.length;$('intakeResult').textContent=result.message+(result.errors?.length?'；'+result.errors.map(e=>e.document+'：'+e.reason).join('；'):'');await refresh();if(catalog.snapshots.length){$('filter').value='documents';await select(catalog.snapshots[0].id,false,true);}}catch(e){$('intakeResult').textContent=e.message;}finally{$('saveRun').disabled=false;}};
   }
   (async()=>{try{
+    loadSourceAssessment().then(refreshAssessmentLinks);
     await refresh();if(q.get('run')||q.get('route'))intake();
     if(q.get('slope_id'))await select(q.get('slope_id'),false,false,q.get('review_binding'));
     else if(q.get('binding_id'))await select(q.get('binding_id'),true);

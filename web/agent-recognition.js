@@ -2,7 +2,7 @@
   'use strict';
   const {getJson,requestJson,escapeHtml:esc}=window.SlopeKGApi,$=id=>document.getElementById(id);
   const stateNames={queued:'排队中',interrupted:'已中断',preparing:'准备资料',running:'正在识别',stopping:'正在停止',cancelled:'已停止',prepared:'资料已准备',ready:'预检通过',completed:'已完成',partial:'部分完成',failed:'失败',not_generated:'新任务'};
-  const toolNames={list_files:'查看工作区文件',read_text:'读取资料文字',search_text:'搜索证据',view_image:'查看原图或裁图',write_text:'写入识别报告',write_json:'保存结构化结果',check_outputs:'检查交付文件'};
+  const toolNames={list_files:'查看工作区文件',read_text:'读取资料文字',search_text:'搜索证据',view_image:'查看原图或裁图',read_page:'OCR 读取原页',write_text:'写入识别报告',write_json:'保存结构化结果',check_outputs:'检查交付文件'};
   const query=new URLSearchParams(location.search);
   if(!query.size){try{const saved=JSON.parse(sessionStorage.getItem('slopekg-agent-context')||'{}');if(saved.url){const u=new URL(saved.url,location.href);for(const [k,v] of u.searchParams)query.set(k,v);}}catch(_){}}
   const selected=new Set(query.getAll('file'));let profiles=[],files=[],runs=[],runId=query.get('run')||'',draft=query.get('new')==='1',tab=['chat','trace','results','calls','assessment','library'].includes(query.get('tab'))?query.get('tab'):'auto',resultStage=['facts','objects','coverage','errors'].includes(query.get('stage'))?query.get('stage'):'facts',documentId=query.get('document')||'',offset=Math.max(0,Number(query.get('offset'))||0),traceOffset=-1;
@@ -18,8 +18,8 @@
   }
   function assessmentUrl(url){return window.SlopeKGNav.withReturn(url,taskUrl());}
   function saveScroll(){if(!runId)return;try{sessionStorage.setItem('slopekg-agent-scroll:'+runId+':'+tab,String($('feed').scrollTop));}catch(_){}}
-  let current={},workspace={},busy=false,sending=false,revision=0,detailRevision=0,timer,signature='',loadedImage='',globalJob={};
-  let jobId=query.get('job')||'',pendingResume=null,pendingStart=jobId&&runId?{jobId,runId}:null,resumeError='';
+  let current={},workspace={},busy=false,sending=false,revision=0,detailRevision=0,timer,signature='',loadedImage='',globalJob={},blockingJob={};
+  let jobId=query.get('job')||'',pendingResume=null,pendingStart=jobId&&runId?{jobId,runId}:null,resumeError='',jobWarning='';
   const active=s=>['preparing','running','stopping'].includes(s);
   const number=v=>Number(v||0).toLocaleString('zh-CN');
   const shortDate=v=>v?new Date(v).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}):'';
@@ -54,15 +54,33 @@
     $('instruction').disabled=$('model').disabled=$('chooseFiles').disabled=blocked;
     $('selectedCount').textContent=selected.size?`(${selected.size})`:'';$('dialogCount').textContent=`已选 ${selected.size} 份`;
     $('selectedChips').innerHTML=[...selected].map(p=>{const file=files.find(f=>(f.source_ref||f.path)===p);return `<span class="chip" title="${esc(file?.path||p)}">▤ ${esc(label(file?.path||p))}</span>`;}).join('');
+    document.querySelectorAll('[data-choose]').forEach(button=>button.disabled=blocked);
+    let hint=$('composerBusy');
+    if(!hint){hint=document.createElement('p');hint.id='composerBusy';hint.className='error-banner';hint.setAttribute('role','status');$('taskComposer').prepend(hint);}
+    hint.hidden=!busy;hint.innerHTML=busy?busyMessage():'';
     const running=active(current.processing_status)&&!draft;$('runningBar').hidden=!running;
     $('stop').disabled=sending||!!pendingStart||!runId||current.processing_status==='stopping';
   }
   function renderFiles(){const q=$('searchFiles').value.toLowerCase();$('files').innerHTML=files.filter(f=>f.path.toLowerCase().includes(q)).map(f=>`<div class="pick-file"><label><input type="checkbox" value="${esc(f.source_ref||f.path)}" ${selected.has(f.source_ref||f.path)?'checked':''}><span>${esc(f.name||label(f.path))}</span></label><button type="button" data-preview-pdf="${esc(f.path)}">预览</button></div>`).join('')||'<p class="muted">没有匹配的 PDF，可上传资料。</p>';updateActions();}
-  function endpoint(){const p=profiles.find(p=>p.id===$('model').value);$('endpoint').textContent=p?`${p.model} · ${p.endpoint}`:'模型列表暂不可读';updateActions();}
-  async function catalog(){const [a,b]=await Promise.all([getJson('/api/recognition/profiles'),getJson('/api/recognition/documents')]);profiles=(a.profiles||[]).filter(p=>p.model==='deepseek-flash'&&p.endpoint==='https://api.deepseek.com');files=b.documents||[];const old=$('model').value;for(const p of selected)if(!files.some(f=>(f.source_ref||f.path)===p))selected.delete(p);$('model').innerHTML=profiles.map(p=>`<option value="${esc(p.id)}">${esc(p.name||p.id)} · ${esc(p.model)}</option>`).join('');$('model').value=profiles.some(p=>p.id===old)?old:profiles.some(p=>p.id==='deepseek-knowledge-max')?'deepseek-knowledge-max':profiles[0]?.id||'';endpoint();renderFiles();}
+  function endpoint(){const p=profiles.find(p=>p.id===$('model').value);$('endpoint').textContent=p?`${p.model} · ${(p.input_modalities||['text','image']).includes('image')?'直接读图':'纯文本推理 + 设置中的 OCR 读页'} · ${p.endpoint}`:'模型列表暂不可读';updateActions();}
+  async function catalog(){const [a,b]=await Promise.all([getJson('/api/recognition/profiles'),getJson('/api/recognition/documents')]);profiles=(a.profiles||[]).filter(p=>(p.tasks||(p.model==='deepseek-flash'&&p.endpoint==='https://api.deepseek.com'?['agent']:[])).includes('agent'));files=b.documents||[];const old=$('model').value;for(const p of selected)if(!files.some(f=>(f.source_ref||f.path)===p))selected.delete(p);$('model').innerHTML=profiles.map(p=>`<option value="${esc(p.id)}">${esc(p.name||p.id)} · ${esc(p.model)}</option>`).join('');$('model').value=profiles.some(p=>p.id===old)?old:profiles.some(p=>p.id===a.defaults?.agent)?a.defaults.agent:profiles[0]?.id||'';endpoint();renderFiles();}
   let historySignature='',runsLoaded=false;
   function history(){ const html=runs.map(r=>`<div class="task-history-row"><button data-run="${esc(r.run_id)}" class="${!draft&&r.run_id===runId?'active':''}" title="${esc(r.title)}"><strong>${esc(r.title)}</strong><small><span>${shortDate(r.started_at)}</span><span>${esc(stateNames[r.processing_status]||r.processing_status)}</span></small>${r.library_counts?`<small>${r.library_counts.recognized_slopes??0} 处边坡 · 已建档 ${r.library_counts.linked_slopes??0} 处</small>`:""}</button><button class="task-delete" data-remove-kind="task" data-remove-id="${esc(r.run_id)}" data-remove-route="agent" aria-label="删除任务 ${esc(r.title)}">删除</button></div>`).join('')||`<p class="muted small">${runsLoaded?'暂无任务，添加资料开始。':'正在读取记录…'}</p>`;if(html!==historySignature){$('history').innerHTML=html;historySignature=html;} }
-  function welcome(){if(selected.size)return `<div class="welcome"><div class="agent-avatar">▤</div><h2>已选 ${selected.size} 份资料</h2><p>填写识别要求，点击开始识别。</p><button class="primary" data-choose>核对资料与发送范围</button></div>`;return '<div class="welcome"><div class="agent-avatar">✦</div><h2>选择资料，开始识别</h2><p>上传或选择 PDF，再填写识别要求。</p><button class="primary" data-choose>选择资料</button></div>';}
+  function busyMessage(){
+    const route=blockingJob.options?.recognizer||'basic';
+    const routeNames={basic:'基础解析',agent:'智能识别',document:'整读',knowledge:'知联',visual:'视读',multimodal:'视读'};
+    const pages={basic:'basic-recognition.html',agent:'pdf-ingestion.html',document:'document-recognition.html',knowledge:'knowledge-recognition.html',visual:'visual-recognition.html',multimodal:'visual-recognition.html'};
+    const stages={queued:'等待执行',preparing:'准备资料',parsing:'逐页解析',ocr:'识别扫描页',extracting:'提取属性',graph:'更新图谱',writing:'保存结果',agent_prepare:'准备原页与辅助文字',agent_start:'启动识别会话',agent_reading:'读取资料',agent_repair:'核对与修复识别结果',document_reconstruct:'重建文档结构',document_repair_structure:'核对文档结构',document_zone:'划分语义区域',document_extract:'提取原文信息',document_cross_audit:'交叉核对原文',document_reconcile:'核对并整合结果'};
+    const names=(blockingJob.options?.input_pdfs||[]).map(p=>files.find(f=>(f.source_ref||f.path)===p)?.name||label(p));
+    const name=names.length?names.join('、'):(routeNames[route]||'资料处理')+'任务';
+    const params=new URLSearchParams();
+    if(blockingJob.run_id&&route==='agent')params.set('run',blockingJob.run_id);
+    if(blockingJob.id)params.set('job',blockingJob.id);
+    const url='./'+(pages[route]||'basic-recognition.html')+(params.size?'?'+params:'');
+    const stage=stages[blockingJob.stage]||(blockingJob.status==='queued'?'等待执行':'处理中');
+    return `正在等待后台任务「${esc(name)}」：${esc(stage)}。结束后即可继续本次操作。 <a href="${esc(url)}">查看占用任务</a>`;
+  }
+  function welcome(){if(busy)return `<div class="welcome"><h2>正在等待后台任务</h2><p>${busyMessage()}</p><button class="primary" data-choose disabled>选择资料</button></div>`;if(selected.size)return `<div class="welcome"><div class="agent-avatar">▤</div><h2>已选 ${selected.size} 份资料</h2><p>填写识别要求，点击开始识别。</p><button class="primary" data-choose>核对资料与发送范围</button></div>`;return '<div class="welcome"><div class="agent-avatar">✦</div><h2>选择资料，开始识别</h2><p>上传或选择 PDF，再填写识别要求。</p><button class="primary" data-choose>选择资料</button></div>';}
   function dossierLink() {
     if (!['completed', 'partial', 'failed', 'cancelled','interrupted'].includes(current.processing_status)) return '';
     const params = new URLSearchParams({ route:'agent', run: runId });
@@ -77,8 +95,27 @@
     const waiting = pendingResume?.source === runId;
     const facts = current.summary?.facts || 0;
     return `<p>${facts ? '可沿用已有识别内容继续处理。' : '尚无识别结果；将沿用原资料和识别要求重新发起任务。'}</p>
-      <button type="button" class="button secondary" data-resume ${waiting || busy || sending ? 'disabled' : ''}>${waiting ? '正在启动…' : facts ? '继续识别' : '使用原资料重试'}</button>
+      <p class="small">重试或继续识别会再次调用模型。</p><button type="button" class="button secondary" data-resume ${waiting || busy || sending ? 'disabled' : ''}>${waiting ? '正在启动…' : facts ? '继续识别' : '使用原资料重试'}</button>
       ${resumeError ? `<p role="alert">${esc(resumeError)}</p>` : ''}`;
+  }
+  function recoveryPanel(errors){
+    const failed=['failed','partial','cancelled','interrupted'].includes(current.processing_status);
+    if(!failed&&!errors.length&&!current.can_resume)return '';
+    const facts=Number(current.summary?.facts)||0,raw=errors.map(String).join('\n');
+    let reason='识别未通过完整性检查，请查看详情后重试。';
+    if(/413|request.{0,20}too large|请求过大/i.test(raw))reason='模型服务拒绝了过大的请求。';
+    else if(/max_tokens|length limit|truncat|截断|输出.*上限/i.test(raw))reason='模型输出达到长度限制，结果不完整。';
+    else if(/次数上限|max.?calls/i.test(raw))reason='已达到本次模型请求次数上限。';
+    else if(/timeout|timed out|超时/i.test(raw))reason='等待模型服务响应超时。';
+    else if(/Connection|disconnected|network|连接|断开/i.test(raw))reason='与模型服务的连接中断。';
+    else if(current.processing_status==='cancelled')reason='任务已停止。';
+    else if(current.processing_status==='interrupted')reason='任务执行已中断。';
+    else if(!failed)reason='本次任务存在需要核对的问题。';
+    return `<section class="assessment-handoff" data-task-recovery><h3>${failed?'识别未完成':'识别待处理'}</h3><p>${esc(reason)}</p>
+      <p>${facts?`已保存 ${number(facts)} 条识别值，待人工核对。`:'本次保存了 0 条识别值，没有可核对的识别结果。'}</p>
+      ${current.can_resume?recoveryAction():'<p>可新建识别任务，重新选择原资料。再次识别会调用模型。</p><button type="button" class="button secondary" data-new-task>新建识别任务</button>'}
+      ${busy?`<p>${busyMessage()}</p>`:''}
+      ${errors.length?`<details><summary>查看技术详情（${errors.length} 项）</summary><div>${errors.map(e=>`<p>${esc(e)}</p>`).join('')}</div></details>`:''}</section>`;
   }
   function errorLabel(error) {
     return String(error).replace(/^Fact\/object document mismatch:/, '事实和对象属于不同 PDF：')
@@ -230,11 +267,10 @@
     $('taskTitle').textContent=draft?'新建智能识别任务':(current.documents||[]).map(d=>d.name.replace(/\.pdf$/i,'')).join('、')||(active(current.processing_status)?'正在准备所选资料':'选择资料，开始识别');$('taskTitle').title=$('taskTitle').textContent;
     $('runStatus').textContent=draft?'新任务':stateNames[current.processing_status]||'新任务';$('runStatus').className='status '+(current.processing_status||'');
     document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab));document.querySelector('.task-more>summary').textContent=tab==='trace'?'执行轨迹 ▾':tab==='calls'?'模型调用 ▾':'过程详情';
-    const recovery=tab!=='assessment'&&current.can_resume?`<section class="assessment-handoff"><h3>识别待处理</h3>${recoveryAction()}</section>`:'';
     const transportErrors=[...new Set([...(current.errors||[]),...(workspace.errors||[]),...(globalJob.run_id===runId&&globalJob.error?[globalJob.error]:[])])];
-    const html=pendingStart?`<p role="status">${esc(globalJob.run_id===runId?globalJob.message:'任务已启动，正在准备所选资料…')}</p>`:draft||!current.run_id?welcome():summary()+(transportErrors.length?`<div class="error-banner" role="alert">${transportErrors.map(e=>esc(e)).join('<br>')}</div>`:'')+reviewPanel()+recovery+(tab==='library'?libraryHTML():tab==='assessment'?assessmentHTML():tab==='chat'||tab==='trace'?traceHTML():resultsHTML());
+    const html=pendingStart?`<p role="status">${esc(globalJob.run_id===runId?globalJob.message:'任务已启动，正在准备所选资料…')}</p>`:draft||!current.run_id?welcome():summary()+recoveryPanel(transportErrors)+reviewPanel()+(tab==='library'?libraryHTML():tab==='assessment'?assessmentHTML():tab==='chat'||tab==='trace'?traceHTML():resultsHTML());
     if(signature!==html){const feed=$('feed'),wasBottom=feed.scrollHeight-feed.scrollTop-feed.clientHeight<70,oldTop=feed.scrollTop;const open=[...feed.querySelectorAll('details[open]')].map((d)=>d.parentElement?.querySelector('h3')?.textContent);feed.innerHTML=html;signature=html;for(const d of feed.querySelectorAll('details'))if(open.includes(d.parentElement?.querySelector('h3')?.textContent)&&d.parentElement?.querySelector('h3'))d.open=true;feed.scrollTop=active(current.processing_status)&&wasBottom?feed.scrollHeight:oldTop;}
-    const u=current.usage||{};$('usage').textContent=current.run_id&&!draft?`输入 ${number(u.prompt_tokens)} · 输出 ${number(u.completion_tokens)}`:'';$('usage').title=`缓存命中 ${number(u.prompt_cache_hit_tokens)} · 新输入 ${number(u.prompt_cache_miss_tokens)}`;
+    const u=current.usage||{};$('usage').textContent=current.run_id&&!draft?`输入 ${number(u.prompt_tokens)} · 输出 ${number(u.completion_tokens)}${u.ocr_requests?` · OCR ${number(u.ocr_requests)} 次`:""}`:'';$('usage').title=`缓存命中 ${number(u.prompt_cache_hit_tokens)} · 新输入 ${number(u.prompt_cache_miss_tokens)}`;
     $('activity').textContent=globalJob.run_id===runId&&globalJob.message?globalJob.message:workspace.active?`正在执行第 ${workspace.active.step} 步 · 已请求 ${current.summary?.calls||0} 次`:`正在处理资料 · 已请求 ${current.summary?.calls||0} 次`;
     $('finishedActions').querySelector('span').textContent=current.summary?.facts?(current.slope_library?.snapshots?.length?'资料已添加，下一步核对属性':'结果已保存在本任务，尚未添加到资料库'):'本次没有可核对的识别值';$('nextLibrary').hidden=!current.summary?.facts;$('nextLibrary').textContent=current.slope_library?.snapshots?.length?'选择边坡 / 核对属性 →':'添加到资料库核对 →';
     history();updateActions();libraryActions();$('taskComposer').hidden=!draft&&!!current.run_id&&!active(current.processing_status);$('finishedActions').hidden=draft||!current.run_id||active(current.processing_status);document.querySelector('.tabs').hidden=draft||!current.run_id;remember();if(restoreScroll&&current.run_id){restoreScroll=false;try{$('feed').scrollTop=Number(sessionStorage.getItem('slopekg-agent-scroll:'+runId+':'+tab))||0;}catch(_){}}
@@ -256,8 +292,20 @@
     const [list,latest]=await Promise.all([getJson('/api/agent-recognition/runs').then(list=>{
       if(seq===revision){runs=list.runs||[];runsLoaded=true;history();}return list;
     }),getJson('/api/pipeline/jobs/latest')]);if(seq!==revision)return;
-    const job=jobId&&latest.id!==jobId?await getJson('/api/pipeline/jobs/'+encodeURIComponent(jobId)):latest;if(seq!==revision)return;
-    runs=list.runs||[];globalJob=job;busy=['running','queued'].includes(latest.status);
+    runs=list.runs||[];blockingJob=latest;busy=['running','queued'].includes(latest.status);updateActions();
+    let job=latest;
+    if(jobId&&latest.id!==jobId){
+      try{job=await getJson('/api/pipeline/jobs/'+encodeURIComponent(jobId));}
+      catch(e){
+        if(seq!==revision)return;
+        if(e.status!==404)throw e;
+        job={};jobId='';pendingStart=null;
+        jobWarning=runId?'任务执行记录已不可用；本页显示的是本任务保存的识别资料。':'任务执行记录已不可用，请从历史列表选择任务。';
+        if(!runId)draft=true;
+        const url=new URL(location.href);url.searchParams.delete('job');historyReplace(url);
+      }
+    }
+    if(seq!==revision)return;globalJob=job;
     if(pendingStart){
       const next=runs.find(r=>r.run_id===pendingStart.runId);
       if(next){runId=next.run_id;pendingStart=null;tab='chat';}
@@ -276,10 +324,10 @@
         if(seq!==revision)return;
       }
       current=data;workspace=trace;if(tab==='auto')tab=active(current.processing_status)?'chat':'library';side();}
-    render();error();
-  }catch(e){if(seq===revision)error('读取失败：'+e.message);}finally{if(seq===revision)timer=setTimeout(refresh,busy?1600:6000);}}
-  function choose(){if(!$('filesDialog').open)$('filesDialog').showModal();}
-  function pickRun(id){jobId='';pendingStart=null;saveScroll();$('sourceQuote').hidden=true;$('feed').textContent='正在读取任务…';sourceToRestore='';pageToRestore=0;draft=false;tab='auto';restoreScroll=true;runId=id;offset=0;traceOffset=-1;documentId='';workspace={};current={};loadedImage='';signature='';$('feed').scrollTop=0;error();document.querySelector('.workspace').classList.remove('show-tasks');const url=new URL(location.href);url.searchParams.set('run',id);historyReplace(url);refresh();}
+    render();error(jobWarning);
+  }catch(e){if(seq===revision){render();error('读取失败：'+e.message);}}finally{if(seq===revision)timer=setTimeout(refresh,busy?1600:6000);}}
+  function choose(){if(busy||sending)return;if(!$('filesDialog').open)$('filesDialog').showModal();}
+  function pickRun(id){jobWarning='';jobId='';pendingStart=null;saveScroll();$('sourceQuote').hidden=true;$('feed').textContent='正在读取任务…';sourceToRestore='';pageToRestore=0;draft=false;tab='auto';restoreScroll=true;runId=id;offset=0;traceOffset=-1;documentId='';workspace={};current={};loadedImage='';signature='';$('feed').scrollTop=0;error();document.querySelector('.workspace').classList.remove('show-tasks');const url=new URL(location.href);url.searchParams.set('run',id);historyReplace(url);refresh();}
   function historyReplace(url) {
     window.history.replaceState(null, '', url);
     const activeLink=document.querySelector('.method-nav a.active');
@@ -287,7 +335,7 @@
   }
   function enterJob(job){
     if(!job.run_id)throw Error('服务未返回新任务编号，请刷新服务版本后再试');
-    jobId=job.id;runId=job.run_id;pendingStart={jobId,runId};pendingResume=null;draft=false;tab='chat';offset=0;traceOffset=-1;documentId='';signature='';busy=true;current={run_id:runId,processing_status:'preparing',documents:(job.options?.input_pdfs||[...selected]).map(p=>({name:files.find(f=>(f.source_ref||f.path)===p)?.name||'所选资料'}))};globalJob=job;workspace={};render();
+    jobWarning='';jobId=job.id;runId=job.run_id;pendingStart={jobId,runId};pendingResume=null;draft=false;tab='chat';offset=0;traceOffset=-1;documentId='';signature='';busy=true;current={run_id:runId,processing_status:'preparing',documents:(job.options?.input_pdfs||[...selected]).map(p=>({name:files.find(f=>(f.source_ref||f.path)===p)?.name||'所选资料'}))};globalJob=job;blockingJob=job;workspace={};render();
   }
   async function start(prepareOnly){if(busy||sending)return;sending=true;updateActions();error();$('feed').textContent='正在提交本次任务…';try{const j=await requestJson('/api/pipeline/jobs',{method:'POST',body:{recognizer:'agent',input_pdfs:[...selected],model_profile:$('model').value,prepare_only:prepareOnly,allow_external:!prepareOnly,agent_settings:{task_instruction:$('instruction').value}}});enterJob(j);await refresh();}catch(e){signature='';render();error(e.message);}finally{sending=false;updateActions();}}
   async function resume(){
@@ -297,7 +345,8 @@
       const pages=d.selection?.selected_pages||[];
       return d.name+(pages.length ? `（原选定 ${pages.length} 页）` : '');
     }).join('\n');
-    if(!window.confirm(`继续核对旧任务的草稿，将把原选定页面及草稿再次发送到 ${current.model?.base_url||'https://api.deepseek.com'}。\n\n${names}\n\n确认后开始接续？`))return;
+    const action=current.summary?.facts?'继续核对旧任务的草稿，将把原选定页面及草稿':'本次没有识别结果，将把原资料和识别要求';
+    if(!window.confirm(`${action}再次发送到 ${current.model?.base_url||'https://api.deepseek.com'}。\n\n${names}\n\n确认后再次调用模型？`))return;
     sending=true;resumeError='';render();
     try{
       const job=await requestJson('/api/pipeline/jobs',{method:'POST',
@@ -322,7 +371,7 @@
   $('feed').addEventListener('change',e=>{if(e.target.id==='resultStage'){resultStage=e.target.value;offset=0;refresh();}if(e.target.id==='resultDocument'){documentId=e.target.value;offset=0;refresh();}});
   $('files').addEventListener('change',e=>{if(e.target.type==='checkbox'){if(e.target.checked)selected.add(e.target.value);else selected.delete(e.target.value);updateActions();}});
   $('chooseFiles').onclick=choose;$('confirmFiles').onclick=()=>{if(!selected.size){$('uploadStatus').textContent='请先选择至少一份 PDF';return;}draft=true;runId='';jobId='';pendingStart=null;current={};workspace={};signature='';historyReplace('/web/pdf-ingestion.html?new=1');$('filesDialog').close();render();$('instruction').focus();};$('searchFiles').oninput=renderFiles;$('model').onchange=()=>{endpoint();};
-  $('newTask').onclick=()=>{jobId='';pendingStart=null;saveScroll();$('sourceQuote').hidden=true;draft=true;restoreScroll=false;clearTimeout(timer);revision++;tab='chat';runId='';current={};workspace={};selected.clear();$('instruction').value='';signature='';document.querySelector('.workspace').classList.remove('show-tasks');const url=new URL(location.href);url.search='?new=1';historyReplace(url);side();render();choose();refresh();};
+  $('newTask').onclick=()=>{jobWarning='';jobId='';pendingStart=null;saveScroll();$('sourceQuote').hidden=true;draft=true;restoreScroll=false;clearTimeout(timer);revision++;tab='chat';runId='';current={};workspace={};selected.clear();$('instruction').value='';signature='';document.querySelector('.workspace').classList.remove('show-tasks');const url=new URL(location.href);url.search='?new=1';historyReplace(url);side();render();choose();refresh();};
   $('nextLibrary').onclick=openLibrary;
   $('deleteTask').onclick=()=>window.SlopeKGDeletion.open({kind:'task',id:runId,route:'agent'});
   document.addEventListener('record-deleted',e=>{
@@ -330,7 +379,7 @@
     e.preventDefault();clearTimeout(timer);revision++;
     runs=runs.filter(r=>r.run_id!==target.id);runsLoaded=true;
     if(runId===target.id){
-      runId='';jobId='';pendingStart=null;pendingResume=null;draft=true;tab='chat';
+      runId='';jobId='';jobWarning='';pendingStart=null;pendingResume=null;draft=true;tab='chat';
       current={};workspace={};signature='';loadedImage='';restoreScroll=false;
       sourceToRestore='';pageToRestore=0;documentId='';offset=0;traceOffset=-1;
       selected.clear();$('instruction').value='';

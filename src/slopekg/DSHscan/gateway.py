@@ -6,6 +6,7 @@ on every generation, including SDK auxiliary calls.
 from __future__ import annotations
 
 import hashlib
+import base64
 import json
 import secrets
 import threading
@@ -17,7 +18,8 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from ..models.model_client import CompatibleVisionClient, ModelProfile, NoRedirect
+from ..models.model_client import CompatibleVisionClient, ModelProfile, ModelError, NoRedirect
+from ..models.transport import open_generation, read_page
 from .files import AgentFiles
 
 
@@ -41,13 +43,13 @@ def dump(path, value):
             time.sleep(0.05*(attempt+1))
 
 
-DOCUMENT_TOOLS = frozenset({'list_files','read_text','search_text','view_image','write_text','write_json','check_outputs'})
+DOCUMENT_TOOLS = frozenset({'list_files','read_text','search_text','view_image','read_page','write_text','write_json','check_outputs'})
 ASSESSMENT_TOOLS = frozenset({'get_rule_context','get_case_evidence','calculate','submit_assessment'})
 
 
 class AgentGateway(AbstractContextManager):
     def __init__(self, profile: ModelProfile, root: Path, audit_dir: Path, *, max_calls=None, transport=None,
-                 allowed_tools=None, capture_exchange=False):
+                 allowed_tools=None, capture_exchange=False, ocr_profile=None):
         self.profile = profile
         self.audit_dir = Path(audit_dir)
         self.max_calls = max_calls
@@ -57,7 +59,9 @@ class AgentGateway(AbstractContextManager):
         self._lock = threading.Lock()
         self.receipts = []
         self.local_rejections = []
-        self.transport = transport or urllib.request.build_opener(NoRedirect()).open
+        self.transport = transport or urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect()).open
+        self.ocr_profile = ocr_profile
+        self.ocr_receipts = []
         self.allowed_tools = DOCUMENT_TOOLS if allowed_tools is None else frozenset(allowed_tools)
         if not self.allowed_tools or not self.allowed_tools <= DOCUMENT_TOOLS | ASSESSMENT_TOOLS:
             raise ValueError('Unsupported gateway tool capability')
@@ -100,6 +104,8 @@ class AgentGateway(AbstractContextManager):
             def do_POST(self):
                 if self.headers.get('Authorization') != 'Bearer ' + owner.secret:
                     return self.reject(401, 'Invalid local gateway credential')
+                if self.path == '/ocr':
+                    return owner.ocr(self)
                 if self.path.rstrip('/') in {'/files', '/v1/files'}:
                     return owner.files.handle(self)
                 if self.path.rstrip('/') not in {'/chat/completions', '/v1/chat/completions'}:
@@ -142,6 +148,33 @@ class AgentGateway(AbstractContextManager):
         self.thread.start()
         return self
 
+    def ocr(self, handler):
+        if self.ocr_profile is None:
+            return handler.reject(400, '本任务未配置 OCR')
+        receipt = None
+        try:
+            size = int(handler.headers.get('Content-Length', '0'))
+            if not 0 < size <= 32*1024*1024: raise ValueError('OCR 图像超过请求上限')
+            data = json.loads(handler.rfile.read(size))
+            png = base64.b64decode(data['png'], validate=True)
+            if not png.startswith(b'\x89PNG\r\n\x1a\n'): raise ValueError('OCR 只接受本任务生成的 PNG')
+            with self._lock:
+                if self.max_calls is not None and len(self.ocr_receipts) >= self.max_calls:
+                    raise ValueError('已达到本任务 OCR 调用上限；未继续发送')
+                receipt = {'number': len(self.ocr_receipts)+1, 'started_at': utc_now(), 'status':'started',
+                           'image_sha256':hashlib.sha256(png).hexdigest(),'model':self.ocr_profile.model}
+                self.ocr_receipts.append(receipt)
+            result = read_page(self.ocr_profile, self._root, png)
+            receipt.update(status='complete', usage=result['usage'], requested_max_output_tokens=result['requested_max_output_tokens'])
+            handler.reply_json(200, result)
+        except (ValueError, KeyError, TypeError, OSError, ModelError) as exc:
+            if receipt is not None: receipt.update(status='failed')
+            handler.reject(400, str(exc) if isinstance(exc, (ModelError,ValueError)) else 'OCR 请求失败；请检查 VPN 与模型设置')
+        finally:
+            if receipt is not None:
+                receipt['finished_at'] = utc_now()
+                with self._lock: dump(self.audit_dir/'ocr-receipts.json', self.ocr_receipts)
+
     def provider_error(self, exc):
         try:
             raw = exc.read(8192).decode('utf-8', errors='replace')
@@ -157,9 +190,16 @@ class AgentGateway(AbstractContextManager):
     def forward(self, handler, payload, receipt):
         started = time.monotonic()
         number = receipt['number']
+        token_parameter = ('max_tokens' if self.profile.base_url.rstrip('/') == 'https://api.deepseek.com'
+                           else self.profile.token_parameter)
         payload.pop('max_completion_tokens', None)
         payload.pop('max_output_tokens', None)
-        payload['max_tokens'] = self.profile.max_output_tokens
+        payload.pop('max_tokens', None)
+        payload[token_parameter] = self.profile.max_output_tokens
+        if self.profile.base_url.rstrip('/') != 'https://api.deepseek.com':
+            payload.pop('thinking', None)
+            payload.pop('reasoning_effort', None)
+        payload.update(self.profile.request_options)
         payload['stream'] = True
         payload['stream_options'] = {**payload.get('stream_options', {}), 'include_usage': True}
         # These are non-model diagnostics from DSH; do not upload local logs.
@@ -168,7 +208,7 @@ class AgentGateway(AbstractContextManager):
         body = json.dumps(payload, ensure_ascii=False).encode('utf-8')
         if self.capture_exchange:
             dump(self.audit_dir / f'{number:04d}.request.json', payload)
-        receipt.update(requested_max_output_tokens=payload['max_tokens'],
+        receipt.update(requested_max_output_tokens=payload[token_parameter],
                        request_bytes=len(body),
                        request_sha256=hashlib.sha256(body).hexdigest(),
                        usage=None, finish_reasons=[], stream_done=False)
@@ -181,13 +221,20 @@ class AgentGateway(AbstractContextManager):
                       if isinstance(message.get('content'), list) for part in message['content']]
             receipt['file_images'] = sum(p.get('type') == 'file' and bool(p.get('file_id')) for p in images)
             receipt['inline_images'] = sum(p.get('type') == 'image_url' for p in images)
+            if (receipt['inline_images'] or receipt['file_images']) and 'image' not in self.profile.input_modalities:
+                receipt.update(status='local_rejection',error='纯文本模型不能接收图像')
+                return handler.reject(400, receipt['error'])
             if len(body) > 48 * 1024 * 1024:
                 receipt.update(status='local_rejection', error='模型请求超过 48 MiB，未发送；需使用图片文件引用。')
                 return handler.reject(413, receipt['error'], 'request_body_too_large')
             if receipt['inline_images'] and self.files.last_error:
                 receipt.update(status='local_rejection', error=self.files.last_error + '；已停止内嵌回退，避免遗漏页面或再次超限。')
                 return handler.reject(400, receipt['error'], 'image_upload_failed')
-            with self.transport(request, timeout=self.profile.timeout_seconds) as upstream:
+            with open_generation(self.profile, request, self.transport) as upstream:
+                receipt['initial_requested_max_output_tokens'] = receipt['requested_max_output_tokens']
+                receipt['requested_max_output_tokens'] = json.loads(request.data)[token_parameter]
+                receipt.update(request_bytes=len(request.data),request_sha256=hashlib.sha256(request.data).hexdigest())
+                if self.capture_exchange: dump(self.audit_dir / f'{number:04d}.request.json', json.loads(request.data))
                 receipt['http_status'] = upstream.status
                 handler.send_response(upstream.status)
                 handler.send_header('Content-Type', 'text/event-stream; charset=utf-8')
@@ -240,7 +287,7 @@ class AgentGateway(AbstractContextManager):
                            error=f'模型请求 HTTP {exc.code}（{len(body)/1048576:.2f} MiB）：{detail}')
             if not sent_headers:
                 handler.reject(exc.code, receipt['error'])
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, ModelError) as exc:
             receipt.update(status='transport_error', error_type=type(exc).__name__)
             if not sent_headers:
                 handler.reject(502, 'Provider transport failed; no automatic gateway retry')
@@ -262,6 +309,8 @@ class AgentGateway(AbstractContextManager):
         fields = ('prompt_tokens', 'completion_tokens', 'total_tokens',
                   'prompt_cache_hit_tokens', 'prompt_cache_miss_tokens')
         return {**{k: sum((r.get('usage') or {}).get(k, 0) for r in self.receipts) for k in fields},
+                'ocr_requests':len(self.ocr_receipts),
+                'ocr_usage':{k:sum((r.get('usage') or {}).get(k,0) for r in self.ocr_receipts) for k in fields},
                 'requests': len(self.receipts),
                 'requests_without_usage': sum(r.get('usage') is None for r in self.receipts),
                 'incomplete_requests': sum(r['status'] != 'complete' for r in self.receipts)}

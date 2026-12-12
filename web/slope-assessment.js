@@ -7,6 +7,14 @@
   const $ = id => document.getElementById(id);
   const list = value => Array.isArray(value) ? value : [];
   const query = new URLSearchParams(location.search);
+  // Both workbenches share this page. Background legacy loads must not rewrite
+  // the current hybrid selection; only the workbench the user opened owns it.
+  let ownsPageUrl = query.has('case_id') || query.has('source_case') || query.has('history_case')
+    || ['1', 'true'].includes(query.get('legacy')) || location.hash === '#wsLegacy';
+  for (const type of ['click', 'change', 'submit']) document.addEventListener(type, event => {
+    if (event.target.closest?.('#hybridAssessment')) ownsPageUrl = false;
+    else if (event.target.closest?.('#wsLegacy, #wsDialog')) ownsPageUrl = true;
+  }, true);
   const state = {
     catalog: null,
     slopeId: '',
@@ -177,7 +185,7 @@
   }
 
   function updateUrl() {
-    history.replaceState(null, '', caseUrl());
+    if (ownsPageUrl) history.replaceState(null, '', caseUrl());
     $('wsIngest').href = window.SlopeKGNav?.withReturn('/web/pdf-ingestion.html', caseUrl()) || './pdf-ingestion.html';
   }
 
@@ -855,7 +863,7 @@
 
   document.addEventListener('change', event => {
     const input = event.target;
-    if (state.busy) return;
+    if (state.busy || !input.closest('#wsLegacy, #wsDialog')) return;
     if (input.id === 'wsAnchor') {
       state.anchor = input.value;
       state.scenario = '';
@@ -883,7 +891,7 @@
 
   document.addEventListener('click', event => {
     const button = event.target.closest('button[data-action]');
-    if (!button || state.busy) return;
+    if (!button || state.busy || !button.closest('#wsLegacy, #wsDialog')) return;
     const { action, id, key } = button.dataset;
     if (action === 'close-dialog') {
       $('wsDialog').close();

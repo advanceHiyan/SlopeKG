@@ -67,7 +67,10 @@ def agent_job_options(paths, body):
         previous = select_run(paths, resume)
         files, pages = resume_inputs(paths, previous)
         body = {**body, 'input_pdfs': files}
-    options = visual_job_options(paths, {**body,'model_profile':body.get('model_profile','deepseek-knowledge-max'),'visual_settings':{}})
+    from ..models.settings import bindings, resolve
+    chosen = body.get('model_profile') or bindings(paths.root)['agent']
+    resolve(paths.root, 'agent', chosen)
+    options = visual_job_options(paths, {**body,'model_profile':chosen,'visual_settings':{}})
     options.pop('visual_settings'); options.pop('review_profile')
     limits = body.get('agent_settings', {})
     if not isinstance(limits,dict) or set(limits)-{'max_calls','timeout_seconds','record_model_inputs','task_instruction'}:

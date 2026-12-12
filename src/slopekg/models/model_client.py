@@ -41,24 +41,52 @@ class ModelProfile:
     request_options: dict[str, Any] = field(default_factory=dict)
     image_options: dict[str, Any] = field(default_factory=dict)
     image_url_options: dict[str, Any] = field(default_factory=dict)
+    enabled: bool = True
+    kind: str = 'llm'
+    input_modalities: list[str] = field(default_factory=lambda: ['text', 'image'])
+    supports_tools: bool | None = None
+    context_window: int = 1000000
+    output_budget: str = 'fixed'
+    allow_private_http: bool = False
 
     def __post_init__(self):
+        if type(self.enabled) is not bool:
+            raise ValueError("Model enabled flag must be boolean")
+        # Inactive registrations may have pending transport/output settings.
+        # Reject them before any caller can read a key or submit a request.
+        if not self.enabled:
+            raise ValueError("模型配置暂未启用")
         url = urllib.parse.urlsplit(self.base_url)
-        if (url.scheme != "https" or not url.hostname or url.username or url.password
+        if (url.scheme not in ({'https', 'http'} if self.allow_private_http else {'https'}) or not url.hostname or url.username or url.password
                 or url.query or url.fragment or self.base_url.rstrip("/") != self.credential_endpoint.rstrip("/")):
             raise ValueError("Profile requires HTTPS and an exactly matching credential_endpoint")
+        if self.kind not in {'llm', 'ocr'} or not self.input_modalities or set(self.input_modalities)-{'text','image'}:
+            raise ValueError('无效模型类型或输入能力')
+        if self.supports_tools is None:
+            object.__setattr__(self, 'supports_tools', self.base_url.rstrip('/') == 'https://api.deepseek.com')
+        if type(self.supports_tools) is not bool or type(self.allow_private_http) is not bool:
+            raise ValueError('模型能力必须为布尔值')
+        if self.kind == 'ocr' and (self.supports_tools or 'image' not in self.input_modalities):
+            raise ValueError('OCR 必须支持图像，不能充当工具推理模型')
+        if self.output_budget not in {'fixed', 'server_remaining'} or type(self.context_window) is not int or not 1 <= self.context_window <= 2097152:
+            raise ValueError('无效上下文或输出预算方式')
         if bool(self.api_key_file) == bool(self.api_key_env):
             raise ValueError("Specify exactly one project key file or explicit environment variable")
         if self.token_parameter not in {"max_tokens", "max_completion_tokens"}:
             raise ValueError("Unsupported output token parameter")
-        if not self.model or not 1 <= self.max_output_tokens <= 1048576 or not 1 <= self.timeout_seconds <= 3600:
+        if (not self.model or type(self.max_output_tokens) is not int
+                or not 1 <= self.max_output_tokens <= 1048576 or not 1 <= self.timeout_seconds <= 3600):
             raise ValueError("Invalid model or output/timeout budget")
+        if self.output_budget == 'server_remaining' and self.max_output_tokens != self.context_window:
+            raise ValueError('平台校验模式须使用完整平台预算，不可自行调低')
         ceiling = provider_output_ceiling(self.base_url, self.model)
         if ceiling is not None:
             # One policy at construction also covers dataclasses.replace and
             # future callers that accidentally reintroduce small output caps.
             object.__setattr__(self, 'max_output_tokens', ceiling)
         reserved = {"model", "messages", "stream", "max_tokens", "max_completion_tokens", "response_format"}
+        if any(not isinstance(value,dict) for value in (self.request_options,self.image_options,self.image_url_options)):
+            raise ValueError('额外请求参数必须是 JSON 对象')
         if reserved & self.request_options.keys():
             raise ValueError("request_options cannot replace transport contract fields")
         if {"type", "image_url"} & self.image_options.keys() or "url" in self.image_url_options:
@@ -74,7 +102,20 @@ class ModelProfile:
         return {"name": self.name, "base_url": self.base_url.rstrip("/"), "model": self.model,
                 "token_parameter": self.token_parameter, "max_output_tokens": self.max_output_tokens,
                 "request_options": self.request_options, "image_options": self.image_options,
-                "image_url_options": self.image_url_options}
+                "image_url_options": self.image_url_options, "kind":self.kind,
+                "input_modalities":self.input_modalities,"supports_tools":self.supports_tools,
+                "context_window":self.context_window,"output_budget":self.output_budget}
+
+    def check_transport(self):
+        """Plain HTTP is allowed only for explicitly configured private VPN endpoints."""
+        if urllib.parse.urlsplit(self.base_url).scheme == 'http':
+            import ipaddress
+            import socket
+            host = urllib.parse.urlsplit(self.base_url).hostname
+            addresses = {row[4][0] for row in socket.getaddrinfo(host, None)}
+            networks = [ipaddress.ip_network(n) for n in ('10.0.0.0/8','172.16.0.0/12','192.168.0.0/16')]
+            if not addresses or not all(any(ipaddress.ip_address(a) in n for n in networks) for a in addresses):
+                raise ModelError('HTTP 模型地址必须解析到专用内网；请检查 VPN 和 hosts')
 
 
 @dataclass(frozen=True)
@@ -133,6 +174,8 @@ class CompatibleVisionClient:
         return value
 
     def complete(self, *, system: str, prompt: str, images: list[ImageInput], debug_callback=None) -> tuple[dict, dict]:
+        if self.profile.kind != 'llm' or (images and 'image' not in self.profile.input_modalities):
+            raise ModelError('当前任务需要兼容的语言模型及图像能力')
         content = [{"type": "text", "text": prompt}]
         for image in images:
             encoded = base64.b64encode(image.path.read_bytes()).decode("ascii")
@@ -162,7 +205,9 @@ class CompatibleVisionClient:
             try:
                 # TLS verification stays enabled; no machine proxy/account fallback.
                 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
-                with opener.open(request, timeout=self.profile.timeout_seconds) as response:
+                from .transport import open_generation
+                with open_generation(self.profile, request, opener.open) as response:
+                    payload = json.loads(request.data)
                     if debug_callback is not None:
                         response_bytes = response.read()
                         response_text = response_bytes.decode('utf-8', errors='replace')

@@ -22,7 +22,11 @@ def run_document_recognition(paths,*,input_pdfs,model_profile,review_profile=Non
 
 def document_job_options(paths,body):
     if any(k in body for k in ('visual_settings','knowledge_settings')):raise ValueError('整读不能混用其他路线设置')
-    options=visual_job_options(paths,{**body,'model_profile':body.get('model_profile','deepseek-knowledge'),'visual_settings':{}})
+    from ..models.settings import bindings, resolve
+    chosen = body.get('model_profile') or bindings(paths.root)['document']
+    resolve(paths.root, 'document', chosen)
+    options=visual_job_options(paths,{**body,'model_profile':chosen,'visual_settings':{}})
+    if body.get('review_profile'): resolve(paths.root, 'document', body['review_profile'])
     options.pop('visual_settings')
     limits=body.get('document_settings',{})
     if not isinstance(limits,dict) or set(limits)-{'max_calls','model_concurrency','record_model_inputs'}:

@@ -1,7 +1,7 @@
 (function () {
   'use strict';
   const page = location.pathname.split('/').pop(), params = new URLSearchParams(location.search);
-  const pages = new Set(['agent-recognition', 'assessment-debug', 'assets', 'data-status', 'document-recognition', 'formulas', 'graph', 'index', 'inspection-history', 'knowledge-recognition', 'monitoring-baseline', 'monitoring', 'overview', 'pdf-ingestion', 'recognition-debug', 'basic-recognition', 'visual-recognition', 'risk', 'rule-sources', 'rules', 'slope-assessment', 'slope-library', 'slopes']);
+  const pages = new Set(['settings', 'agent-recognition', 'assessment-debug', 'assets', 'data-status', 'document-recognition', 'formulas', 'graph', 'index', 'inspection-history', 'knowledge-recognition', 'monitoring-baseline', 'monitoring', 'overview', 'pdf-ingestion', 'recognition-debug', 'basic-recognition', 'visual-recognition', 'risk', 'rule-sources', 'rules', 'slope-assessment', 'slope-library', 'slopes']);
   function localPage(value) {
     if (typeof value !== 'string' || !value.trim()) return '';
     try {
@@ -35,6 +35,7 @@
     ['slope-assessment.html', '风险研判'],
     ['slope-library.html', '边坡资料库'],
     ['rules.html', '规则库'],
+    ['settings.html', '设置'],
   ];
   const moreLinks = [
     ['pdf-ingestion.html', '识别任务'],

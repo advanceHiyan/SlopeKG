@@ -5,6 +5,7 @@ provider receipts never cross the public read API. Results remain separate from
 the legacy graph, and model approval is explicitly not human approval.
 """
 from pathlib import Path
+import json
 import re
 
 from ..models.model_client import CompatibleVisionClient, ModelProfile
@@ -47,22 +48,17 @@ def profile_path(paths, name):
     path = (paths.root / 'config/models' / (name + '.json')).resolve()
     if not path.is_relative_to((paths.root / 'config/models').resolve()) or not path.is_file():
         raise ValueError('模型配置不存在')
+    if json.loads(path.read_text(encoding='utf-8-sig')).get('enabled', True) is False:
+        raise ValueError('模型配置暂未启用')
     return path
 
 
 def profile_catalog(paths):
-    result=[]
-    for path in sorted((paths.root / 'config/models').glob('*.json')):
-        try:
-            profile = ModelProfile.load(profile_path(paths, path.stem))
-        except (ValueError, TypeError, OSError):
-            continue
-        # Presence only: listing models never reads or discloses their secrets.
-        key_file = (paths.root / profile.api_key_file).resolve() if profile.api_key_file else None
-        result.append({'id':path.stem, 'name':profile.name, 'model':profile.model,
-            'endpoint':profile.base_url, 'credential_configured':bool(profile.api_key_env or
-                (key_file and key_file.is_relative_to((paths.root / '.secrets').resolve()) and key_file.is_file()))})
-    return {'profiles':result}
+    from ..models.settings import catalog
+    data = catalog(paths.root)
+    return {'profiles': [{**p, 'endpoint': p['base_url']} for p in data['models']
+                         if p['enabled'] and not p['error']], 'defaults': data['bindings']}
+
 
 
 def recognition_documents(paths):

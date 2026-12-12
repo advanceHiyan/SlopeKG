@@ -51,6 +51,11 @@ def _scope(body, slope_id):
             "time": {"start": start, "end": end}, "scenario": {"code": scenario}}
 
 
+def _require_known_scenario(case):
+    if case["packet"].get("scope", {}).get("scenario", {}).get("code") == "unknown":
+        raise ValueError("工况待核对：证据已保存，请核对工况并建立新评价后再开始研判")
+
+
 class HybridAssessment:
     def __init__(self, paths, *, runner=None):
         self.paths = paths
@@ -337,6 +342,7 @@ class HybridAssessment:
         case = self.store.get("hybrid_case", body["case_id"])
         if not is_v2(case["packet"]):
             raise VersionConflict("旧评价只读，请重新选择资料建立新版本；原结果不会重写")
+        _require_known_scenario(case)
         question = body.get("question", "").strip()
         previous = None
         if question:
@@ -435,6 +441,7 @@ def start_job(paths, body):
     case = service.store.get("hybrid_case", body["case_id"])
     if not is_v2(case["packet"]):
         raise VersionConflict("旧评价只读，请重新选择资料建立新版本")
+    _require_known_scenario(case)
     job_id = "hybrid_job_" + uuid.uuid4().hex
     path = paths.output_dir / "assessment-workspace/tasks" / (job_id + ".json")
     key = (str(paths.output_dir.resolve()), body["case_id"])

@@ -306,6 +306,8 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
 
     def do_GET(self) -> None:  # noqa: N802
         parsed = urlparse(self.path)
+        from .models.settings import route as model_settings_route
+        if model_settings_route(self, parsed, PATHS): return
         from .library.deletion_http import route as deletion_route
         if deletion_route(self,parsed,PATHS):return
         if parsed.path == "/":
@@ -353,6 +355,8 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
 
     def _dispatch_post(self):
         parsed = urlparse(self.path)
+        from .models.settings import route as model_settings_route
+        if model_settings_route(self, parsed, PATHS): return
         if parsed.path.startswith('/api/recognition-debug/'):
             from .debug.debug_workspace_http import post_workspace_route
             if post_workspace_route(self, parsed, PATHS):

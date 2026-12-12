@@ -71,6 +71,7 @@ class RuleAndJobContractTests(unittest.TestCase):
             with self.subTest(path=path, name=name), patch("slopekg.server.JOB_MANAGER") as jobs, patch("slopekg.server.RULE_JOB_MANAGER") as rules:
                 handler = object.__new__(SlopeKGHandler)
                 handler.path = path
+                handler.command = 'POST'
                 handler.read_json_body = Mock(return_value={name: "false"})
                 handler.request_origin_allowed = Mock(return_value=True)
                 handler.write_json = Mock()
@@ -107,6 +108,7 @@ class RuleAndJobContractTests(unittest.TestCase):
         self.rule(10)
         handler = object.__new__(SlopeKGHandler)
         handler.path = "/api/risk/evaluation"
+        handler.command = 'GET'
         handler.write_json = Mock()
         with patch("slopekg.server.PATHS", self.paths):
             handler.do_GET()

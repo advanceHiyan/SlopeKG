@@ -11,7 +11,7 @@
   const initialJob = query.get('hybrid_job');
   // Responses started before a deletion must not restore the deleted case.
   let pageRevision = 0;
-  const labels = { macro: '宏观迹象', calculation: '解析计算', standard: '规范评价', scoring: '指标评分', monitoring: '监测资料', external: '外力资料', integration: '综合研判', natural: '天然工况', normal: '正常工况', rainfall: '降雨工况', other: '资料记载的其他工况', candidate: '待核对', context: '用于研判上下文', trial: '可试算', disabled: '已停用', completed: '候选研判', calculated: '计算回执', failed: '研判未完成', ok: '计算完成', missing_input: '缺少参数', invalid_input: '参数有误', nonconvergent: '未收敛', not_applicable: '工况不适用', unresolved_rule: '判据未解决', agree: '同意候选判断', disagree: '不同意', needs_evidence: '需补证' };
+  const labels = { macro: '宏观迹象', calculation: '解析计算', standard: '规范评价', scoring: '指标评分', monitoring: '监测资料', external: '外力资料', integration: '综合研判', unknown: '工况待核对', natural: '天然工况', normal: '正常工况', rainfall: '降雨工况', other: '资料记载的其他工况', candidate: '待核对', context: '用于研判上下文', trial: '可试算', disabled: '已停用', completed: '候选研判', calculated: '计算回执', failed: '研判未完成', ok: '计算完成', missing_input: '缺少参数', invalid_input: '参数有误', nonconvergent: '未收敛', not_applicable: '工况不适用', unresolved_rule: '判据未解决', agree: '同意候选判断', disagree: '不同意', needs_evidence: '需补证' };
   const label = value => labels[value] || value || '';
   const list = values => (values || []).length ? `<ul class="ha-notes">${values.map(v => `<li>${esc(typeof v === 'object' ? JSON.stringify(v) : v)}</li>`).join('')}</ul>` : '';
   const technicalDetails = errors => errors?.length ? `<details class="ha-technical-errors"><summary>查看技术详情</summary>${list(errors)}</details>` : '';
@@ -19,9 +19,14 @@
   const reading = window.SlopeRuleReading;
   const scopeUI = window.SlopeKGEvidenceScope;
   const basisLabel = value => ({direct_source:'原文直接陈述（仍需核对含义）',calculation:'计算回执',interpretation:'解释性推论，待核对',missing_evidence:'本次证据缺失'}[value] || '历史记录未区分依据类型');
-  const missingText = value => typeof value === 'object' ? '本次选定证据未提供：' + value.item : '历史模型缺项说明（尚未核对）：' + value;
+  const missingLabel = value => String(value ?? '').replace(/\bobservation_time\b/g, '观测时间').replace(/\breport_time\b/g, '报告时间').replace(/\bscenario\b/g, '评价工况');
+  const missingText = value => typeof value === 'object' && value ? '本次选定证据未提供：' + missingLabel(value.item) : '历史模型缺项说明（尚未核对）：' + missingLabel(value);
   const dateText = value => { const d = new Date(value); return Number.isNaN(d.getTime()) ? value || '' : d.toLocaleString('zh-CN', { hour12: false }); };
-  const libraryURL = () => `./slope-library.html?slope_id=${encodeURIComponent(state.sources?.slope.id || state.current?.case.slope_id || '')}`;
+  const libraryURL = () => {
+    const slopeId = state.sources?.slope.id || state.current?.case.slope_id || '';
+    return './slope-library.html?' + new URLSearchParams({slope_id:slopeId,
+      ...(state.current?.case.slope_id === slopeId ? {hybrid_case:state.current.case.case_id} : {})});
+  };
   const ruleURL = id => `./rules.html?${new URLSearchParams({ rule_id: id, slope_id: state.sources?.slope.id || '', ...(state.current ? { hybrid_case: state.current.case.case_id } : {}), ...(state.previous ? { editing: '1' } : {}) })}`;
   const draftKey = () => `slopekg.assessment.draft.v1:${state.sources?.slope.id}:${state.previous || 'new'}`;
   function draftData() {
@@ -153,7 +158,7 @@
     return `<p class="ha-warning">以下逐项意见与技术校验分别保存。整体同意前，须核对所有判断、条件和缺项；可分次记录。</p>${result.review_items.map(item=>`<fieldset class="ha-item-review" data-review-item="${esc(item.item_id)}"><legend>${esc(item.title)}</legend><p class="ha-muted">${esc(basisLabel(item.basis_kind))}${item.proposed_status?' · 模型建议状态：'+esc({met:'满足',not_met:'不满足',unknown:'未知',conflict:'冲突'}[item.proposed_status]||item.proposed_status):''}</p><p>模型解释（尚未核对）：${esc(item.reason)}</p>${item.support?.length?`<details><summary>本项支持依据</summary>${evidenceReferences(item.support)}</details>`:''}${item.counterevidence?.length?`<details><summary>本项反证</summary>${evidenceReferences(item.counterevidence)}</details>`:''}${prior[item.item_id]?`<p class="ha-muted">已有意见：${esc({accept:'采用',reject:'不采用',needs_evidence:'需补证'}[prior[item.item_id].decision])} · ${esc(prior[item.item_id].reason)}</p>`:''}<label>本项意见<select data-item-decision><option value="">本次暂不新增意见</option><option value="accept">采用这项判断或缺项说明</option><option value="reject">不采用</option><option value="needs_evidence">需要补充证据</option></select></label><label>逐项核对依据<textarea data-item-reason></textarea></label></fieldset>`).join('')}`;
   }
   function skeleton() {
-    root.innerHTML = `<div id="haNotice" role="status" aria-live="polite" hidden></div><section class="ha-card"><div class="ha-toolbar"><h2>本次评价对象</h2><a id="haLibraryLink" href="./slope-library.html" target="_blank" rel="noopener">核对资料归属 ↗</a><a href="./rules.html" target="_blank" rel="noopener">阅读规则 ↗</a></div><label>边坡<select id="haSlope" data-busy><option value="">选择边坡</option>${state.slopes.map(s => `<option value="${esc(s.id)}">${esc(s.name || s.label || s.id)}</option>`).join('')}</select></label><p class="ha-muted">评价所选资料对应的时段。实时监测接入和外力动态推演暂不开展。</p><div id="haHistory"></div></section><div id="haCase"></div><div id="haSelection"></div><section class="ha-card"><details id="haStandalone"><summary>独立试算 · 不写入边坡研判</summary><p class="ha-muted">用于检查计算方法。示例是合成数值，参数需自行填写。</p><label>方法<select id="haTrialMethod"><option value="">选择方法</option>${state.methods.map(m => `<option value="${esc(m.id)}">${esc(m.title)}</option>`).join('')}</select></label><div id="haTrialInputs"></div><button type="button" class="button secondary" data-action="trial" data-busy>独立试算</button><div id="haTrialResult"></div></details></section>`;
+    root.innerHTML = `<div id="haNotice" role="status" aria-live="polite" hidden></div><section class="ha-card">${!state.slopes.length ? '<div class="ha-warning" id="haOnboarding"><p>还没有边坡档案。先上传 PDF 并识别，再核对资料归属。</p><a class="button" href="./pdf-ingestion.html?new=1">上传或识别 PDF</a> <a class="button secondary" href="./slope-library.html">查看待核对资料</a></div>' : ''}<div class="ha-toolbar"><h2>本次评价对象</h2><a id="haLibraryLink" href="./slope-library.html" target="_blank" rel="noopener">核对资料归属 ↗</a><a href="./rules.html" target="_blank" rel="noopener">阅读规则 ↗</a></div><label>边坡<select id="haSlope" data-busy><option value="">选择边坡</option>${state.slopes.map(s => `<option value="${esc(s.id)}">${esc(s.name || s.label || s.id)}</option>`).join('')}</select></label><p class="ha-muted">评价所选资料对应的时段。实时监测接入和外力动态推演暂不开展。</p><div id="haHistory"></div></section><div id="haCase"></div><div id="haSelection"></div><section class="ha-card"><details id="haStandalone"><summary>独立试算 · 不写入边坡研判</summary><p class="ha-muted">用于检查计算方法。示例是合成数值，参数需自行填写。</p><label>方法<select id="haTrialMethod"><option value="">选择方法</option>${state.methods.map(m => `<option value="${esc(m.id)}">${esc(m.title)}</option>`).join('')}</select></label><div id="haTrialInputs"></div><button type="button" class="button secondary" data-action="trial" data-busy>独立试算</button><div id="haTrialResult"></div></details></section>`;
   }
   async function loadHistory(slopeId) {
     const revision = pageRevision;
@@ -209,8 +214,8 @@
       <div class="ha-rule-cards" id="haRuleList">${state.rules.map((r,i) => r.kind === 'incomplete' || r.mode === 'disabled' ? '' : `<article class="ha-item" data-rule-index="${i}" data-branch="${esc(r.branch)}"><label class="ha-check"><input name="haRule" type="checkbox" value="${esc(r.id)}" ${usableRule(r) ? '' : 'disabled'}/><span><strong>${esc(r.title)}</strong><small>${esc(reading ? reading.modeLabel(r) : label(r.mode))} · 第 ${esc(r.revision)} 版${r.source_status !== 'current' ? ' · 原件待恢复' : ''}</small></span></label>
       <p class="ha-rule-output">可回答：${esc(r.output_text || '判据尚未完整，不能独立给出结论。')}</p><details><summary>采用前核对：条件、所需资料与限制</summary>${reading ? reading.renderConditions(r) : `<p class="ha-preserve">${esc(r.condition_text)}</p>`}<h4>需要的资料</h4>${list(r.input_requirements)}<h4>使用限制</h4>${reading ? reading.renderLimitations(r) : list(r.limitations)}${r.evaluation_policy ? `<p class="ha-muted">需逐项核对 ${r.evaluation_policy.conditions.length} 个条件；系统自动加入中高风险排查。缺证据或有冲突时不提出低风险候选。</p>` : ''}</details><a href="${ruleURL(r.id)}" target="_blank" rel="noopener">阅读完整规则与原文 ↗</a></article>`).join('')}</div></section>
       <details id="haCalculations"><summary>需要数值计算？添加参数与取值依据</summary><p class="ha-muted">先选择可试算规则，再填写本工点参数并绑定依据。规则内固定判据自动保留。</p><label>所选规则中的计算项<select id="haCalcRule"><option value="">先选定可试算规则</option></select></label><div id="haCalcInputs"></div><div id="haCalcEvidence"></div><label>参数取值依据<textarea id="haParameterBasis" placeholder="各参数来自哪一页、哪一段或哪项核对"></textarea></label><button type="button" class="button secondary" data-action="add-calculation">加入本次计算</button><div id="haCalcQueue"></div></details>
-      <section id="haScopeStep" class="ha-step"><h3>3. 本次评价对应什么时段、什么工况？</h3><p data-help="评价时段怎么填">填写这次要评价的时间范围，例如一次降雨过程。资料本身的观测日期请在上一步核对。</p><div class="ha-grid"><label>资料对应时段 · 开始<input type="date" name="start" required/></label><label>结束<input type="date" name="end" required/></label><label>评价工况<select name="scenario" required><option value="">请选择</option><option value="natural">天然工况</option><option value="normal">正常工况</option><option value="rainfall">降雨工况（仅按已有资料研判）</option><option value="other">资料记载的其他工况</option></select></label><label>核对人<input name="actor" required autocomplete="name"/></label></div><label>核对说明<textarea name="reason" required placeholder="例如：采用报告哪次调查、哪些部位的记录；为何适用这些规则。"></textarea></label><label class="ha-check"><input type="checkbox" name="reviewed" required/><span>已核对所选证据的真实来源、边坡对象和评价时段</span></label></section>
-      <footer class="ha-selection-footer"><strong id="haSelectionCount" aria-live="polite"></strong><div class="ha-toolbar"><button type="submit" class="button" data-busy>保存证据并开始研判</button><button type="button" class="button secondary" data-action="create-only" data-busy>仅保存本次证据</button></div></footer></form></section>`;
+      <section id="haScopeStep" class="ha-step"><h3>3. 本次评价对应什么时段、什么工况？</h3><p data-help="评价时段怎么填">填写这次要评价的时间范围，例如一次降雨过程。资料本身的观测日期请在上一步核对。</p><div class="ha-grid"><label>资料对应时段 · 开始<input type="date" name="start" required/></label><label>结束<input type="date" name="end" required/></label><label>评价工况<select name="scenario" required><option value="">请选择</option><option value="unknown">工况待核对（可先保存）</option><option value="natural">天然工况</option><option value="normal">正常工况</option><option value="rainfall">降雨工况（仅按已有资料研判）</option><option value="other">资料记载的其他工况</option></select></label><label>核对人<input name="actor" required autocomplete="name"/></label></div><label>核对说明<textarea name="reason" required placeholder="例如：采用报告哪次调查、哪些部位的记录；为何适用这些规则。"></textarea></label><label class="ha-check"><input type="checkbox" name="reviewed" required/><span>已核对所选证据的真实来源、边坡对象和评价时段</span></label></section>
+      <footer class="ha-selection-footer"><strong id="haSelectionCount" aria-live="polite"></strong><div class="ha-toolbar"><button type="submit" class="button" data-busy>保存证据并开始研判</button><small>将调用模型</small><button type="button" class="button secondary" data-action="create-only" data-busy>仅保存本次证据</button><small>不调用模型，可稍后继续</small></div></footer></form></section>`;
     state.calculations = [];
     updateSelection(); renderCalcQueue();
     if (!hidden) {
@@ -314,15 +319,16 @@
     const latest = [...(data.results || [])].reverse().filter(r => !r.question).sort((a,b) => String(b.created_at).localeCompare(String(a.created_at)))[0];
     const reviews = [...(data.reviews || [])].reverse().filter(r => r.result_id === latest?.result_id).sort((a,b) => String(b.created_at).localeCompare(String(a.created_at)));
     const missing = latest?.assessment?.missing || [];
-    const status = !latest ? '资料已保存，等待开始研判' : latest.status === 'failed' ? '本次研判失败，尚无新的有效判断' : latest.status === 'calculated' ? '计算已完成，等待核对回执' : reviews[0]?.decision === 'needs_evidence' ? '已记录复核意见：需要补充证据' : reviews[0]?.decision === 'disagree' ? '已记录复核意见：不同意候选判断' : reviews[0]?.decision === 'agree' ? '已记录人工复核意见，请结合原结果阅读' : latest.assessment?.decision === 'abstain' ? '证据不足，暂未形成候选判断' : latest.assessment?.decision === 'no_match' ? '所核条件未命中，不能据此认定安全' : '已有候选判断，待人工复核';
+    const status = data.case.packet.scope.scenario.code === 'unknown' ? '资料已保存，工况待核对' : !latest ? '资料已保存，等待开始研判' : latest.status === 'failed' ? '本次研判失败，尚无新的有效判断' : latest.status === 'calculated' ? '计算已完成，等待核对回执' : reviews[0]?.decision === 'needs_evidence' ? '已记录复核意见：需要补充证据' : reviews[0]?.decision === 'disagree' ? '已记录复核意见：不同意候选判断' : reviews[0]?.decision === 'agree' ? '已记录人工复核意见，请结合原结果阅读' : latest.assessment?.decision === 'abstain' ? '证据不足，暂未形成候选判断' : latest.assessment?.decision === 'no_match' ? '所核条件未命中，不能据此认定安全' : '已有候选判断，待人工复核';
     return `<div class="ha-case-overview"><p class="ha-eyebrow">当前进度</p><h3>${esc(status)}</h3>${missing.length ? `<p>结果列出 ${missing.length} 项待补信息。可从下方缺项进入补证，或保留原选择后重新核对。</p>` : '<p>本页判断只针对所选历史资料与工况，不能直接代表今天的现场状态。</p>'}<a href="#haResults">${latest ? '查看判断与下一步 ↓' : '查看任务状态 ↓'}</a></div>`;
   }
   function renderCase() {
     const data = state.current;
     if (!data) { $('#haCase').innerHTML = ''; return; }
     const c = data.case, packet = c.packet, scope = packet.scope;
+    const pendingScenario = scope.scenario.code === 'unknown';
     const stale = [...(data.stale_reasons || []), ...(data.read_only ? [data.read_only_reason] : [])];
-    $('#haCase').innerHTML = `<section class="ha-card">${caseOverview(data)}<div class="ha-toolbar"><h2>${esc(c.slope_name)} · ${c.test_only ? '开发验证评价' : '资料研判'}</h2><button type="button" class="button secondary" data-action="new-version" data-busy>补充资料 / 重新核对</button></div><p class="ha-muted">${esc(scope.time.start)} 至 ${esc(scope.time.end)} · ${esc(label(scope.scenario.code))} · ${esc(c.actor)} · ${esc(dateText(c.created_at))}</p><details><summary>本次核对说明</summary><p>${esc(c.reason)}</p></details>${stale.length ? `<div class="ha-error">${data.read_only ? '历史评价只读；可重新选择资料建立新版本。' : '本次快照已有变化，保留旧结果；继续研判需重新核对。'}${list(stale)}</div>` : ''}<div class="ha-toolbar"><button type="button" class="button" data-action="run" data-busy ${stale.length ? 'data-stale disabled' : ''}>${data.results?.length ? '重新运行当前资料' : '开始研判'}</button>${packet.calculation_requests?.length ? `<button type="button" class="button secondary" data-action="calculate-only" data-busy ${stale.length ? 'data-stale disabled' : ''}>仅运行已保存计算</button>` : ''}</div><details><summary>本次已冻结的证据、规则与计算参数</summary><h3>采用证据</h3>${packet.evidence.map(e => `<article class="ha-item"><strong>${esc(e.field)}：${esc(valueText(e.value))} ${esc(e.unit)}</strong>${sourceDetails(e)}</article>`).join('')}<h3>采用规则</h3>${packet.rules.map(r => `<p><a target="_blank" rel="noopener" href="${ruleURL(r.id || r.rule_id)}&revision=${encodeURIComponent(r.revision)}">${esc(r.title)} · 第 ${esc(r.revision)} 版</a>${r.auto_included ? ' <span class="ha-tag">低风险必要排查 · 自动加入</span>' : ''}</p>`).join('')}${packet.calculation_requests?.length ? `<h3>参数依据</h3>${packet.calculation_requests.map(r => `<p>${esc(r.parameter_basis)}</p><pre>${esc(JSON.stringify(r, null, 2))}</pre>`).join('')}` : ''}</details>${data.read_only ? '' : supplementForm(packet)}</section><div id="haJobProgress" class="ha-status ha-job-progress" role="status" aria-live="polite" hidden></div><div id="haResults">${[...(data.results || [])].reverse().map(result => renderResult(result, data.reviews || [], stale.length > 0)).join('') || '<section id="haEmptyResult" class="ha-card"><h3>本次证据已保存，尚无研判结果。</h3><p>点击上方“开始研判”，完成后将在这里显示判断、依据与待补信息。</p></section>'}</div>`;
+    $('#haCase').innerHTML = `<section class="ha-card">${caseOverview(data)}<div class="ha-toolbar"><h2>${esc(c.slope_name)} · ${c.test_only ? '开发验证评价' : '资料研判'}</h2><button type="button" class="button secondary" data-action="new-version" data-busy>补充资料 / 重新核对</button></div><p class="ha-muted">${esc(scope.time.start)} 至 ${esc(scope.time.end)} · ${esc(label(scope.scenario.code))} · ${esc(c.actor)} · ${esc(dateText(c.created_at))}</p><details><summary>本次核对说明</summary><p>${esc(c.reason)}</p></details>${stale.length ? `<div class="ha-error">${data.read_only ? '历史评价只读；可重新选择资料建立新版本。' : '本次快照已有变化，保留旧结果；继续研判需重新核对。'}${list(stale)}</div>` : ''}${pendingScenario ? '<p class="ha-warning">工况待核对：请点击“补充资料 / 重新核对”，核实工况并建立新评价后再开始研判。</p>' : ''}<div class="ha-toolbar"><button type="button" class="button" data-action="run" data-busy ${stale.length ? 'data-stale disabled' : ''}>${data.results?.length ? '重新运行当前资料' : '开始研判'}</button>${packet.calculation_requests?.length ? `<button type="button" class="button secondary" data-action="calculate-only" data-busy ${stale.length ? 'data-stale disabled' : ''}>仅运行已保存计算</button>` : ''}</div><details><summary>本次已冻结的证据、规则与计算参数</summary><h3>采用证据</h3>${packet.evidence.map(e => `<article class="ha-item"><strong>${esc(e.field)}：${esc(valueText(e.value))} ${esc(e.unit)}</strong>${sourceDetails(e)}</article>`).join('')}<h3>采用规则</h3>${packet.rules.map(r => `<p><a target="_blank" rel="noopener" href="${ruleURL(r.id || r.rule_id)}&revision=${encodeURIComponent(r.revision)}">${esc(r.title)} · 第 ${esc(r.revision)} 版</a>${r.auto_included ? ' <span class="ha-tag">低风险必要排查 · 自动加入</span>' : ''}</p>`).join('')}${packet.calculation_requests?.length ? `<h3>参数依据</h3>${packet.calculation_requests.map(r => `<p>${esc(r.parameter_basis)}</p><pre>${esc(JSON.stringify(r, null, 2))}</pre>`).join('')}` : ''}</details>${data.read_only ? '' : supplementForm(packet)}</section><div id="haJobProgress" class="ha-status ha-job-progress" role="status" aria-live="polite" hidden></div><div id="haResults">${[...(data.results || [])].reverse().map(result => renderResult(result, data.reviews || [], stale.length > 0)).join('') || `<section id="haEmptyResult" class="ha-card"><h3>本次证据已保存，尚无研判结果。</h3><p>${pendingScenario ? '先核对工况并建立新评价；本次保存没有调用模型。' : '点击上方“开始研判”，完成后将在这里显示判断、依据与待补信息。'}</p></section>`}</div>`;
     busy(state.busy); notice($('#haNotice').textContent);
     root.querySelectorAll('[data-stale]').forEach(el => { el.disabled = true; });
   }
@@ -341,6 +347,7 @@
   }
   async function setCase(data) {
     state.current = data; state.previous = null; $('#haCase').hidden = false;
+    $('#haLibraryLink').href = libraryURL();
     updateURL({ slope_id: data.case.slope_id, hybrid_case: data.case.case_id, editing: null });
     renderCase(); renderSelection(); await loadHistory(data.case.slope_id);
   }
@@ -354,6 +361,7 @@
     const form = $('#haCreateForm');
     if (!form.reportValidity()) return;
     const f = new FormData(form), evidence = checked('haEvidence'), rules = checked('haRule');
+    if (run && f.get('scenario') === 'unknown') throw new Error('工况待核对：请先仅保存本次证据，核对工况后再建立新评价并开始研判。');
     if (!evidence.length || !rules.length) throw new Error('请至少选择一条已核对证据和一条适用规则。');
     if (state.calculations.some(c => !rules.includes(c.rule_id) || c.evidence_ids.some(id => !evidence.includes(id)))) throw new Error('已加入计算的规则或依据被取消，请移除该计算并重新核对。');
     if (state.calculations.some(c => c.inputs.scenario && c.inputs.scenario !== f.get('scenario'))) throw new Error('计算工况与本次评价工况不一致，请核对后分别建案。天然工况、正常工况须与本次所选名称一致。');
@@ -363,14 +371,17 @@
     const created = await request(`${api}hybrid-create`, { method: 'POST', body });
     try { sessionStorage.removeItem(key); } catch (_) {}
     await setCase(created);
+    document.dispatchEvent(new CustomEvent('records-changed'));
     $('#haCase').scrollIntoView({ behavior: 'smooth' });
     if (run) await startRun({}); else notice('本次证据与规则版本已保存。');
   }
   async function startRun(extra) {
+    if (state.current?.case.packet.scope.scenario.code === 'unknown') throw new Error('工况待核对：证据已保存，请重新核对工况并建立新评价后再开始研判。');
     if (state.current?.read_only || state.current?.stale_reasons?.length) throw new Error('资料或规则已有变化，请先重新核对并创建评价版本。');
     const job = await request(`${api}hybrid-run`, { method: 'POST', body: { case_id: state.current.case.case_id, ...extra } });
     state.job = job.job_id; updateURL({ hybrid_job: state.job });
     busy(true); notice(extra.question ? '正在围绕已保存结果生成回答…' : '正在执行计算与资料研判，结果将自动保存。');
+    document.dispatchEvent(new CustomEvent('records-changed'));
     await poll();
   }
   async function poll() {
@@ -379,10 +390,16 @@
     try {
       const job = await request(`${api}hybrid-job?job_id=${encodeURIComponent(state.job)}`);
       if (revision !== pageRevision) return;
-      if (job.status === 'running' || job.status === 'queued') { setTimeout(poll, 1200); return; }
+      if (job.status === 'running' || job.status === 'queued') {
+        const started = Date.parse(job.started_at), seconds = Number.isFinite(started) ? Math.max(0, Math.floor((Date.now()-started)/1000)) : null;
+        const elapsed = seconds === null ? '' : ` · 已等待 ${Math.floor(seconds/60)} 分 ${seconds%60} 秒`;
+        notice(`${job.status === 'queued' ? '任务排队中' : '正在执行研判'}${elapsed}。刚刚更新任务状态，完成后自动显示结果。`);
+        setTimeout(poll, 1200); return;
+      }
       await fetchCase(job.case_id || state.current.case.case_id);
       if (revision !== pageRevision) return;
       state.job = null; updateURL({ hybrid_job: null }); busy(false);
+      document.dispatchEvent(new CustomEvent('records-changed'));
       root.querySelectorAll('[data-stale]').forEach(el => { el.disabled = true; });
       if (job.status === 'interrupted') notice('本次任务的最终状态未能确认，可能已有结果保存。请先核对下方已有结果，再决定是否重试。', true);
       else if (job.status === 'failed') notice('本次任务失败，没有生成新的有效研判。可查看技术详情后重试。', true);

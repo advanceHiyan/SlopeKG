@@ -11,13 +11,13 @@ if(sdk.version!==runtime.version || (spec.expected_version && runtime.version!==
   throw Error('Project SDK/runtime version changed; check compatibility before assessment');
 const {DeepSeekHarness}=await import(pathToFileURL(requireRuntime.resolve('@deepseek-ai/dsh-sdk-client')).href);
 const plugin=path.join(path.dirname(fileURLToPath(import.meta.url)),'assessment_tools.mjs');
-const model={id:spec.model,name:spec.model,contextWindow:1000000,maxTokens:spec.max_tokens,inputModalities:['text']};
+const model={id:spec.model,name:spec.model,contextWindow:spec.context_window??1000000,maxTokens:spec.max_tokens,inputModalities:['text']};
 const patches=[
   ...['persistent-bash','persistent-pwsh','str-replace-editor','terminal-bash','terminal-pwsh',
       'session-log-deepseek','plugin-package-inventory-deepseek'].map(id=>({id,disabled:true})),
   {id:'llm-deepseek',config:{apiKeyEnv:'DEEPSEEK_API_KEY',baseURL:spec.gateway_url,
     thinking:'enabled',reasoningEffort:spec.reasoning_effort,maxTokens:spec.max_tokens,
-    defaultContextWindow:1000000,streamIdleTimeoutMs:600000,models:[model]}},
+    defaultContextWindow:spec.context_window??1000000,streamIdleTimeoutMs:600000,models:[model]}},
   {id:'agent-spine',config:{includeHarnessIdentity:false,includeRuntimeContext:false,
     persona:spec.system_prompt,workspaceContext:false,skills:{enabled:false},toolBash:false,toolJobs:false,
     maxParallelToolCalls:1}},

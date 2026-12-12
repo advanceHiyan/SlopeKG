@@ -50,6 +50,17 @@ class HybridLifecycleTests(unittest.TestCase):
     def create(self):
         return self.api.create(deepcopy(self.body))['case']
 
+    def test_unknown_scenario_saved_but_run_requires_review(self):
+        self.body['scenario'] = 'unknown'
+        case = self.create()
+        self.assertEqual(case['packet']['scope']['scenario']['code'], 'unknown')
+        with self.assertRaisesRegex(ValueError, '工况待核对'):
+            self.api.evaluate({'case_id': case['case_id']})
+        from slopekg.assessment.hybrid_assessment import start_job
+        with self.assertRaisesRegex(ValueError, '工况待核对'):
+            start_job(self.paths, {'case_id': case['case_id']})
+        self.assertEqual(self.api.get(case['case_id'])['results'], [])
+
     def test_direct_library_case_result_and_history(self):
         case = self.create()
         self.assertEqual(case['slope_id'], self.slope['id'])

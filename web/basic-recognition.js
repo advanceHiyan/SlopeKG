@@ -169,6 +169,12 @@
 
   let overviewFlight=false;
   async function loadOverview() {
+    if(new URL(location.href).searchParams.has('job')){
+      elements.summary.textContent='指定任务';
+      elements.rows.innerHTML='<tr><td colspan="6">当前定位指定任务；该任务的处理结果见上方处理详情，历史资料请从识别任务列表打开。</td></tr>';
+      const marker=document.getElementById('artifactVersion');if(marker)marker.textContent='此处不展示其他任务生成的全局解析成果。';
+      return;
+    }
     if(overviewFlight)return;overviewFlight=true;
     try {
       const [, status] = await Promise.all([getJson("/api/documents").then(renderDocuments), getJson("/api/status", {})]);

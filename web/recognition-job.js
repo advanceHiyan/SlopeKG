@@ -5,7 +5,8 @@
   const route = window.SlopeKGNav.currentMethod;
   const states = {queued:'排队中', running:'处理中', completed:'已完成', failed:'失败', partial:'部分完成', prepared:'准备完成', interrupted:'已中断', cancelled:'已停止'};
   const stages = {queued:'等待执行', preparing:'准备资料', parsing:'逐页解析', ocr:'识别扫描页', extracting:'提取属性', graph:'更新图谱', writing:'保存结果', completed:'已完成', failed:'处理失败', upload:'上传文件'};
-  let activeId = '', busy = false, timer, finished = '', version=0, flight=false;
+  let pinnedId = new URL(location.href).searchParams.get('job') || '', occupying = false;
+  let activeId = pinnedId, busy = false, timer, finished = '', version=0, flight=false;
   function setProgress(percent, stage, message, status = 'running') {
     const value = Math.max(0, Math.min(100, Number(percent || 0)));
     const indeterminate = stage?.startsWith('visual_') && status === 'running';
@@ -27,7 +28,13 @@
       window.dispatchEvent(new CustomEvent('pipeline:busy',{detail:false}));return;
     }
     const options = job.options || {}, jobRoute = options.recognizer || (job.id === activeId ? route : 'basic');
-    if ((jobRoute === 'multimodal' ? 'visual' : jobRoute) !== route) return;
+    if ((jobRoute === 'multimodal' ? 'visual' : jobRoute) !== route) {
+      version++;busy=false;clearTimeout(timer);
+      const blocked=occupying||['running','queued'].includes(job.status);
+      window.dispatchEvent(new CustomEvent('pipeline:busy',{detail:blocked}));
+      if(pinnedId){activeId=pinnedId;el('jobStatus').textContent='任务路线不匹配';el('jobMessage').textContent='该链接不是本识别路线的任务，请从对应路线打开。';el('jobDetails').replaceChildren();el('jobError').hidden=true;if(blocked)timer=setTimeout(poll,900);}
+      return;
+    }
     version++;
     activeId = job.id;
     setProgress(job.progress, job.stage, job.message, job.status);
@@ -42,7 +49,7 @@
     ].filter(Boolean).map(([label, value]) => `<div class="detail-row"><small>${esc(label)}</small>${esc(value)}</div>`).join('');
     el('jobError').hidden = !job.error; el('jobError').textContent = job.error || '';
     busy = ['running', 'queued'].includes(job.status);
-    window.dispatchEvent(new CustomEvent('pipeline:busy', {detail:busy}));
+    window.dispatchEvent(new CustomEvent('pipeline:busy', {detail:busy||occupying}));
     clearTimeout(timer);
     if (busy) timer = setTimeout(poll, 900);
     else if (finished !== `${job.id}:${job.updated_at}:${job.status}`) {
@@ -54,22 +61,29 @@
     if (!activeId) return;
     if(flight){clearTimeout(timer);timer=setTimeout(poll,900);return;}
     flight=true;const seq=version,id=activeId;
-    try { const job=await getJson('/api/pipeline/jobs/' + encodeURIComponent(id));if(seq===version)render(job); }
+    try {
+      if(pinnedId){const latest=await getJson('/api/pipeline/jobs/latest');if(seq!==version)return;occupying=['running','queued'].includes(latest.status);window.dispatchEvent(new CustomEvent('pipeline:busy',{detail:busy||occupying}));}
+      const job=await getJson('/api/pipeline/jobs/' + encodeURIComponent(id));if(seq===version)render(job);
+    }
     catch (error) {
       if(seq!==version)return;
-      if (error.status === 404) render({id, status:'interrupted', stage:'failed', message:'任务记录已不存在，请刷新任务列表。', error:'任务记录已不存在：' + error.message});
+      if (error.status === 404) render({id, options:{recognizer:route}, status:'interrupted', stage:'failed', message:'指定任务已不存在，请从任务列表选择其他记录。', error:'任务记录已不存在：' + error.message});
       else {el('jobMessage').textContent = '任务状态读取失败：' + error.message; timer = setTimeout(poll, 1500);}
     } finally {flight=false;}
   }
   async function refresh() {
     const refreshVersion=version;
     try {
-      if (busy) await poll();
+      if (busy || pinnedId) await poll();
       else {if(flight)return;flight=true;const seq=version;try{const job=await getJson('/api/pipeline/jobs/latest');if(seq===version)render(job);}finally{flight=false;}}
     } catch (error) {if(refreshVersion===version){el('jobError').hidden = false; el('jobError').textContent = '任务状态读取失败：' + error.message;}}
   }
-  window.SlopeKGJob = {render, setProgress};
-  window.addEventListener('pipeline:job', event => render(event.detail));
+  function selectJob(job){
+    if(pinnedId&&job?.id&&job.id!==pinnedId){pinnedId=job.id;const url=new URL(location.href);url.searchParams.set('job',pinnedId);history.replaceState(null,'',url);}
+    render(job);
+  }
+  window.SlopeKGJob = {render:selectJob, setProgress};
+  window.addEventListener('pipeline:job', event => selectJob(event.detail));
   el('refreshBtn').addEventListener('click', refresh);
   refresh();
   setInterval(() => {if (!busy && !document.hidden) refresh();}, 5000);

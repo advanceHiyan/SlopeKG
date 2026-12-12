@@ -50,4 +50,5 @@ __pycache__/
 # Local source identity registry travels with original data, never publish it.
 /data/source_catalog.sqlite3*
 /config/source-processing.json
+/config/model-settings.json
 /retired-code/

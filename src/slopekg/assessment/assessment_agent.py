@@ -470,7 +470,9 @@ def run_assessment(paths, packet, *, question="", previous_result=None, profile=
     dump(workspace / "packet.json", packet)
     if question:
         dump(control / "tool-state.json", {"rules": {}, "evidence": {}, "calculations": previous_calculations, "submissions": 0})
-    profile = profile or ModelProfile.load(paths.root / "config/models/deepseek-knowledge.json")
+    from ..models.settings import resolve, compatible
+    profile = profile or resolve(paths.root, 'assessment')
+    if not compatible(profile, 'assessment'): raise ValueError('规则辅助研判需要支持工具调用的 LLM')
     prompt = ("请完成本案规则辅助研判。先查询规则和证据目录，逐页读取全部分配证据；选择并完整读取所引用规则。"
               "适用时调用冻结计算请求，然后 submit_assessment。所有输出为待复核候选。")
     if question:
@@ -510,6 +512,7 @@ def run_assessment(paths, packet, *, question="", previous_result=None, profile=
         spec = {"workspace": str(workspace), "control_dir": str(control), "dsh_home": str(control / "dsh-home"),
                 "user_home": str(control / "user-home"), "modules": str(modules), "model": profile.model,
                 "max_tokens": profile.max_output_tokens, "reasoning_effort": reasoning_effort,
+                "context_window":profile.context_window,
                 "system_prompt": system_prompt, "task_prompt": prompt, "session_id": run_id,
                 "timeout_seconds": timeout_seconds, "preflight_only": preflight_only,
                 "assessment_python": sys.executable, "assessment_tool_script": str(Path(__file__).resolve()),

@@ -209,6 +209,11 @@ class RuleExtractionPipeline:
         llm_cache_path = self.paths.rules_dir / "llm_cache.json"
         llm_cache = read_json(llm_cache_path, {})
         if use_llm:
+            from ..models.settings import resolve
+            from ..models.model_client import CompatibleVisionClient
+            selected_profile = resolve(self.paths.root, 'rules')
+            configured_client = CompatibleVisionClient(selected_profile, self.paths.root)
+            llm_model = selected_profile.model
             primary_docs = [row for row in documents if row.get("priority") == "primary"]
             for index, document in enumerate(primary_docs, start=1):
                 samples = [row for row in page_rows if row["document_id"] == document["id"] and row.get("text")]
@@ -219,13 +224,13 @@ class RuleExtractionPipeline:
                     "semantic",
                     f"正在结构化 {document['code']} 的规则、公式和阈值表",
                 )
-                cache_key = semantic_cache_key(document, samples, llm_model)
+                cache_key = semantic_cache_key(document, samples, json.dumps(selected_profile.identity(), sort_keys=True))
                 cached_result = llm_cache.get(cache_key)
                 if isinstance(cached_result, dict) and isinstance(cached_result.get("payload"), dict):
                     payload = cached_result["payload"]
                     metadata = {**cached_result.get("metadata", {}), "cache_hit": True}
                 else:
-                    payload, metadata = extract_with_llm(document, samples, model=llm_model)
+                    payload, metadata = extract_with_llm(document, samples, model=llm_model, client=configured_client)
                     metadata = {**metadata, "cache_hit": False}
                     llm_cache[cache_key] = {"payload": payload, "metadata": metadata}
                     write_json(llm_cache_path, llm_cache)
@@ -297,7 +302,8 @@ class RuleExtractionPipeline:
             "publication_status": library["publication_status"],
             "execution_enabled": False,
             "stats": library["stats"],
-            "llm": {**llm_status(), "enabled": use_llm, "model": llm_model, "runs": llm_runs},
+            "llm": {**(selected_profile.identity() if use_llm else {}),
+                    "enabled": use_llm, "model": llm_model, "runs": llm_runs},
             "quality": rule_quality_report(library),
             "outputs": {
                 "library": str(self.paths.rules_json.relative_to(self.paths.root)),
@@ -601,14 +607,17 @@ def extract_with_llm(
     pages: list[dict[str, Any]],
     *,
     model: str,
+    client=None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     source = "\n\n".join(f"[PDF第{row['page']}页]\n{row['text']}" for row in pages)
     prompt = (
         f"文档：{document['code']} {document['title']}\n"
         f"来源类型：{document['source_type']}\n"
         f"主题：{json.dumps(document.get('topics', []), ensure_ascii=False)}\n\n"
-        f"页面原文：\n{source[:120000]}"
+        f"页面原文：\n{source}"
     )
+    if client is not None:
+        return client.complete(system=RULE_SYSTEM_PROMPT, prompt=prompt, images=[])
     return call_deepseek_json(system_prompt=RULE_SYSTEM_PROMPT, user_prompt=prompt, model=model)
 
 
