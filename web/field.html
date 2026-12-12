@@ -94,7 +94,7 @@
             <div id="answer" aria-live="polite" tabindex="-1"></div>
           </section>
           <details class="panel expert"><summary>专业人员入口</summary><p id="reviewState"></p>
-            <a id="toReview" href="./slope-assessment.html">核对资料与规则 →</a>
+            <a id="toReview" href="./slope-assessment.html">查看本边坡研判 →</a>
             <a id="toLibrary" href="./slope-library.html">查看档案与现场记录 →</a>
           </details>
         </div>
@@ -122,12 +122,13 @@
       </div>
       <p>现场记录只保存到本项目。不会自动通知他人，紧急情况请直接联系现场负责人。</p>
       <p class="error" id="formError" role="alert" hidden></p>
+      <button class="outline" type="button" id="refreshNotes" hidden>保留填写内容并刷新记录</button>
       <button class="primary" id="save">保存现场记录</button>
     </form>
   </dialog>
   <script src="./api.js?v=20261028"></script>
   <script src="./field-lookup.js"></script>
   <script src="./field-map.js"></script>
-  <script src="./field.js"></script>
+  <script src="./field.js?v=20261213"></script>
 </body>
 </html>

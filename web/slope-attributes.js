@@ -11,28 +11,52 @@
     const refs = source.references || [{physical_page:source.physical_page,quote:source.quote}];
     return `<strong>归档资料原文</strong>${refs.map(r=>`<blockquote>第 ${esc(r.physical_page)} 页：${esc(r.quote)}</blockquote>`).join('')}${pdfURL?`<a href="${esc(pdfURL)}#page=${Number(refs[0]?.physical_page)||1}" target="_blank" rel="noopener">打开原件 ↗</a>`:''}`;
   }
-  async function mount(host, slope) {
-    let data, contract, editing = null, saving = false;
+  async function mount(host, slope, batchLink) {
+    let data, contract, editing = null, saving = false, loading = false;
     host.className = 'attribute-panel'; host.id = 'attributes';
     const error = message => {const el=host.querySelector('[data-attribute-message]'); if(el){el.textContent=message;el.className='attribute-error';}};
     const sourceURL = source => data.sources.find(s=>s.binding_id===source.binding_id)?.pdf_url || '';
-    async function load(message = '', preserveDraft = false) {
-      const draft = preserveDraft && editing ? host.querySelector('[data-attribute-form]') : null, previousEditing = editing;
-      const reportDrafts = preserveDraft ? [...host.querySelectorAll('[data-report-form]')] : [];
-      const [view, dictionary] = await Promise.all([getJson(endpoint+'?'+new URLSearchParams({slope_id:slope.id})), contract ? Promise.resolve(null) : getJson('/api/attribute-dictionary')]);
-      if (!host.isConnected) return;
-      data=view;contract=contract || dictionary.compiled_contract;
-      if (!contract?.fields) throw new Error('属性字典尚未提供通用采集契约，请刷新服务后重试。');
+    async function load() {
+      if(loading || saving)return;
+      loading=true;
+      try {
+        const [view, dictionary] = await Promise.all([getJson(endpoint+'?'+new URLSearchParams({slope_id:slope.id})), contract ? Promise.resolve(null) : getJson('/api/attribute-dictionary')]);
+        if (!host.isConnected) return;
+        contract=contract || dictionary.compiled_contract;
+        if (!contract?.fields) throw new Error('属性字典尚未提供通用采集契约，请刷新服务后重试。');
+        applyView(view);
+      } finally {loading=false;}
+    }
+    function applyView(view, savedForm=null, message='') {
+      if(view.slope_id && view.slope_id!==slope.id)throw new Error('收到的档案与当前边坡不符，请重新读取。');
+      // Reuse live forms so a successful save only clears the submitted draft.
+      const draft=host.querySelector('[data-attribute-form]'), previous=editing;
+      const reports=[...host.querySelectorAll('[data-report-form]')].filter(form=>form!==savedForm);
+      const keepAttribute=draft && draft!==savedForm;
+      if (keepAttribute || reports.length) message+=(savedForm?'其余草稿已保留。':'已刷新并保留草稿，请核对后再保存。');
+      data=view;
       render(message);
-      if (draft) {const editor=host.querySelector('[data-attribute-editor]');editor.hidden=false;editor.append(draft);editing=previousEditing;}
-      for (const form of reportDrafts) {
+      if(keepAttribute){
+        const editor=host.querySelector('[data-attribute-editor]');
+        editor.hidden=false;editor.append(draft);editing=previous;
+        if (previous.record && !data.records.some(r=>r.record_id===previous.record.record_id && r.revision===previous.record.revision)) {
+          draft.querySelector('[type=submit]').disabled=true;
+          draft.querySelector('[data-form-error]').textContent='原属性已变化。请复制所需内容，取消编辑后重新核对。';
+        }
+      }
+      for (const form of reports) {
         const id=form.dataset.reportForm, row=data.records.find(r=>r.record_id===id);
         const target=[...host.querySelectorAll('[data-report-host]')].find(el=>el.dataset.reportHost===id);
-        if(!target)continue;
-        form.elements.confirmed.checked=false;target.append(form);
-        if(row.revision!==Number(form.dataset.recordRevision)) {form.querySelector('[type=submit]').disabled=true;form.querySelector('[data-form-error]').textContent='该属性已有新版本。草稿保留，请重新打开记录并对照新版本填写。';}
+        const stale=!target || row?.revision!==Number(form.dataset.recordRevision) ||
+          (row.review_revision || 0)!==Number(form.dataset.reviewRevision);
+        if(!savedForm || stale)form.elements.confirmed.checked=false;
+        if(stale){
+          form.querySelector('[type=submit]').disabled=true;
+          form.querySelector('[data-form-error]').textContent='原上报已变化或已处理。草稿仅供复制，请关闭后重新核对。';
+        } else if(!savedForm)form.querySelector('[data-form-error]').textContent='';
+        (target || host).append(form);
+        if(target)target.closest('[data-reports]').open=true;
       }
-      if(draft||reportDrafts.length)error('已刷新并保留草稿。请确认内容后保存。');
     }
     const specFor = row => contract.fields.find(f=>f.code===row.field_code);
     const fieldLabel = row => specFor(row)?.label_path || specFor(row)?.label || row.field_label || row.field_code;
@@ -98,9 +122,9 @@
       const adopted=data.adopted_records;
       const reports=data.records.filter(isReport);
       const archived=data.records.filter(r=>r.status!=='adopted'&&!isReport(r));
-      const target='./library-batch.html?'+new URLSearchParams({slope_id:slope.id,view:'add'});
+      const target=batchLink ? batchLink(slope.id,'add') : './library-batch.html?'+new URLSearchParams({slope_id:slope.id,view:'add'});
       host.innerHTML=`<div class="attribute-toolbar"><h3>档案属性</h3>
-        ${data.sources.length?`<a class="button secondary" href="${esc(target)}">补充资料</a>`:''}
+        ${data.sources.length?`<a class="button secondary" data-batch-view="add" ${target?`href="${esc(target)}"`:'aria-disabled="true"'}>补充资料</a>`:''}
         <button type="button" class="button secondary" data-add-attribute>手动添加属性</button></div>
         <p data-attribute-message role="status">${esc(message)}</p><div data-attribute-editor hidden></div>
         <div data-attribute-group="adopted">${grouped(adopted,renderRecord) || '<p class="attribute-empty">暂未填写属性。已有的原件可在下方查看。</p>'}</div>
@@ -178,14 +202,16 @@
     }
     function reportEditor(id) {
       const row=data.records.find(r=>r.record_id===id),target=[...host.querySelectorAll('[data-report-host]')].find(el=>el.dataset.reportHost===id);
-      target.innerHTML=`<form class="report-form" data-report-form="${esc(id)}" data-record-revision="${row.revision}"><label>处理意见<select name="decision" required><option value="">请选择</option><option value="adopt">加入档案</option><option value="reject">不采用此版本</option></select></label><div class="attribute-grid"><label>处理人<input name="actor" required/></label><label>处理依据<input name="reason" required/></label></div><label class="confirm"><input name="confirmed" type="checkbox" required/>已确认现场记录、部位与日期。</label><button type="submit" class="button secondary">确认处理</button><p data-form-error class="attribute-error" role="alert"></p></form>`;
+      if(target.querySelector('form')){target.querySelector('select').focus();return;}
+      target.innerHTML=`<form class="report-form" data-report-form="${esc(id)}" data-record-revision="${row.revision}" data-review-revision="${row.review_revision || 0}"><label>处理意见<select name="decision" required><option value="">请选择</option><option value="adopt">加入档案</option><option value="reject">不采用此版本</option></select></label><div class="attribute-grid"><label>处理人<input name="actor" required/></label><label>处理依据<input name="reason" required/></label></div><label class="confirm"><input name="confirmed" type="checkbox" required/>已确认现场记录、部位与日期。</label><button type="submit" class="button secondary">确认处理</button> <button type="button" class="button secondary" data-cancel-report>取消处理</button><p data-form-error class="attribute-error" role="alert"></p></form>`;
     }
     host.addEventListener('input',event=>{if(event.target.name==='physical_page')openOriginal();});
     host.addEventListener('change',event=>{if(event.target.name==='source_kind')switchSource();if(event.target.name==='field_code')switchField();if(['binding_id','physical_page'].includes(event.target.name))openOriginal();});
     host.addEventListener('click',event=>{
       if(saving)return;
       if(event.target.closest('[data-add-attribute]'))openEditor();
-      if(event.target.closest('[data-reload-attributes]'))load('',true).catch(e=>error(e.message));
+      if(event.target.closest('[data-reload-attributes]'))load().catch(e=>error(e.message));
+      if(event.target.closest('[data-cancel-report]'))event.target.closest('form').remove();
       if(event.target.closest('[data-cancel-attribute]')){const editor=host.querySelector('[data-attribute-editor]');editor.hidden=true;editor.replaceChildren();editing=null;}
       const edit=event.target.closest('[data-edit-record]'),review=event.target.closest('[data-handle-report]');
       if(edit)openEditor(data.records.find(r=>r.record_id===edit.dataset.editRecord));
@@ -193,7 +219,7 @@
     });
     host.addEventListener('submit',async event=>{
       const form=event.target;if(!form.matches('[data-attribute-form],[data-report-form]'))return;
-      event.preventDefault();if(saving||!form.reportValidity())return;
+      event.preventDefault();if(saving||loading||form.querySelector('[type=submit]').disabled||!form.reportValidity())return;
       const values=new FormData(form),body={slope_id:slope.id,version:data.version,actor:values.get('actor'),reason:values.get('reason')};
       const button=form.querySelector('[type=submit]');saving=true;button.disabled=true;form.querySelector('[data-form-error]').textContent='';
       try {
@@ -217,8 +243,7 @@
         }
         const saved=await requestJson(endpoint,{method:'POST',body});
         if(!host.isConnected)return;
-        data=saved;
-        render(body.decision==='reject'?'记录已保留，未加入档案。':'已保存到档案。');
+        applyView(saved,form,body.decision==='reject'?'记录已保留，未加入档案。':'已保存到档案。');
         host.scrollIntoView({block:'nearest'});
         document.dispatchEvent(new CustomEvent('attributes-changed'));
       } catch(e) {if(!form.isConnected){error(e.message);return;}

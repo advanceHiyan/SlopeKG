@@ -187,6 +187,7 @@ test('a filed slope with several related objects has one dossier and one report 
   const snapshot={id:'snap',name:'工程资料.pdf',facts:4,recognized_slopes:1,linked_slopes:1,
     slope_groups:[{id:'a',label:'边坡 A',member_ids:['a','wall'],slope_id:'s1',adopted_fields:3}]};
   const {w,$}=await page(t,'slope-library','?snapshot_id=snap&hybrid_case=study',async u=>{
+    if(u.pathname.endsWith('/hybrid-case'))return {case:{case_id:'study',slope_id:'s1'}};
     if(u.searchParams.get('snapshot_id'))return {document:snapshot,
       sources:['a','wall'].map(id=>({id,label:id,slope_id:'s1',identity_ready:true,history:[],versions:[]}))};
     return {slopes:[{id:'s1',name:'边坡 A'}],snapshots:[snapshot]};
@@ -229,7 +230,7 @@ test('the saved dossier provides both a field view and professional assessment h
   assert.match($('#detail a[href*="library-batch"]').textContent,/整表修改属性/);
   assert.equal(new URL($('#detail a[href*="library-batch"]').href).searchParams.get('slope_id'),'s2');
   assert.ok($('#attributes[data-attribute-panel]'));
-  assert.equal($('#assessmentContinuation a').getAttribute('href'),'./slope-assessment.html?slope_id=s2&suggest=1');
+  assert.equal($('#assessmentContinuation a').getAttribute('href'),'./slope-assessment.html?slope_id=s2&suggest=1&history=latest');
 });
 
 test('a legacy dossier awaiting identity confirmation does not point to an unavailable field record',async t=>{

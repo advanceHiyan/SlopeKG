@@ -17,7 +17,7 @@
   const assessment = '/api/slope-assessment/';
   const notesApi = '/api/slope-library/field-notes?' + target;
   let places = [], results = [], entries = [], notes, busy = false;
-  let generation = 0;
+  let generation = 0, retryFrom = null;
   function extraName(p) {
     if (!p.range) return '';
     const extra=p.name.replace(p.route,'').replace(/K\d+\+\d+(?:\.\d+)?/gi,'')
@@ -29,8 +29,13 @@
     '<span class="range">' + esc(p.range || p.name) + '</span>' +
     '<span class="side">' + esc(p.side || '侧别未注明') + '</span>' +
     (extraName(p) ? '<span class="secondary">' + esc(extraName(p)) + '</span>' : '');
-  function retry(message) {
-    return '<p role="alert">' + esc(message) + '</p><button class="outline" data-refresh>重新读取</button>';
+  function retry(message, identityChanged=false) {
+    const retain = retryFrom && !identityChanged;
+    return '<p role="alert">' + esc(message) + '</p><button class="outline" ' +
+      (retain ? 'data-refresh-records' : 'data-refresh') + '>重新读取</button>';
+  }
+  function samePlace(data) {
+    return data?.slope_id === id && data.identity_revision === places.find(p => p.id === id)?.revision;
   }
   function list() {
     const q = $('q').value.trim();
@@ -155,6 +160,7 @@
   function showNotes(data) {
     notes = data;
     $('report').disabled = false;
+    $('report').textContent = retryFrom ? '继续填写现场记录' : '＋ 记下新情况';
     const names = {pending:'已上报，待处理', adopted:'已入档', rejected:'仅保留上报'};
     const latest = data.records[0];
     $('latest').hidden = !latest;
@@ -164,11 +170,21 @@
     $('notes').innerHTML = items.length ? items[0] + (items.length > 1 ?
       '<details><summary>再看 ' + (items.length - 1) + ' 条现场记录</summary>' + items.slice(1).join('') + '</details>' : '') :
       '<p>还没有现场记录。看到新情况可以在这里记下来。</p>';
+    if (retryFrom) {
+      const matchesDraft = data.records.some(row => ['part','description','observed_at'].every(key =>
+        row[key] === form.elements[key].value.trim()));
+      const message = matchesDraft ? '已有相同日期、位置和描述的记录，请核对，避免重复保存。' :
+        '已刷新，填写内容仍在本页。请核对已有记录后再继续填写。';
+      $('notes').insertAdjacentHTML('afterbegin', '<p role="status" data-draft-status>' + message + '</p>');
+    }
   }
   async function readReview() {
     const history = await request(assessment + 'hybrid-history?' + target);
     const last = history.cases[0];
-    return last ? await request(assessment + 'hybrid-case?' + new URLSearchParams({case_id:last.case_id})) : null;
+    if (!last) return null;
+    const data = await request(assessment + 'hybrid-case?' + new URLSearchParams({case_id:last.case_id}));
+    if (data.case?.case_id !== last.case_id || data.case.slope_id !== id) throw Error('研判记录与本边坡不符');
+    return data;
   }
   function load() {
     const turn = ++generation;
@@ -176,6 +192,7 @@
     entries = [];
     $('latest').hidden = true;
     $('report').disabled = true;
+    $('toReview').textContent = '查看本边坡研判 →';
     $('questions').hidden = true;
     $('answer').replaceChildren();
     $('question').value = '';
@@ -183,9 +200,14 @@
     function paint(promise, render, key, msg) {
       promise.then(data => {
         if (turn !== generation) return;
-        if (data?.slope_id && (data.slope_id !== id ||
-            data.identity_revision !== places.find(p => p.id === id)?.revision)) {
-          $(key).innerHTML = retry('边坡信息有变化，请重新读取并确认位置。');
+        if (key !== 'reviewState' && !samePlace(data)) {
+          $(key).innerHTML = retry('边坡信息有变化，请重新读取并确认位置。', true);
+          if (key === 'notes' && retryFrom) {
+            const fields = form.elements;
+            const draft = [fields.observed_at.value, fields.part.value, fields.description.value, fields.observer.value];
+            $('notes').insertAdjacentHTML('beforeend', '<details><summary>重新读取前，请复制原位置的填写内容</summary><p>' +
+              draft.map(esc).join('<br>') + '</p></details>');
+          }
           return;
         }
         render(data);
@@ -194,7 +216,10 @@
     }
     paint(request(notesApi), showNotes, 'notes', '现场记录暂时读不到，请刷新后再登记。');
     paint(request(assessment + 'library-sources?view=field&' + target), showHistory, 'history', '历史报告暂时读不到。');
-    paint(readReview(), data => { $('reviewState').textContent = reviewState(data); }, 'reviewState', '研判进度暂时读不到。');
+    paint(readReview(), data => {
+      $('reviewState').textContent = reviewState(data);
+      $('toReview').textContent = data ? '查看最近一次研判 →' : '核对资料与规则 →';
+    }, 'reviewState', '研判进度暂时读不到。');
   }
   function initDetail(p) {
     $('lookup').hidden = true;
@@ -203,7 +228,7 @@
     $('location').innerHTML = '<h1>' + address(p) + '</h1>';
     $('where').textContent = title(p);
     document.title = title(p) + ' · 查边坡';
-    $('toReview').href = $('reviewLink').href = './slope-assessment.html?' + target + '&suggest=1';
+    $('toReview').href = $('reviewLink').href = './slope-assessment.html?' + target + '&suggest=1&history=latest';
     $('toLibrary').href = $('libraryLink').href = './slope-library.html?' + target + '#attributes';
     $('refresh').onclick = load;
     load();
@@ -213,10 +238,28 @@
   $('report').onclick = () => {
     const now = new Date();
     const today = new Date(now.getTime()-now.getTimezoneOffset()*60000).toISOString().slice(0,10);
-    form.reset();
-    form.elements.observed_at.value = form.elements.observed_at.max = today;
-    $('formError').hidden = true;
+    form.elements.observed_at.max = today;
+    // Keep a failed entry only in this page's form. A new notes read must pass
+    // the same slope and identity revision checks before another submission.
+    if (!retryFrom) {
+      form.reset();
+      form.elements.observed_at.value = today;
+      $('formError').hidden = true;
+    } else if (retryFrom !== generation) {
+      retryFrom = null;
+      $('report').textContent = '＋ 记下新情况';
+      $('notes').querySelector('[data-draft-status]')?.remove();
+      $('formError').textContent = '已恢复填写内容。请确认未重复登记后再保存。';
+    }
+    $('refreshNotes').hidden = !retryFrom;
+    $('save').disabled = !!retryFrom;
     dialog.showModal();
+  };
+  $('refreshNotes').onclick = () => {
+    if (busy || !retryFrom) return;
+    dialog.close();
+    load();
+    $('reports').scrollIntoView({block:'nearest'});
   };
   $('phenomena').onclick = e => {
     if (e.target.tagName !== 'BUTTON') return;
@@ -226,7 +269,7 @@
   dialog.oncancel = e => { if (busy) e.preventDefault(); };
   form.onsubmit = async e => {
     e.preventDefault();
-    if (busy || !notes) return;
+    if (busy || !notes || retryFrom) return;
     const inputs = Object.fromEntries(new FormData(form));
     const error = $('formError');
     error.hidden = false;
@@ -240,19 +283,25 @@
     $('save').textContent = '正在保存…';
     try {
       const data = await request(notesApi, {method:'POST', body:{...inputs, version:notes.version},timeoutMs:30000});
+      if (!samePlace(data)) throw Error('现场记录回执与当前边坡不一致');
       showNotes(data);
       $('notes').insertAdjacentHTML('afterbegin','<p class="success">已保存到项目，未对外发送。</p>');
       dialog.close();
       $('reports').scrollIntoView({block:'nearest'});
     } catch (err) {
       error.hidden = false;
-      error.textContent = err.status === 409 ? '资料已更新。请先取消并刷新记录，核对后再登记。' :
-        err.status === 400 && err.payload?.error ? err.payload.error :
-        '未能确认保存结果，请先返回刷新记录，避免重复登记。';
+      error.textContent = err.status === 409 ? '资料已更新，本次未保存。请刷新记录后再核对。' :
+        err.status === 400 ? err.payload?.error || '请检查填写内容。' :
+        '未能确认保存结果，请先刷新记录，避免重复登记。';
+      if (err.status !== 400) {
+        retryFrom = generation;
+        $('refreshNotes').hidden = false;
+      }
     } finally {
       busy = false;
       $('save').textContent = '保存现场记录';
       for (const el of dialog.querySelectorAll('button, input, textarea')) el.disabled = false;
+      $('save').disabled = !!retryFrom;
     }
   };
   document.addEventListener('click', e => {
@@ -261,6 +310,7 @@
     if (!b) return;
     if (b.hasAttribute('data-close') && !busy) b.closest('dialog').close();
     if (b.hasAttribute('data-refresh')) location.reload();
+    if (b.hasAttribute('data-refresh-records')) load();
     if (b.hasAttribute('data-route')) { $('q').value = b.dataset.route; list(); }
     if (b.dataset.page != null && entries[b.dataset.page]) showPage(entries[b.dataset.page]);
     if (b.dataset.topic) {

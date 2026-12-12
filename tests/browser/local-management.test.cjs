@@ -479,7 +479,7 @@ test('source navigation keeps all slopes visible after saving one and restores t
   p.doc.querySelector('[data-case="b1"]').click();
   assert.equal(p.doc.querySelector('#caseSelect').value,'b1');
   assert.equal(new URL(p.w.location.href).searchParams.get('case'),'b1');
-  assert.match(p.doc.querySelector('.case-status').textContent,/待建档/);
+  assert.match(p.doc.querySelector('.case-status').textContent,/待核对归属/);
   p.doc.querySelector('#caseSelect').value='b7';p.doc.querySelector('#caseSelect').dispatchEvent(new p.w.Event('change',{bubbles:true}));
   assert.match(p.doc.querySelector('.case-navigation').textContent,/第 8 \/ 8 项/);
   assert.equal([...p.doc.querySelectorAll('[data-case]')].at(-1).disabled,true);

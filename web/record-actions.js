@@ -16,6 +16,7 @@
     const sourceNames = x.source_names || [];
     const caption = [x.category_label, x.test_label].filter(Boolean).join(' · ');
     const status = states[x.status] || x.status;
+    const removal = x.target.kind === 'assessment' ? '删除评估记录' : '删除';
     const meta = [x.created_at ? '创建于 '+dateText(x.created_at) : '', x.version_label].filter(Boolean).join(' · ');
     return `<article class="record-row ${selected ? 'record-selected' : ''}"><div class="record-description"><div class="record-title"><strong>${esc(title)}</strong>${status?`<span class="record-status ${x.tone==='error'?'record-error':''}">${esc(status)}</span>`:''}</div>
       ${caption?`<small class="record-category">${esc(caption)}</small>`:''}
@@ -27,7 +28,7 @@
       ${x.result_summary&&x.result_summary!=='尚未形成确定等级'?`<p class="record-result-summary">${esc(x.result_summary.length>80?x.result_summary.slice(0,80)+'…':x.result_summary)}</p>`:''}
       ${(x.errors||[]).length?`<p role="alert">${esc(x.errors.map(e=>typeof e==='string'?e:e.reason||e.message||'任务执行出错').join('；'))}</p>`:''}
       <details class="record-meta"><summary>记录详情</summary>${x.issue?`<p>${esc(x.issue)}</p>`:''}${x.result_summary?`<p>${esc(x.result_summary)}</p>`:''}${x.next_action?`<p>下一步：${esc(x.next_action)}</p>`:''}${sourceNames.length>1?`<ul>${sourceNames.map(s=>`<li>${esc(s)}</li>`).join('')}</ul>`:''}<small>记录编号：${esc(x.target.id)}</small></details></div>
-      <div class="record-buttons">${x.target.kind==='task'&&x.target.route!=='agent'?`<button data-view-index="${i}">查看结果</button>`:x.target.kind==='assessment_run'&&!x.parent_url?`<button data-info-index="${i}">查看执行信息</button>`:`<a href="${esc(window.SlopeKGNav?.withReturn(x.parent_url||x.url)||x.parent_url||x.url)}">${esc(x.view_label||'查看')}</a>`}<button data-delete-index="${i}" aria-label="删除 ${esc(title)}">删除…</button></div></article>`;
+      <div class="record-buttons">${x.target.kind==='task'&&x.target.route!=='agent'?`<button data-view-index="${i}">查看结果</button>`:x.target.kind==='assessment_run'&&!x.parent_url?`<button data-info-index="${i}">查看执行信息</button>`:`<a href="${esc(window.SlopeKGNav?.withReturn(x.parent_url||x.url)||x.parent_url||x.url)}">${esc(x.view_label||'查看')}</a>`}<button data-delete-index="${i}" aria-label="${removal} ${esc(title)}">${removal}…</button></div></article>`;
   }
   function renderRecords(host, items, pending, selected) {
     items=items.filter(x=>!removed.has(targetKey(x.target)));
@@ -53,7 +54,10 @@
       view.page=Math.min(view.page,Math.max(0,Math.ceil(matches.length/pageSize)-1));
       const visible=matches.slice(view.page*pageSize,(view.page+1)*pageSize);
       tools.querySelector('[data-record-count]').textContent=`${matches.length} 条记录`;
-      const summary=host.querySelector(':scope > summary');if(!summary.dataset.title)summary.dataset.title=summary.textContent;summary.textContent=summary.dataset.title+`（${items.length}）`;
+      const summary=host.querySelector(':scope > summary');
+      if(!summary.dataset.title)summary.dataset.title=summary.textContent;
+      const logs = filter ? items.filter(x => x.category === 'execution').length : 0;
+      summary.textContent=summary.dataset.title+(logs ? `（${items.length - logs} 条评估，${logs} 条执行记录）` : `（${items.length}）`);
       body.innerHTML=pending.map((p,i)=>`<div class="record-row" role="alert"><div><strong>删除未完成 · ${esc(p.label||'待清理记录')}</strong>${window.SlopeKGDeletion.failureHTML(p)}</div><button data-retry-index="${i}">重试清理</button></div>`).join('')+
         (visible.map((x,i)=>rowHTML(x,i,selected(x))).join('')||'<p class="record-empty">'+(items.length?'此分类下没有符合条件的记录。':'暂无记录。')+'</p>')+
         (matches.length>pageSize?`<nav class="record-pagination" aria-label="记录分页"><button data-record-page="${view.page-1}" ${view.page?'':'disabled'}>上一页</button><span>第 ${view.page+1} / ${Math.ceil(matches.length/pageSize)} 页</span><button data-record-page="${view.page+1}" ${(view.page+1)*pageSize>=matches.length?'disabled':''}>下一页</button></nav>`:'');

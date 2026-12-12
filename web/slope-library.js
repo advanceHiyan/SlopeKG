@@ -44,11 +44,23 @@
     const id=q.get('hybrid_case');if(!id)return;
     try{
       const data=await getJson('/api/slope-assessment/hybrid-case?'+new URLSearchParams({case_id:id}));
-      if(data.case?.case_id!==id||!data.case.slope_id)throw Error('评价来源不匹配');
+      if(data.case?.case_id!==id||!data.case.slope_id||
+          (q.get('slope_id')&&data.case.slope_id!==q.get('slope_id')))throw Error('评价来源不匹配');
       sourceAssessment=data.case;
     }catch(_){sourceAssessmentUnavailable=true;}
   }
+  function checkingSource(slopeId){
+    return q.get('hybrid_case')&&q.get('slope_id')===slopeId&&!sourceAssessment&&!sourceAssessmentUnavailable;
+  }
+  function batchLink(slopeId,view){
+    if(checkingSource(slopeId))return '';
+    const params=new URLSearchParams({slope_id:slopeId});
+    if(view==='add')params.set('view','add');
+    if(sourceAssessment?.slope_id===slopeId)params.set('hybrid_case',sourceAssessment.case_id);
+    return './library-batch.html?'+params;
+  }
   function assessmentLinks(slope){
+    if(checkingSource(slope.id))return '<p role="status">正在核对来源评价，稍后可打开整表或返回原评价。</p>';
     const params=new URLSearchParams({slope_id:slope.id});
     if(sourceAssessment?.slope_id===slope.id){
       params.set('hybrid_case',sourceAssessment.case_id);
@@ -57,12 +69,24 @@
       return `<nav class="action-row" aria-label="补证后继续评价"><a class="button secondary" data-return-assessment href="${esc(original)}">返回原评价</a><a class="button" data-revise-assessment href="./slope-assessment.html?${esc(params)}">用新增证据建立新评价</a></nav><p class="small muted">补充档案后可重新选择证据。原评价和结果保留。</p>`;
     }
     if (slope.identity_status === 'confirmed') params.set('suggest','1');
+    params.set('history','latest');
     return `${sourceAssessmentUnavailable?'<p class="library-warning">来源评价暂不可用，可从本边坡的研判历史重新查找。</p>':''}<p><a href="./slope-assessment.html?${esc(params)}">查看本边坡的研判与历史</a></p>`;
   }
   function refreshAssessmentLinks(){
     const host=$('assessmentContinuation'),slope=current?.slope;
     // Only update the navigation: remounting the detail would discard attribute edits.
-    if(host&&slope&&host.dataset.slopeId===slope.id)host.innerHTML=assessmentLinks(slope);
+    if(sourceAssessment)for(const link of $('detail').querySelectorAll('[data-dossier]')){
+      const url=new URL(link.href);
+      if(url.searchParams.get('slope_id')!==sourceAssessment.slope_id)continue;
+      url.searchParams.set('hybrid_case',sourceAssessment.case_id);
+      link.href=url.href;
+    }
+    if(!host||!slope||host.dataset.slopeId!==slope.id)return;
+    host.innerHTML=assessmentLinks(slope);
+    for(const link of $('detail').querySelectorAll('[data-batch-view]')){
+      link.href=batchLink(slope.id,link.dataset.batchView);
+      link.removeAttribute('aria-disabled');
+    }
   }
   function station(v){if(v===undefined||v===null||v==='')return '';const n=Number(v),text=String(v);if(!Number.isFinite(n)||n<0||text.includes('e'))return text;const whole=Math.trunc(n),fraction=text.includes('.')?'.'+text.split('.')[1]:'';return `K${Math.floor(whole/1000)}+${String(whole%1000).padStart(3,'0')}${fraction}`;}
   function stationMeters(v){const match=/^K(\d+)\+(\d{1,3}(?:\.\d+)?)$/i.exec(v);return match?String(Number(match[1])*1000+Number(match[2])):v;}
@@ -83,7 +107,7 @@
   function dossierLink(id,documentId,caseId){
     const params=new URLSearchParams({slope_id:id});
     if(documentId&&caseId){params.set('snapshot',documentId);params.set('case',caseId);}
-    if(q.get('hybrid_case'))params.set('hybrid_case',q.get('hybrid_case'));
+    if(sourceAssessment?.slope_id===id)params.set('hybrid_case',sourceAssessment.case_id);
     return `<a class="button" data-dossier href="?${esc(params.toString())}">查看档案 →</a>`;
   }
   function renderList(){
@@ -225,7 +249,16 @@
     let html=`<header class="library-detail-heading"><h2>${esc(slope?.name||doc?.name||current.sources[0]?.label||'识别资料')}</h2><span class="library-badge">${esc(slope?(statusNames[slope.identity_status]||'边坡信息待确认'):'识别资料')}</span></header>`;
     if(doc)html+=`<p class="small">识别执行：${esc(recognitionStates[doc.recognition_status]||doc.recognition_status||'未记录')} · ${doc.facts} 条识别值${doc.facts?'':'（仅保存原件，没有可核对的属性）'}</p>`;
     if(slope)html+=`<section class="identity-box archive-id"><div class="identity-title"><strong>位置</strong><div class="action-row">${fieldLink(slope.id)}<button id="editIdentity" class="button secondary">编辑边坡信息</button></div></div>${attributesHTML(identity?.attributes,true)}<details><summary>位置记录与管理</summary><button data-delete-slope="${esc(slope.id)}" class="library-text-action">删除边坡…</button><p class="small muted">系统编号：<code>${esc(slope.id)}</code></p>${(identity?.history||[]).map(h=>`<p>${esc(date(h.at))} · ${esc(h.actor)}：${esc(h.reason)}</p>`).join('')||'<p>暂无修改记录。</p>'}</details></section>`;
-    if(slope)html+=`${q.get('snapshot')?`<p><a href="?${new URLSearchParams({snapshot_id:q.get('snapshot'),case:activeCase,...(q.get('hybrid_case')?{hybrid_case:q.get('hybrid_case')}:{})})}">← 返回识别资料</a></p>`:''}<div class="action-row"><a class="button" href="./library-batch.html?slope_id=${encodeURIComponent(slope.id)}">整表修改属性</a><div id="assessmentContinuation" data-slope-id="${esc(slope.id)}">${assessmentLinks(slope)}</div></div><section id="attributes" data-attribute-panel></section>`;
+    if(slope){
+      if(q.get('snapshot')){
+        const back=new URLSearchParams({snapshot_id:q.get('snapshot'),case:activeCase});
+        if(sourceAssessment?.slope_id===slope.id)back.set('hybrid_case',sourceAssessment.case_id);
+        html+=`<p><a href="?${esc(back)}">← 返回识别资料</a></p>`;
+      }
+      const edit=batchLink(slope.id);
+      html+=`<div class="action-row"><a class="button" data-batch-view="edit" ${edit?`href="${esc(edit)}"`:'aria-disabled="true"'}>整表修改属性</a>
+        <div id="assessmentContinuation" data-slope-id="${esc(slope.id)}">${assessmentLinks(slope)}</div></div><section id="attributes" data-attribute-panel></section>`;
+    }
     if(current.legacy_fields?.length)html+=`<p class="small"><a href="./slopes.html?slope_id=${encodeURIComponent(slope.id)}">查看旧档案及来源详情 ↗</a> · <a href="./graph.html?slope_id=${encodeURIComponent(slope.id)}">查看关系图谱</a></p>`;
     if(!current.sources.length)html+='<p class="library-warning">还没有关联资料。可先识别 PDF，再将资料关联到此边坡。</p>';
     if(!slope&&!doc?.slope_groups?.length){
@@ -237,7 +270,7 @@
     if(slope&&current.sources.length)html+='</details>';
     $('detail').innerHTML=html;
     if(doc&&$('caseIdentity'))previewCase(current.sources.find(s=>s.id===activeCase));
-    if(slope&&window.SlopeKGAttributes)window.SlopeKGAttributes.mount($('detail').querySelector('[data-attribute-panel]'),slope).then(()=>{if(location.hash==='#attributes')$('attributes')?.scrollIntoView({block:'start'});});
+    if(slope&&window.SlopeKGAttributes)window.SlopeKGAttributes.mount($('detail').querySelector('[data-attribute-panel]'),slope,batchLink).then(()=>{if(location.hash==='#attributes'&&current?.slope?.id===slope.id)$('attributes')?.scrollIntoView({block:'start'});});
   }
   async function select(id,isBinding=false,isDocument=false){
     const n=++generation;
@@ -251,6 +284,7 @@
       current=d;
       const p=new URLSearchParams(q);
       for(const param of ['slope_id','binding_id','snapshot_id'])p.delete(param);
+      if(key==='slope_id'&&id!==q.get('slope_id')&&id!==sourceAssessment?.slope_id)p.delete('hybrid_case');
       p.set(key,id);
       renderDetail();
       if(isDocument){

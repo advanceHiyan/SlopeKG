@@ -1,6 +1,5 @@
 """Small HTTP surface for revisioned rules and source-backed hybrid assessment."""
 from urllib.parse import parse_qs
-import math
 
 from .hybrid_assessment import HybridAssessment, get_job, start_job
 from ..standard_assessment.contract import VersionConflict
@@ -16,7 +15,7 @@ POST = {"/api/rules/entries", "/api/slope-assessment/hybrid-create", "/api/slope
 
 def _trial(paths, body):
     """A rule link must never silently fall back to an unbound method or a newer revision."""
-    from .assessment_calculations import calculate
+    from .assessment_calculations import calculate, prepare_rule_inputs
     from .assessment_rule_library import get_entry
 
     method, inputs = body.get("method_id"), body.get("inputs")
@@ -30,18 +29,7 @@ def _trial(paths, body):
         raise VersionConflict("规则已有新版本，请返回规则库核对后重新试算。")
     if not rule["executable"] or method != rule["method_id"]:
         raise ValueError("该规则的来源、启用状态或计算方法已变化，请返回规则库核对。")
-    fixed = rule.get("method_parameters", {})
-    if not isinstance(inputs, dict) or inputs.keys() & fixed.keys():
-        raise ValueError("请只填写本次测量参数，规则固定项不能更改。")
-    if method == "interval_score":
-        if set(fixed) != {"unit", "bands"} or not fixed["bands"] or not fixed["unit"]:
-            raise ValueError("规则未设置完整的分档与单位，请联系规则维护人。")
-        x = inputs.get("x")
-        if set(inputs) != {"x"} or type(x) not in (float, int) or not math.isfinite(x):
-            raise ValueError("请填写一个有效数值，分档与单位由规则提供。")
-        if fixed["unit"] == "deg" and not 0 <= x <= 90:
-            raise ValueError("坡度应在 0° 到 90° 之间。")
-    result = calculate(method, {**inputs, **fixed})
+    result = calculate(method, prepare_rule_inputs(method, rule.get("method_parameters", {}), inputs))
     return {**result, "rule_id": rid, "rule_revision": revision}
 
 

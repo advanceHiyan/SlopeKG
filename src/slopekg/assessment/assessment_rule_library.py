@@ -185,10 +185,16 @@ def _decorate(paths, record, source_cache=None):
     row["sources"] = verified
     row["source_status"] = "current" if verified and all(s["status"] == "current" for s in verified) else "unavailable"
     row["method_available"] = _method_available(row.get("method_id"))
+    if row.get("kind") == "deterministic" and row.get("mode") == "trial" and row["method_available"]:
+        from .assessment_calculations import validate_rule_parameters
+        try:
+            validate_rule_parameters(row["method_id"], row.get("method_parameters", {}))
+        except ValueError as exc:
+            row["parameter_error"] = str(exc)
     row["executable"] = (row.get("kind") == "deterministic" and row.get("mode") == "trial"
-                         and row["method_available"] and row["source_status"] == "current")
+                         and row["method_available"] and row["source_status"] == "current" and not row.get("parameter_error"))
     row["context_available"] = (row.get("mode") in {"context", "trial"}
-                                and row.get("kind") != "incomplete" and row["source_status"] == "current")
+                                and row.get("kind") != "incomplete" and row["source_status"] == "current" and not row.get("parameter_error"))
     row["expert_approved"] = False
     from .assessment_conditions import get_policy
     row["evaluation_policy"] = get_policy(record)
@@ -308,6 +314,12 @@ def _validate_entry(record):
     for name in ("method_parameters", "context"):
         if not isinstance(record.get(name, {}), dict):
             raise ValueError(name + " must be an object")
+    if record["kind"] == "deterministic" and record["mode"] == "trial":
+        from .assessment_calculations import validate_rule_parameters
+        try:
+            validate_rule_parameters(method, record.get("method_parameters", {}))
+        except ValueError as exc:
+            raise ValueError(f"请核对规则固定参数。{exc}") from exc
     _canonical(record)  # reject NaN/Infinity and non-JSON objects
 
 

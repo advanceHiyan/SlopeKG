@@ -272,6 +272,7 @@ def target_url(target, slope_id=''):
 
 def catalog(paths):
     from .source_state import TABLES, describe
+    from ..assessment.evidence_freshness import EvidenceChecks
     dbs=_tables(paths, set(TABLES)|{'assessment_case','hybrid_case','slope_dossier'}|RESULT_TABLES); lib=dbs.get(DBS[0],{})
     states=describe(lib)
     items=[{'target':x['target'],'label':x['label'],'status':x.get('meta',{}).get('status') or x['run'].get('processing_status','saved'),
@@ -285,7 +286,8 @@ def catalog(paths):
         item['linked_sources']=sum(s['stage']!='draft' for s in sources)
     items += [{'target':ref('source',r['id']),'label':states[r['id']]['name'],'status':states[r['id']]['label']} for r in lib.get('snapshots',[])]
     items += [{'target':ref('slope',r['id']),'label':r['name'],'status':'边坡'} for r in lib.get('slopes',[])]
-    items += assessment_items(dbs)
+    with EvidenceChecks(paths) as checks:
+        items += assessment_items(dbs, checks=checks)
     for row in lib.get('attribute_versions',[]):
         if any(i['target']==ref('attribute',row['record_id']) for i in items):continue
         items.append({'target':ref('attribute',row['record_id']),'label':_payload(row).get('label') or row['record_id'],'status':'属性记录', 'slope_id':row.get('slope_id','')})
@@ -524,6 +526,18 @@ def preview(paths, target):
         for name,row in owned_rows:
             if row['record_id'] in ids:remove(database,name,row)
         remove(database,table,cases[0])
+        if table == 'hybrid_case':
+            case = payload(cases[0])
+            results = [payload(row) for name, row in owned_rows
+                       if name == 'hybrid_result' and row['record_id'] in ids]
+            questions = sum(bool(result.get('question')) for result in results)
+            reviews = sum(name == 'hybrid_review' and row['record_id'] in ids for name, row in owned_rows)
+            if case.get('reason'):
+                plan['effects'].append('本次核对说明：' + case['reason'])
+            plan['effects'].extend([
+                f'本次评价及其关联记录共含 {len(results) - questions} 条结果、{questions} 条追问和 {reviews} 条复核记录。',
+                '边坡档案、已采用属性、识别资料和原始文件均保留。',
+            ])
         # Keep evidence reachable from any surviving record, including shared chains.
         graph=evidence_graph(database)
         owned_refs=set(); survivor_refs=set()

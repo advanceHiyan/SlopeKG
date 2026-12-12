@@ -5,7 +5,10 @@
   const args = new URLSearchParams(location.search);
   const scope = args.get('snapshot_id') ? {snapshot_id:args.get('snapshot_id')} : {slope_id:args.get('slope_id') || ''};
   const endpoint = '/api/slope-library/batch';
-  const back = './slope-library.html?' + new URLSearchParams(scope);
+  // Carry the assessment only on the return link. The batch API remains scoped to the dossier.
+  const backParams = new URLSearchParams(scope);
+  if (scope.slope_id && args.get('hybrid_case')) backParams.set('hybrid_case',args.get('hybrid_case'));
+  const back = './slope-library.html?' + backParams;
   $('return').href = back;
   const single = !!scope.slope_id;
   let data, rows, values, shared, view, busy = false, group = '', field = '', term = '', checked = false, actor = '', reason = '';

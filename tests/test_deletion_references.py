@@ -30,6 +30,28 @@ class ReferenceDeletionTests(unittest.TestCase):
     def target(self, rid='remove'):
         return d.ref('assessment', rid, d.DBS[3] + '|assessment_case')
 
+    def test_hybrid_preview_distinguishes_results_questions_reviews_from_archive(self):
+        file = self.paths.output_dir / d.DBS[1]
+        file.parent.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(file)) as db, db:
+            for table in ('hybrid_case', 'hybrid_result', 'hybrid_review'):
+                db.execute('CREATE TABLE ' + table + '(record_id TEXT PRIMARY KEY, payload TEXT)')
+            for table, rid, value in [
+                ('hybrid_case', 'case-a', {'case_id':'case-a','reason':'核对现场变化'}),
+                ('hybrid_case', 'case-b', {'case_id':'case-b'}),
+                ('hybrid_result','result-a', {'case_id':'case-a'}),
+                ('hybrid_result','question-a', {'case_id':'case-a','question':'依据是什么'}),
+                ('hybrid_review','review-a', {'result_id':'result-a'}),
+                ('hybrid_result','result-b', {'case_id':'case-b'}),
+            ]:
+                db.execute('INSERT INTO ' + table + ' VALUES (?,?)', (rid, json.dumps(value)))
+        preview = d.preview(self.paths, d.ref('assessment','case-a',d.DBS[1] + '|hybrid_case'))
+        report = ''.join(preview['effects'])
+        self.assertIn('核对现场变化', report)
+        self.assertIn('1 条结果、1 条追问和 1 条复核记录', report)
+        self.assertIn('原始文件均保留', report)
+        self.assertEqual(len(preview['rows']), 4)
+
     def test_shared_chain_cycle_and_encoded_references_survive(self):
         file = self.database([
             ('assessment_case', 'remove', {'facts': ['owned', 'shared']}),

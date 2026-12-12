@@ -305,6 +305,7 @@ class SavedSourceIntegrationTests(unittest.TestCase):
         from slopekg.server import SlopeKGHandler
         handler = object.__new__(SlopeKGHandler)
         handler.path = '/api/standard-assessment/prepare'
+        handler.command = 'POST'
         handler.request_origin_allowed = Mock(return_value=True)
         handler.read_json_body = Mock(return_value={'contract_version':CONTRACT_VERSION,'target_ref':'G351-AUTO-038'})
         handler.write_json = Mock()

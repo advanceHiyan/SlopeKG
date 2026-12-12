@@ -103,6 +103,124 @@ function fillScope(ui) {
   ui.set('#haCreateForm [name=actor]', '模拟核对员'); ui.set('#haCreateForm [name=reason]', '核对边坡对象与原页时段'); ui.set('#haCreateForm [name=reviewed]', true);
 }
 
+for (const wrong of ['offline','wrong-id','wrong-slope']) test('切换历史失败回到原记录，选空回本坡草稿 ' + wrong, async t => {
+  const ui = setup(t, 'slope-assessment.html', '?slope_id=s1&history=latest', req => {
+    if (req.operation === 'hybrid-history') return {cases:[{case_id:'c1'}, {case_id:'c2'}]};
+    if (req.operation === 'hybrid-case' && req.query.case_id === 'c2') {
+      if (wrong === 'offline') return {statusCode:503, payload:{error:'断开连接'}};
+      const data = caseData();
+      if (wrong === 'wrong-slope') Object.assign(data.case, {case_id:'c2', slope_id:'s2'});
+      return data;
+    }
+  }, {'slopekg.assessment.draft.v1:s1:new': JSON.stringify({fields:{reason:'未提交的草稿'},version:'v1'})});
+  await waitFor(() => ui.find('#haHistorySelect')?.value === 'c1' && !ui.find('#haSlope').disabled);
+  ui.set('#haHistorySelect','c2');
+  await waitFor(() => ui.find('#haNotice').textContent.includes('仍显示原评价'));
+  assert.equal(ui.find('#haHistorySelect').value, 'c1');
+  assert.equal(new URL(ui.window.location.href).searchParams.get('hybrid_case'),'c1');
+  ui.set('#haHistorySelect','');
+  await waitFor(() => ui.find('#haCreateForm [name=reason]')?.value === '未提交的草稿');
+  assert.equal(ui.find('#haCase').textContent,'');
+  assert.equal(ui.requests.some(r => r.method === 'POST'),false);
+});
+
+test('建案成功、列表刷新失败，保留回执且只启动一次', async t => {
+  let reads = 0;
+  const ui = setup(t, 'slope-assessment.html', '?slope_id=s1', req => {
+    if (req.operation === 'hybrid-history' && ++reads > 1) return {statusCode:503,payload:{error:'列表异常'}};
+    if (req.operation === 'hybrid-create') return caseData();
+    if (req.operation === 'hybrid-run') return {job_id:'j1'};
+    if (req.operation === 'hybrid-job') return {status:'completed',case_id:'c1'};
+    if (req.operation === 'hybrid-case') return caseData({results:[completed()]});
+  });
+  await waitFor(() => ui.find('#haCreateForm'));
+  ui.set('[name=haEvidence][value=e1]', true); ui.set('[name=haRule][value=r1]', true); fillScope(ui);
+  ui.submit('#haCreateForm');
+  await waitFor(() => ui.find('#haResults .ha-judgment'));
+  assert.match(ui.find('#haHistory').textContent,/暂未更新/);
+  assert.equal(ui.find('#haHistorySelect').value,'c1');
+  assert.deepEqual(ui.requests.filter(r => r.method === 'POST').map(r=>r.operation),['hybrid-create','hybrid-run']);
+});
+
+test('变更的原值要求单独确认，改动过的原文范围不能静默抛弃', async t => {
+  const diff = {record_id:'attr-1',field:'裂缝',previous_value:'旧值',current_value:'新值',reason:'复测'};
+  const ui = setup(t, 'slope-assessment.html', '?slope_id=s1', req => {
+    if (req.operation === 'library-sources') return {...sources,suggestions:{},evidence:[{...evidence, archive_change:diff},
+      {...otherEvidence,attribute_record_id:'attr-1',value:'新值',display_field:'变形情况 / 裂缝'},blockedEvidence]};
+    if (req.operation === 'hybrid-create') return caseData();
+  });
+  await waitFor(() => ui.find('#haCreateForm'));
+  ui.click('[data-view=differences]');
+  assert.equal(ui.document.querySelectorAll('#haEvidenceList article:not([hidden])').length,2);
+  assert.match(ui.find('[data-evidence-index="1"]').textContent,/变形情况 .*裂缝.*新值/);
+  ui.set('[name=haEvidence]',true); ui.set('[name=haRule][value=r1]',true);
+  ui.set('[data-scope-confirmed]',true); ui.set('[name="evidence_0.part_raw"]','后缘');
+  const reason = ui.find('#haEvidenceList .ha-warning details');
+  assert.equal(reason.open,false);
+  assert.match(reason.textContent,/查看档案填写依据.*复测/);
+  fillScope(ui); ui.click('[data-step="2"]');
+  assert.match(ui.find('.ha-review-summary').textContent,/回到第 1 步核对与现档不同的识别值/);
+  ui.submit('#haCreateForm');
+  await waitFor(() => ui.find('#haNotice').textContent.includes('现档'));
+  ui.set('[name=haArchiveConfirm]',true); ui.click('[data-action=create-only]');
+  await waitFor(() => ui.find('#haNotice').textContent.includes('范围已修改'));
+  assert.equal(ui.requests.some(r => r.method==='POST'),false);
+  assert.equal(ui.find('[data-range-evidence]').open,true);
+  ui.set('[data-scope-confirmed]',true); fillScope(ui); ui.click('[data-action=create-only]');
+  await waitFor(() => ui.find('#haCase h2') && !ui.find('#haSlope').disabled);
+  const body = ui.requests.find(r => r.operation==='hybrid-create').body;
+  assert.deepEqual(body.acknowledged_archive_changes,['e1']);
+  assert.equal(body.evidence_annotations.e1.fact_scope.subject.part_raw,'后缘');
+});
+
+test('坡度入队校验，确认页显示实参，禁止重复添加和提交未加入的修改', async t => {
+  const scores = {...calcRule, title:'坡度表',method_id:'interval_score',method_parameters:{unit:'deg',bands:[{lower:0,upper:90,score:15}]}};
+  const ui = setup(t, 'slope-assessment.html', '?slope_id=s1', req => {
+    if (req.operation==='methods') return {methods:[{id:'interval_score'}]};
+    if (req.operation==='entries') return {entries:[scores]};
+    if (req.operation==='library-sources') return {...sources,suggestions:{},evidence:[evidence,otherEvidence,
+      {...evidence,evidence_id:'f',source_kind:'field_observation',page:null,observer:'张三',observed_at:'2026-11-01',attribute_record_id:'r'}]};
+  });
+  await waitFor(() => ui.find('#haCreateForm'));
+  for (const id of ['e1','ev-B','f']) ui.set('[name=haEvidence][value="'+id+'"]',true);
+  ui.set('[name=haRule]',true);ui.set('#haCalcRule','r2');
+  assert.match(ui.find('#haCalcEvidence').textContent,/A.pdf.*B.pdf.*现场记录.*张三/s);
+  const setValue = x => {
+    ui.set('#haCalcInputs [data-input=x]',String(x));ui.set('[name=haCalcEvidence][value=e1]',true);
+    ui.set('#haParameterBasis','原页');
+  };
+  setValue(91);ui.click('[data-action=add-calculation]');
+  await waitFor(()=>ui.find('#haNotice').textContent.includes('0 至 90'));
+  assert.equal(ui.find('#haCalcQueue').textContent,'');
+  setValue(32);ui.click('[data-action=add-calculation]');
+  await waitFor(()=>!ui.find('#haSlope').disabled);
+  assert.equal(ui.find('#haParameterBasis').value,'');
+  assert.equal(ui.find('[name=haCalcEvidence]:checked'),null);
+  setValue(32);ui.click('[data-action=add-calculation]');
+  await waitFor(()=>ui.find('#haNotice').textContent.includes('已经加入'));
+  setValue(33);ui.click('[data-step="2"]');fillScope(ui);
+  assert.match(ui.find('.ha-review-summary').textContent,/坡度表.*32°.*未加入/s);
+  ui.click('[data-action=create-only]');
+  await waitFor(()=>ui.find('#haNotice').textContent.includes('未加入'));
+  assert.equal(ui.find('#haCalculations').open,true);
+  assert.equal(ui.requests.some(r=>r.method==='POST'),false);
+});
+
+test('过期资料仍可查看每项复核意见和原计算的规则、数值、依据，不能重跑', async t => {
+  const data = caseData({stale_reasons:['坡高已有修订'],evidence_changes:[{field:'坡高',previous_value:10,current_value:11}]});
+  data.case.packet.rules = [calcRule];
+  data.results = [{status:'calculated',result_id:'r',calculations:[{rule_id:'r2',receipt_id:'rc',method_id:method.id,inputs:{fs:1.15},evidence_ids:['e1'],result:{value:'状态',status:'ok'}}],
+    review_items:[{kind:'calculation',receipt_id:'rc',item_id:'c',title:'回执'}]}];
+  data.reviews = [{result_id:'r',decision:'agree',actor:'软件验证',reason:'总评',items:[{item_id:'c',decision:'accept',reason:'原页逐项核对'}]}];
+  const ui = setup(t,'slope-assessment.html','?hybrid_case=c1',req=>req.operation==='hybrid-case'? data : undefined);
+  await waitFor(()=>ui.find('#haResults'));
+  assert.match(ui.find('.ha-case-overview').textContent,/依据已变化/);
+  assert.match(ui.find('#haCase').textContent,/坡高.*10.*11/s);
+  assert.match(ui.find('#haResults').textContent,/稳定系数判据.*1\.15.*A.pdf.*认可计算回执.*原页逐项核对/s);
+  assert.equal(ui.find('.ha-review-form'), null);
+  assert.equal(ui.find('[data-action=run]').disabled,true);
+});
+
 for (const entry of ['create-only', 'submit']) test(`切换边坡读取失败时${entry}不能提交旧边坡证据`, async t => {
   const ui = setup(t, 'slope-assessment.html', '?slope_id=s1', req => {
     if (req.path === '/api/slope-library') return { slopes: [slope, { id: 's2', name: '另一边坡' }] };
@@ -177,7 +295,8 @@ test('切换失败后重试 B 只保存 B 的证据，切回 A 恢复原草稿�
   assert.equal(ui.find('[name=haRule][value=r2]').checked, true);
   assert.equal(ui.find('#haCreateForm [name=reviewed]').checked, false);
   assert.match(ui.find('#haCalcQueue').textContent, /A 原页参数/);
-  assert.equal(ui.find('[data-prefix=case][data-input=fs]').value, '1.15');
+  assert.match(ui.find('#haCalcQueue').textContent, /1\.15/);
+  assert.equal(ui.find('[data-prefix=case][data-input=fs]').value, '');
 });
 
 test('正常切换与清空边坡选择不串用草稿、历史或证据', async t => {
@@ -735,13 +854,14 @@ test('刷新恢复当前边坡草稿，失效资料不沿用计算且核对确�
   assert.equal(restored.find('#haCreateForm [name=reason]').value, '保存尚未提交的核对说明');
   assert.equal(restored.find('#haCreateForm [name=reviewed]').checked, false);
   assert.match(restored.find('#haCalcQueue').textContent, /原页计算参数/);
-  assert.equal(restored.find('[data-prefix=case][data-input=fs]').value, '1.15');
-  assert.equal(restored.find('[name=haCalcEvidence][value=e1]').checked, true);
+  assert.match(restored.find('#haCalcQueue').textContent, /1\.15/);
+  assert.equal(restored.find('[data-prefix=case][data-input=fs]').value, '');
+  assert.equal(restored.find('[name=haCalcEvidence][value=e1]').checked, false);
   const changed = setup(t, 'slope-assessment.html', '?slope_id=s1', req => req.operation === 'library-sources' ? { ...sources, selection_version: 'v2', evidence: [blockedEvidence] } : undefined, storage);
   await waitFor(() => changed.find('#haCreateForm'));
   assert.equal(changed.find('[name=haEvidence]:checked'), null);
   assert.equal(changed.find('#haCalcQueue').textContent, '');
-  assert.match(changed.find('#haDraftStatus').textContent, /不可用.*版本已变化/);
+  assert.match(changed.find('.ha-restore-warning').textContent, /不可用.*版本已变化/);
   const other = setup(t, 'slope-assessment.html', '?slope_id=s2', req => {
     if (req.path === '/api/slope-library') return { slopes: [{ id: 's2', name: '另一边坡' }] };
     if (req.operation === 'library-sources') return { ...sources, slope: { id: 's2', name: '另一边坡' } };

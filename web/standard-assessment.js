@@ -23,7 +23,7 @@
     await call('review',{...args(),decision,target_id,actor_kind:'human',reviewer_ref:who,reason,...extra});await refresh();await evaluate();
   }
   function render(){
-    workspace.hidden=false;const r=latest();if(!r){workspace.innerHTML='<div class="card">尚未计算，请重新开始评估。</div>';return;}
+    workspace.hidden=false;const r=latest();if(!r){workspace.innerHTML='<div class="card">这条记录暂无计算结果。</div>';return;}
     const allFacts=Array.from(new Map([...current.facts,...(current.derived_facts||[])].map(f=>[f.fact_id,f])).values());
     const facts=allFacts.filter(f=>!allFacts.some(n=>n.supersedes_fact_id===f.fact_id));
     const priority=['development','harm','assessment_basis','threatened_people','potential_loss_wan','deaths','direct_loss_wan','observations','body_mean_angle','fs','fst','reference','hazard_type','geological_context'];
@@ -75,8 +75,46 @@
     document.querySelector('#assessmentDownload').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(current,null,2)],{type:'application/json'}));a.download=current.case.target_ref+'_评估记录.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);};
     lock(busy);
   }
-  document.querySelector('#assessmentStart').onsubmit=ev=>{ev.preventDefault();action(async()=>{workspaceMode='main';const target=document.querySelector('#assessmentTarget').value,period=document.querySelector('#assessmentPeriod').value;const result=await call('run',{contract_version:version,target_ref:target,task:'landslide_current',...(period==='event2016'?{time_selector:{kind:'event_period',raw:'2016年雨季'}}:{})});current={case:result.case};history.replaceState(null,'','#case='+result.case.case_id);await refresh();});};
-  async function loadHash(){const p=new URLSearchParams(location.hash.slice(1)),id=p.get('case');workspaceMode=p.get('workspace')==='debug'?'debug':'main';if(id){current={case:{case_id:id}};await refresh();document.querySelector('#assessmentTarget').value=current.case.target_ref;document.querySelector('#assessmentPeriod').value=current.case.scope.time.kind==='event_period'?'event2016':'report';}}
-  window.addEventListener('hashchange',()=>{if(!busy)loadHash().catch(err=>{status.textContent='读取案例失败：'+err.message;});});
-  (async()=>{try{const data=await api.requestJson(base+'targets');const target=document.querySelector('#assessmentTarget');target.innerHTML=data.targets.map(t=>`<option value="${e(t.id)}" ${t.supported?'':'disabled'}>${e(t.label)}${t.supported?'':'（当前流程仅支持滑坡）'}</option>`).join('');await loadHash();}catch(err){status.textContent='读取评估资料失败：'+err.message;}})();
+  const target=document.querySelector('#assessmentTarget'),period=document.querySelector('#assessmentPeriod');
+  const run=document.querySelector('#assessmentRun'),availability=document.querySelector('#assessmentAvailability');
+  document.querySelector('#assessmentStart').onsubmit=ev=>{
+    ev.preventDefault();
+    if(run.disabled||target.disabled||!target.value||target.selectedOptions[0]?.disabled)return;
+    action(async()=>{
+      workspaceMode='main';
+      const result=await call('run',{contract_version:version,target_ref:target.value,task:'landslide_current',
+        ...(period.value==='event2016'?{time_selector:{kind:'event_period',raw:'2016年雨季'}}:{})});
+      current={case:result.case};history.replaceState(null,'','#case='+result.case.case_id);await refresh();
+    });
+  };
+  async function loadHash(){
+    const p=new URLSearchParams(location.hash.slice(1)),id=p.get('case');
+    workspaceMode=p.get('workspace')==='debug'?'debug':'main';
+    if(!id)return;
+    try{
+      current={case:{case_id:id}};await refresh();
+      if(!target.disabled)target.value=current.case.target_ref;
+      period.value=current.case.scope.time.kind==='event_period'?'event2016':'report';
+    }catch(err){status.textContent='读取案例失败：'+err.message;}
+  }
+  window.addEventListener('hashchange',()=>{if(!busy)loadHash();});
+  async function init(){
+    try{
+      const {targets}=await api.requestJson(base+'targets');
+      if(targets.some(t=>t.supported&&t.id)){
+        target.innerHTML=targets.map(t=>`<option value="${e(t.id)}" ${t.supported&&t.id?'':'disabled'}>${e(t.label)}${t.supported?'':'（当前流程仅支持滑坡）'}</option>`).join('');
+        target.disabled=period.disabled=run.disabled=false;
+        run.dataset.unavailable='false';
+        if(!location.hash)status.textContent='选择对象开始。结果会注明资料时期、证据和待复核事项。';
+      }else{
+        target.innerHTML='<option value="">暂无可评估的试点滑坡</option>';
+        availability.textContent='旧试点暂无可评估的滑坡对象。历史记录仍可查看，新评估请前往专业研判。';
+      }
+    }catch(err){
+      target.innerHTML='<option value="">试点对象读取失败</option>';
+      availability.textContent='试点对象读取失败，请刷新重试。也可前往专业研判。';
+    }
+    await loadHash();
+  }
+  init();
 })();

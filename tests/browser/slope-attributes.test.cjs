@@ -137,6 +137,55 @@ test('only an actual field report offers handling with an explicit confirmation'
   assert.equal(body.record_revision,1);assert.equal(body.confirmed,true);assert.equal(body.decision,'adopt');
 });
 
+function fillReport(ui,id){
+  ui.click('[data-handle-report="'+id+'"]');
+  const form=ui.host.querySelector('[data-report-form="'+id+'"]');
+  form.elements.decision.value='adopt';
+  form.elements.actor.value='核对人'+id;
+  form.elements.reason.value='现场核对'+id;
+  form.elements.confirmed.checked=true;
+  return form;
+}
+test('saving one report keeps the other report and a manual attribute draft on screen',async t=>{
+  const ui=await setup(t,{sources:[],records:['r1','r2'].map(record_id=>record({record_id,is_field_report:true}))});
+  ui.click('[data-add-attribute]');sharedEntry(ui);enterField(ui);
+  const first=fillReport(ui,'r1'),second=fillReport(ui,'r2');
+  ui.click('[data-handle-report="r2"]');
+  assert.equal(second.isConnected,true);
+  await ui.submit('[data-report-form="r1"]');
+  assert.equal(first.isConnected,false);
+  assert.equal(second.isConnected,true);
+  assert.equal(second.closest('[data-reports]').open,true);
+  assert.equal(second.elements.reason.value,'现场核对r2');
+  assert.equal(ui.host.querySelector('[name=raw_value]').value,'10');
+  await ui.submit();
+  assert.ok(!ui.host.querySelector('[data-attribute-form]'));
+  assert.equal(second.isConnected,true);
+  assert.equal(second.elements.actor.value,'核对人r2');
+  await ui.submit('[data-report-form="r2"]');
+  assert.deepEqual(ui.state.requests.map(r=>r.record_id||r.operation),['r1','save_adopted','r2']);
+  assert.equal(ui.state.requests[2].version,'version-3');
+});
+test('changed and already handled reports keep a non-submittable draft on conflict refresh',async t=>{
+  for(const change of [{review_revision:1},{revision:2},{status:'adopted'}]){
+    const ui=await setup(t,{records:[record({is_field_report:true})]});
+    const form=fillReport(ui,'r1');
+    ui.state.failNext={status:409,message:'资料已更新'};
+    await ui.submit('[data-report-form]');
+    Object.assign(ui.state.view.records[0],change);
+    ui.click('[data-reload-attributes]');
+    await until(()=>form.querySelector('[type=submit]').disabled);
+    assert.equal(form.isConnected,true);
+    assert.equal(form.elements.reason.value,'现场核对r1');
+    assert.equal(form.elements.confirmed.checked,false);
+    assert.match(form.querySelector('[data-form-error]').textContent,/仅供复制/);
+    form.elements.confirmed.checked=true;
+    await ui.submit('[data-report-form]');
+    assert.equal(ui.state.requests.length,1);
+    ui.click('[data-cancel-report]');assert.equal(form.isConnected,false);
+  }
+});
+
 test('version conflict retains the draft through refreshing data and allows resubmission with the new version',async t=>{
   const ui=await setup(t,{sources:[]});ui.click('[data-add-attribute]');sharedEntry(ui,'survey.observed','未核查，需复访');enterField(ui);
   ui.state.failNext={status:409,message:'资料已经更新，请刷新后核对'};await ui.submit();

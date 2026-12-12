@@ -9,6 +9,7 @@ surface or infers engineering parameters or applicability from missing data.
 from __future__ import annotations
 
 from copy import deepcopy
+from functools import lru_cache
 import math
 from typing import Any
 
@@ -35,7 +36,11 @@ def _number(obj: dict, key: str, path: str = "", *, minimum=None,
     if key not in obj or obj[key] is None:
         raise _Missing(name)
     value = obj[key]
-    if type(value) not in (int, float) or not math.isfinite(value):
+    try:
+        finite = type(value) in (int, float) and math.isfinite(value)
+    except OverflowError:
+        finite = False
+    if not finite:
         raise ValueError(f"{name} 必须是有限数值（不接受布尔值或数字字符串）")
     if positive and value <= 0 or minimum is not None and value < minimum:
         raise ValueError(f"{name} 超出允许的下界")
@@ -187,6 +192,16 @@ def _initial_angle(data: dict, force: float) -> float | None:
     return None
 
 
+def _bracket_bounds(bracket):
+    if not isinstance(bracket, list) or len(bracket) != 2:
+        raise ValueError("bracket必须为两个正数构成的求根区间")
+    lo = _number({"lower": bracket[0]}, "lower", "bracket.", positive=True)
+    hi = _number({"upper": bracket[1]}, "upper", "bracket.", positive=True)
+    if lo >= hi:
+        raise ValueError("bracket下界必须小于上界")
+    return lo, hi
+
+
 def _imbalance(data: dict) -> dict:
     _keys(data, {"scenario", "width_m", "slices", "e0_kn", "alpha0_deg", "fs", "bracket", "solver"})
     width = _number(data, "width_m", positive=True)
@@ -220,12 +235,7 @@ def _imbalance(data: dict) -> dict:
         return _ok(force, "kN", {"fs": fs, "slices": rows, "width_m": width,
                    "negative_force_policy": "preserve"}, "给定Fs的末条剩余推力；D30本式保留负值")
     bracket = data["bracket"]
-    if not isinstance(bracket, list) or len(bracket) != 2:
-        raise ValueError("bracket必须为两个正数构成的求根区间")
-    lo = _number({"lower": bracket[0]}, "lower", "bracket.", positive=True)
-    hi = _number({"upper": bracket[1]}, "upper", "bracket.", positive=True)
-    if lo >= hi:
-        raise ValueError("bracket下界必须小于上界")
+    lo, hi = _bracket_bounds(bracket)
     f_lo, rows_lo = evaluate(lo)
     f_hi, rows_hi = evaluate(hi)
     scale = max(1.0, abs(initial), math.fsum(s["weight"] + s["c"] * s["length"] * width for s in slices))
@@ -301,19 +311,17 @@ def _stability_3334(data: dict) -> dict:
     return _ok(label, "state", {"fs": fs, "ks": ks}, "3334表5.1.5正常工况稳定状态")
 
 
-def _interval(data: dict) -> dict:
-    _keys(data, {"x", "unit", "bands"})
-    x = _number(data, "x")
+def _validated_bands(data: dict):
+    """Validate each published interval without resolving gaps or overlaps."""
     if not data.get("unit"):
         raise _Missing("unit")
-    if not isinstance(data["unit"], str) or len(data["unit"]) > 64:
+    if not isinstance(data["unit"], str) or not data["unit"].strip() or len(data["unit"]) > 64:
         raise ValueError("unit必须为明确的单位字符串")
     if "bands" not in data:
         raise _Missing("bands")
     bands = data["bands"]
     if not isinstance(bands, list) or not bands or len(bands) > 1000:
         raise ValueError("bands必须为非空区间数组，最多1000项")
-    matches = []
     for i, band in enumerate(bands):
         prefix = f"bands[{i}]."
         if not isinstance(band, dict):
@@ -333,6 +341,14 @@ def _interval(data: dict) -> dict:
         score = _number(band, "score", prefix)
         if not isinstance(band["label"], str) or not band["label"].strip():
             raise ValueError(prefix + "label必须非空")
+        yield i, band, lower, upper, score
+
+
+def _interval(data: dict) -> dict:
+    _keys(data, {"x", "unit", "bands"})
+    x = _number(data, "x")
+    matches = []
+    for i, band, lower, upper, score in _validated_bands(data):
         left = lower is None or x > lower or x == lower and band["lower_inclusive"]
         right = upper is None or x < upper or x == upper and band["upper_inclusive"]
         if left and right:
@@ -577,3 +593,81 @@ def methods() -> list[dict]:
         row["example_status"] = "synthetic_software_example"
         row["engineering_validation"] = "not_established"
     return deepcopy(entries)
+
+
+@lru_cache(maxsize=1)
+def _input_schemas():
+    return {method["id"]: method["input_schema"] for method in methods()}
+
+
+def _check_parameters(data, schema, prefix="", *, frozen=False):
+    """Check supplied fields only. The calculator reports any missing measurements."""
+    fields = schema["properties"]
+    _keys(data, set(fields), prefix)
+    for key, value in data.items():
+        spec = fields[key]
+        if spec["type"] == "number":
+            number = _number(data, key, prefix, minimum=spec.get("minimum"), maximum=spec.get("maximum"))
+            if (number <= spec.get("exclusiveMinimum", -math.inf)
+                    or number >= spec.get("exclusiveMaximum", math.inf)):
+                raise ValueError(f"{prefix}{spec.get('title', key)}超出允许范围")
+        elif "enum" in spec and value not in spec["enum"]:
+            raise ValueError(f"{spec.get('title', key)}应为已支持的选项")
+        elif key == "solver":
+            _settings(data)
+        elif key == "bracket":
+            if "fs" in data:
+                raise ValueError("正算稳定系数和反算区间只能选择一种")
+            _bracket_bounds(value)
+        elif key == "slices":
+            if not isinstance(value, list) or not spec["minItems"] <= len(value) <= spec["maxItems"]:
+                raise ValueError("条块数量不符合要求")
+            for i, row in enumerate(value):
+                if not isinstance(row, dict):
+                    raise ValueError(f"第 {i + 1} 个条块参数应为对象")
+                if frozen and not set(spec["items"]["required"]) <= row.keys():
+                    raise ValueError(f"第 {i + 1} 个固定条块缺少必要参数")
+                _check_parameters(row, spec["items"], f"第 {i + 1} 个条块 · ")
+                if frozen and row.get("pw_kn_m", 0) > 0 and "water_surface_angle_deg" not in row:
+                    raise ValueError(f"第 {i + 1} 个条块缺少地下水位面倾角")
+
+
+def validate_rule_parameters(method_id, fixed):
+    """A rule may freeze part of a method, but must supply the entire scoring table."""
+    if not isinstance(method_id, str) or method_id not in _input_schemas():
+        raise ValueError("未注册的计算方法")
+    if not isinstance(fixed, dict):
+        raise ValueError("规则固定参数应为对象")
+    if method_id == "interval_score":
+        if set(fixed) != {"unit", "bands"}:
+            raise ValueError("规则须设置分档与单位，测量值由试算时填写。")
+        for _ in _validated_bands(fixed):
+            pass
+    else:
+        _check_parameters(fixed, _input_schemas()[method_id], frozen=True)
+
+
+def prepare_rule_inputs(method_id, fixed, inputs, *, allow_fixed=False):
+    """Bind a trial or assessment to authoritative fixed values from its rule revision."""
+    validate_rule_parameters(method_id, fixed)
+    if not isinstance(inputs, dict):
+        raise ValueError("计算输入应为对象")
+    supplied = inputs.keys() & fixed.keys()
+    if supplied:
+        if not allow_fixed:
+            raise ValueError("请只填写本次测量参数，规则固定项不能更改。")
+        if any(inputs[key] != fixed[key] for key in supplied):
+            raise ValueError("不能通过参数覆盖规则中的固定判据")
+    # Validate echoed values too: Python equality alone accepts True for 1.
+    submitted = {**fixed, **inputs}
+    if method_id == "interval_score":
+        if supplied:
+            validate_rule_parameters(method_id, {key: submitted[key] for key in fixed})
+        if set(submitted) != {"x", "unit", "bands"}:
+            raise ValueError("请填写一个有效数值，分档与单位由规则提供。")
+        x = _number(submitted, "x")
+        if fixed["unit"] == "deg" and not 0 <= x <= 90:
+            raise ValueError("坡度应在 0° 到 90° 之间。")
+    else:
+        _check_parameters(submitted, _input_schemas()[method_id])
+    return {**inputs, **fixed}

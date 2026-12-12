@@ -19,8 +19,39 @@
   async function perform(fn) {
     if (state.busy) return;
     state.busy = true; root.querySelectorAll('[data-busy]').forEach(el => { el.disabled = true; }); message('');
+    const editor = $('#arForm');
+    if (editor) editor.inert = true;
     try { await fn(); } catch (error) { message(error.message, true); }
-    finally { state.busy = false; root.querySelectorAll('[data-busy]').forEach(el => { el.disabled = false; }); }
+    finally {
+      if (editor) editor.inert = false;
+      state.busy = false; root.querySelectorAll('[data-busy]').forEach(el => { el.disabled = false; });
+    }
+  }
+  const formValues = form => JSON.stringify([...new FormData(form)]);
+  const initialValues = new WeakMap();
+  function unsaved() {
+    const form = $('#arForm');
+    return form && formValues(form) !== initialValues.get(form);
+  }
+  function switchEditor(action) {
+    if (state.busy) return;
+    if (!unsaved()) return perform(action);
+    message('有未保存的规则内容，切换后会丢失。');
+    const notice = $('#arNotice');
+    notice.insertAdjacentHTML('beforeend', '<button type="button" class="button small secondary">继续编辑</button> <button type="button" class="button small ghost">放弃修改并切换</button>');
+    const [keep, discard] = notice.querySelectorAll('button');
+    keep.onclick = () => { message(''); $('#arForm')?.scrollIntoView({block:'nearest'}); };
+    discard.onclick = () => perform(action);
+    keep.focus();
+  }
+  window.addEventListener('beforeunload', event => {
+    if (unsaved()) { event.preventDefault(); event.returnValue = ''; }
+  });
+  function setRuleURL(id, revision) {
+    const url = new URL(location.href);
+    if (id) url.searchParams.set('rule_id', id); else url.searchParams.delete('rule_id');
+    if (revision) url.searchParams.set('revision', revision); else url.searchParams.delete('revision');
+    history.replaceState(null, '', url);
   }
   function options(values, selected) { return Object.entries(values).map(([value, name]) => `<option value="${esc(value)}" ${value === selected ? 'selected' : ''}>${esc(name)}</option>`).join(''); }
   function sourceView(source) {
@@ -31,7 +62,7 @@
     const url = safePath ? '/' + path.split('/').map(encodeURIComponent).join('/') : '';
     return `<article class="ha-item"><strong>${esc(source.standard || path)}</strong><p>${esc(source.clause)}${pages.length ? ` · ${pageName} ${esc(pages.join('、'))}` : ''}</p>${source.quote ? `<blockquote>${esc(source.quote)}</blockquote>` : ''}<p>${url && source.status !== 'missing' ? `<a href="${esc(url)}${pages.length && pageName === 'PDF 物理页' ? `#page=${pages[0]}` : ''}" target="_blank" rel="noopener">打开原始文件 ↗</a>` : '原始文件当前不可用'} · ${source.status === 'current' ? '文件哈希一致' : '文件需重新核对'}</p><details><summary>来源定位</summary><p>${esc(path)}</p><p>SHA-256：${esc(source.sha256)}</p><p>原文核对状态：${esc(source.source_check || '未记录')}</p></details></article>`;
   }
-  function renderList() {
+  function renderList(revealSaved = false) {
     const search = ($('#arSearch').value || '').trim().toLowerCase();
     const branch = $('#arBranch').value, mode = $('#arMode').value;
     const showOther = $('#arShowOther')?.checked;
@@ -39,7 +70,16 @@
     const rows = state.entries.filter(e => (showOther || reading.isAssessmentRule(e)) && (!branch || e.branch === branch) && (!mode || e.mode === mode) && (!search || [e.title, e.condition_text, e.output_text, e.id, ...(e.input_requirements || []), ...(e.hazard_types || []), ...(e.sources || []).map(source => source.standard)].join(' ').toLowerCase().includes(search)));
     const active = currentRules.filter(e => e.executable).length;
     const context = currentRules.filter(e => e.kind === 'qualitative' && e.context_available).length;
-    $('#arCount').textContent = `${currentRules.length} 条规则 · ${active} 条可试算 · ${context} 条原文辅助 · ${state.entries.length - currentRules.length} 项说明或暂缓`;
+    if (state.selected && !$('#arForm') && !rows.some(e => e.id === state.selected.id)) {
+      if (revealSaved) {
+        $('#arSearch').value = $('#arBranch').value = $('#arMode').value = '';
+        return renderList();
+      }
+      state.selected = null;
+      setRuleURL();
+    }
+    const filtered = search || branch || mode || showOther;
+    $('#arCount').textContent = `${filtered ? '当前显示 ' + rows.length + ' 项 · ' : ''}${currentRules.length} 条规则 · ${active} 条可试算 · ${context} 条原文辅助 · ${state.entries.length - currentRules.length} 项说明或暂缓`;
     if (!state.selected && !$('#arForm')) {
       const trials = rows.filter(e => e.executable);
       $('#arDetail').innerHTML = `<h2>先看适用场景，再看判定条件</h2>
@@ -47,7 +87,7 @@
         ${trials.length ? `<h3>可试算的规则</h3><p class="ha-muted">选择一项查看分档或计算条件，再填写参数。独立试算不会写入边坡研判。</p>
           <div class="ha-trial-index">${trials.map(r => `<button type="button" data-action="select" data-id="${esc(r.id)}">${esc(r.title)}</button>`).join('')}</div>` : ''}`;
     }
-    $('#arList').innerHTML = rows.map(e => `<button type="button" class="ha-list-button" data-action="select" data-id="${esc(e.id)}" aria-current="${state.selected?.id === e.id}"><strong>${esc(e.title)}</strong><small>${esc(branches[e.branch])} · ${esc(kinds[e.kind])} · 第 ${esc(e.revision)} 版</small><small>${esc(reading.modeLabel(e))}${e.source_status !== 'current' ? ' · 暂不可用：请核对原件' : ''}</small></button>`).join('') || '<p>没有符合筛选条件的规则。</p>';
+    $('#arList').innerHTML = rows.map(e => `<button type="button" class="ha-list-button" data-action="select" data-id="${esc(e.id)}" aria-current="${state.selected?.id === e.id}"><strong>${esc(e.title)}</strong><small>${esc(branches[e.branch])} · ${esc(kinds[e.kind])} · 第 ${esc(e.revision)} 版</small><small>${esc(reading.modeLabel(e))}${e.source_status !== 'current' ? ' · 暂不可用：请核对原件' : e.parameter_error ? ' · 固定参数待核对' : ''}</small></button>`).join('') || '<p>没有符合筛选条件的规则。</p>';
   }
   function renderDetail() {
     const e = state.selected;
@@ -61,6 +101,7 @@
     $('#arDetail').innerHTML = `<div class="ha-toolbar"><h2>${esc(e.title)}</h2>${historical ? '<button type="button" class="button secondary" data-action="latest" data-busy>回到当前版本</button>' : ''}</div>
       <p><span class="ha-tag">${esc(reading.modeLabel(e))}</span><span class="ha-tag">第 ${esc(e.revision)} 版${historical ? ' · 历史版本' : ''}</span>${e.adoption_status === 'not_confirmed' && e.kind !== 'incomplete' ? '<span class="ha-tag">尚未确认采用</span>' : ''}</p>
       ${e.method_id && e.executable && !historical ? `<p><a class="button" href="${esc(calculationURL.href)}">${e.method_id === 'interval_score' && e.method_parameters?.unit === 'deg' ? '输入坡度试算' : '填写参数并计算'}</a> <small class="ha-muted">按第 ${esc(e.revision)} 版试算，不写入研判。</small></p>` : ''}
+      ${e.parameter_error ? `<p class="ha-error">规则固定参数需维护后才能试算。${esc(e.parameter_error)}</p>` : ''}
       <div class="${e.source_status !== 'current' ? 'ha-error' : 'ha-rule-note'}"><strong>${e.source_status !== 'current' ? '暂不能采用' : '使用说明'}</strong><p>${esc(reading.availability(e))}</p>${e.source_status !== 'current' && !historical ? '<button type="button" class="button secondary" data-action="source" data-busy>核对并更新来源</button>' : ''}</div>
       <p class="ha-muted">${esc((e.hazard_types || []).join('、'))}${e.hazard_types?.length ? ' · ' : ''}${esc(branches[e.branch] || '')}</p>
       ${e.kind === 'incomplete' ? '' : `<h3>能得到什么判断</h3>${reading.renderText(e.output_text || '输出含义尚未整理')}${bullet(e.allowed_outputs)}`}
@@ -75,12 +116,16 @@
       <details class="ha-rule-maintenance" id="arMaintenance"><summary>规则维护与版本记录</summary><p class="ha-muted">维护解释、使用方式或来源会创建新版本，既有评价保留原版本。阅读和采用规则无需编辑。</p>${historical ? '<p>历史版本只供查阅，请回到当前版本后维护。</p>' : `<div class="ha-toolbar"><button type="button" class="button secondary" data-action="edit" data-busy>编辑解释与使用方式</button><button type="button" class="button secondary" data-action="source" data-busy>更新来源</button>${e.mode !== 'disabled' ? '<button type="button" class="button ghost" data-action="disable" data-busy>停用规则</button>' : ''}</div>`}
       <details><summary>版本记录</summary>${(e.history || []).map(r => `<p><button type="button" class="button small ghost" data-action="revision" data-revision="${esc(r.revision)}">第 ${esc(r.revision)} 版</button> ${esc(modes[r.mode])} · ${esc(r.actor || '初始整理')} · ${esc(r.created_at || '')}<br/>${esc(r.reason || '')}</p>`).join('')}</details><div id="arEditor"></div></details>`;
   }
-  async function select(id, revision) {
-    state.selected = await request(`/api/rules/entry?id=${encodeURIComponent(id)}${revision ? `&revision=${encodeURIComponent(revision)}` : ''}`);
+  function display(entry, revision, revealSaved = false) {
+    state.selected = entry;
     if (!reading.isAssessmentRule(state.selected)) $('#arShowOther').checked = true;
-    const url = new URL(location.href); url.searchParams.set('rule_id', id); revision ? url.searchParams.set('revision', revision) : url.searchParams.delete('revision'); history.replaceState(null, '', url);
-    renderDetail(); renderList();
+    setRuleURL(entry.id, revision);
+    renderDetail(); renderList(revealSaved);
     if (window.matchMedia?.('(max-width: 850px)').matches) $('#arDetail').scrollIntoView({block:'start'});
+  }
+  async function select(id, revision) {
+    const entry = await request(`/api/rules/entry?id=${encodeURIComponent(id)}${revision ? `&revision=${encodeURIComponent(revision)}` : ''}`);
+    display(entry, revision);
   }
   function renderEditor(action) {
     const isNew = action === 'new'; const e = isNew ? { kind: 'qualitative', mode: 'candidate', branch: 'macro', output_kind: 'observation', method_parameters: {}, context: {} } : state.selected;
@@ -97,8 +142,24 @@
   }
   function fillSource(index) {
     const source = state.selected.sources[index];
-    ['path', 'standard', 'clause', 'quote'].forEach(key => { $(`#arForm [name="source_${key}"]`).value = source[key] || ''; });
-    $('#arForm [name=source_pages]').value = (source.pages || []).join(',');
+    for (const key of ['path', 'standard', 'clause', 'quote', 'pages']) {
+      const field = $(`#arForm [name="source_${key}"]`);
+      field.value = String(source[key] ?? '');
+      initialValues.set(field, field.value);
+    }
+    $('#arForm [name=source_index]').dataset.loaded = index;
+  }
+  function switchSource(select) {
+    const previous = select.dataset.loaded;
+    if (previous === select.value) return;
+    const revised = [...select.form.elements].some(field => initialValues.has(field) && field.value !== initialValues.get(field));
+    if (revised) {
+      select.value = previous;
+      message('当前来源有未保存的修改。请先保存或取消编辑，再更换另一项来源。', true);
+      $('#arNotice').scrollIntoView({block:'nearest'});
+      return;
+    }
+    fillSource(Number(select.value));
   }
   function parseObject(raw, name) { let value; try { value = JSON.parse(raw || '{}'); } catch (_) { throw new Error(`${name} 的 JSON 格式有误。`); } if (!value || Array.isArray(value) || typeof value !== 'object') throw new Error(`${name} 必须是 JSON 对象。`); return value; }
   async function save(form) {
@@ -130,21 +191,30 @@
     const body = { ...(isNew ? {} : { id: state.selected.id }), expected_revision: isNew ? 0 : state.selected.revision, actor: f.get('actor').trim(), reason: f.get('reason').trim(), entry };
     if (form.dataset.mode === 'source') body.source_change_reason = f.get('source_change_reason').trim();
     const saved = await request('/api/rules/entries', { method: 'POST', body });
-    const catalog = await request('/api/rules/entries'); state.entries = catalog.entries; await select(saved.id);
+    // The POST already returns the complete stored entry and its history. A failed
+    // extra GET must never leave a committed registration open for another POST.
+    const index = state.entries.findIndex(e => e.id === saved.id);
+    if (index === -1) state.entries.push(saved); else state.entries[index] = saved;
+    display(saved, null, true);
     message(`已保存第 ${saved.revision} 版。原有版本和引用保留。`);
   }
   root.addEventListener('input', event => { if (event.target.id === 'arSearch') renderList(); });
-  root.addEventListener('change', event => { if (['arBranch', 'arMode', 'arShowOther'].includes(event.target.id)) renderList(); if (event.target.name === 'source_index') fillSource(Number(event.target.value)); });
+  root.addEventListener('change', event => { if (['arBranch', 'arMode', 'arShowOther'].includes(event.target.id)) renderList(); if (event.target.name === 'source_index') switchSource(event.target); });
   root.addEventListener('click', event => {
     const el = event.target.closest('[data-action]'); if (!el) return;
-    perform(async () => {
-      const action = el.dataset.action;
+    const action = el.dataset.action;
+    const run = ['show-sources', 'cancel'].includes(action) ? perform : switchEditor;
+    run(async () => {
       if (action === 'select') await select(el.dataset.id);
       else if (action === 'show-sources') { const source = $('.ha-rule-sources'); source.open = true; source.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
       else if (action === 'revision') await select(state.selected.id, el.dataset.revision);
       else if (action === 'latest') await select(state.selected.id);
-      else if (['edit', 'new', 'disable', 'source'].includes(action)) renderEditor(action);
-      else if (action === 'cancel') renderDetail();
+      else if (['edit', 'new', 'disable', 'source'].includes(action)) {
+        renderEditor(action);
+        const form = $('#arForm');
+        initialValues.set(form, formValues(form));
+      }
+      else if (action === 'cancel') { renderDetail(); renderList(); }
     });
   });
   root.addEventListener('submit', event => { event.preventDefault(); if (event.target.id === 'arForm') perform(() => save(event.target)); });
@@ -152,7 +222,7 @@
     try {
       const [catalog, methods] = await Promise.all([request('/api/rules/entries'), request('/api/slope-assessment/methods')]); state.entries = catalog.entries || []; state.methods = methods.methods || [];
       root.innerHTML = `<div id="arNotice" role="status" aria-live="polite" hidden></div><div class="ha-toolbar"><h2>当前规则 <small id="arCount" class="ha-count"></small></h2><a class="button secondary" href="${esc(assessmentURL.href)}">${scopeQuery.get('slope_id') ? '返回当前边坡研判' : '选择边坡并研判'}</a><details><summary>维护规则库</summary><button type="button" class="button secondary" data-action="new" data-busy>登记新规则</button></details></div><div class="ha-rules-layout"><section class="ha-card"><label>搜索<input type="search" id="arSearch" placeholder="名称、规范、适用灾害或所需资料"/></label><div class="ha-grid"><label>判断内容<select id="arBranch"><option value="">全部</option>${options(branches)}</select></label><label>使用方式<select id="arMode"><option value="">全部</option>${options(modes)}</select></label></div><label class="ha-catalog-options"><input type="checkbox" id="arShowOther"/>显示流程说明和暂缓内容</label><div id="arList" class="ha-list"></div></section><section id="arDetail" class="ha-card"></section></div>`;
-      renderList(); const query = new URL(location.href).searchParams; if (query.get('rule_id')) await select(query.get('rule_id'), query.get('revision'));
+      renderList(); const query = new URL(location.href).searchParams; if (query.get('rule_id')) await perform(() => select(query.get('rule_id'), query.get('revision')));
     } catch (error) { if ($('#arNotice')) message(error.message, true); else root.innerHTML = `<p class="ha-error">读取规则失败：${esc(error.message)}</p>`; }
   }
   init();

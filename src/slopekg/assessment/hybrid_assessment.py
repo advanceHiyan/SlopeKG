@@ -20,8 +20,10 @@ from ..library import slope_library
 from ..standard_assessment.contract import VersionConflict, encoded, identity
 from ..standard_assessment.store import AssessmentStore
 from ..core.storage import read_json, write_json
+from .evidence_freshness import EvidenceChecks, recognition_id
 from .evidence_contract import (
     PROTOCOL_VERSION,
+    has_unresolved_calculation,
     is_v2,
     normalize_fact_scope,
     review_items,
@@ -76,7 +78,17 @@ class HybridAssessment:
         except (OSError, ValueError, KeyError):
             logging.getLogger(__name__).warning("读取研判建议所需的规则失败", exc_info=True)
             rules = []
-        selection["suggestions"] = suggest(rows, rules)
+        selection["suggestions"] = suggest([e for e in rows if not e.get("archive_change")], rules)
+        if any(e.get("attribute_record_id") for e in rows):
+            from ..library.attribute_contract import contract
+            labels = {f["code"]: f["label_path"] for f in contract(self.paths)["fields"]}
+            for row in rows:
+                if row.get("attribute_record_id"):
+                    row["display_field"] = labels.get(row.get("field_code")) or row["field"]
+        changed = sum(bool(e.get("archive_change")) for e in rows)
+        if changed:
+            selection["suggestions"]["gaps"].insert(
+                0, f"{changed} 条识别记录与现档写法或取值不同，请点「对照识别与档案」核对。")
         return selection
 
     def field_report(self, slope_id):
@@ -85,10 +97,13 @@ class HybridAssessment:
         detail = slope_library.detail(self.paths, slope_id=slope_id)
         return project(detail, self._selection(slope_id, detail=detail))
 
-    def _selection(self, slope_id, *, detail=None):
+    def _selection(self, slope_id, *, detail=None, checks=None):
         """Expose the latest snapshot per binding; select sources, not merged fields."""
-        if detail is None:
-            detail = slope_library.detail(self.paths, slope_id=slope_id)
+        if checks is None:
+            with EvidenceChecks(self.paths) as checks:
+                return self._selection(slope_id, detail=detail, checks=checks)
+        latest = checks.sources(slope_id, detail)
+        detail = latest.detail
         rows, sources = [], []
         for binding in detail["sources"]:
             if not binding["versions"]:
@@ -105,7 +120,7 @@ class HybridAssessment:
                 for j, evidence in enumerate(fact["evidence"]):
                     page = evidence.get("physical_page", evidence.get("page"))
                     quote = evidence.get("quote", "")
-                    row_id = identity("ev_", [binding["id"], version["id"], index, j])
+                    row_id = recognition_id(binding["id"], version["id"], index, j)
                     fact_issues = list(fact["issues"])
                     try:
                         fact_scope = normalize_fact_scope(raw.get("fact_scope"), object_id=slope_id)
@@ -123,28 +138,39 @@ class HybridAssessment:
                                  "admissible": bool(binding["identity_ready"] and not fact_issues
                                                     and type(page) is int and page > 0 and isinstance(quote, str) and quote.strip()),
                                  "issues": fact_issues})
-        from ..library.slope_attributes import adopted_evidence
-        rows.extend(adopted_evidence(self.paths, slope_id))
+                    change = latest.conflict(rows[-1])
+                    if change:
+                        rows[-1]["archive_change"] = change
+        rows.extend(latest.adopted.values())
         version = identity("source_selection_", {"identity": detail["identity"], "sources": sources, "rows": rows})
         return {"slope": detail["slope"], "identity": detail["identity"], "sources": sources,
                 "evidence": rows, "selection_version": version}
 
     def create(self, body):
-        from .assessment_rule_library import get_entry
-        from .assessment_calculations import methods
+        with EvidenceChecks(self.paths) as checks:
+            return self._create(body, checks)
+
+    def _create(self, body, checks):
+        from .assessment_calculations import methods, prepare_rule_inputs
         from .assessment_conditions import get_policy, SCREENING_RULE_IDS
         from .assessment_agent import validate_packet
         slope_id = _text(body.get("slope_id"), "边坡")
         actor, reason = _text(body.get("actor"), "核对人"), _text(body.get("reason"), "核对说明")
         if body.get("evidence_reviewed") is not True:
             raise ValueError("请先核对所选证据的原页、对象和评价时段")
-        current = self._selection(slope_id)
+        current = self._selection(slope_id, checks=checks)
         if body.get("selection_version") != current["selection_version"]:
             raise VersionConflict("资料或归属已变化，请刷新后核对")
         selected = body.get("evidence_ids")
         if not isinstance(selected, list) or not selected or len(selected) != len(set(selected)):
             raise ValueError("请选择至少一条互不重复的原页证据")
         available = {e["evidence_id"]: e for e in current["evidence"]}
+        changes = {eid: available[eid]["archive_change"] for eid in selected
+                   if available.get(eid, {}).get("archive_change")}
+        confirmed = body.get("acknowledged_archive_changes", [])
+        if (not isinstance(confirmed, list) or not all(isinstance(eid, str) for eid in confirmed)
+                or len(confirmed) != len(changes) or set(confirmed) != set(changes)):
+            raise ValueError("原始识别与当前档案存在差异，请逐条核对后选用原文，或改选档案现值")
         scope = _scope(body, slope_id)
         annotations = body.get("evidence_annotations", {})
         if not isinstance(annotations, dict) or not set(annotations) <= set(selected):
@@ -154,12 +180,10 @@ class HybridAssessment:
             row = copy.deepcopy(available.get(eid))
             if not row or not row["admissible"]:
                 raise ValueError("所选证据无效或归属/原文尚有冲突：" + str(eid))
+            row.pop("archive_change", None)  # Store confirmations beside the packet, never as model evidence.
             if row["source_kind"] == "document_excerpt":
-                source = slope_library.source_file(self.paths, row["source_hash"])
-                import fitz
-                with fitz.open(source) as pdf:
-                    if row["page"] > len(pdf):
-                        raise ValueError("原页定位超出文件范围")
+                if row["page"] > len(checks.document(row["source_hash"])):
+                    raise ValueError("原页定位超出文件范围")
             annotation = annotations.get(eid)
             if annotation is not None:
                 if not isinstance(annotation, dict) or annotation.get("confirmed") is not True:
@@ -181,9 +205,11 @@ class HybridAssessment:
             raise ValueError("请选择本次使用的规则")
         rules = []
         for ref in refs:
-            rule = get_entry(self.paths, ref["id"])
+            rule = checks.rule(ref["id"])
             if rule["revision"] != ref["revision"]:
                 raise VersionConflict("规则已更新，请重新核对")
+            if rule.get("parameter_error"):
+                raise ValueError("规则参数需要核对：" + rule["parameter_error"])
             if (rule.get("mode") == "disabled" or rule.get("source_status") == "unavailable"
                     or rule.get("stale") or rule.get("source_stale")):
                 raise ValueError("规则已停用或来源变化，需先核对：" + rule["title"])
@@ -199,7 +225,7 @@ class HybridAssessment:
             for rid in SCREENING_RULE_IDS:
                 if rid in selected_ids:
                     continue
-                rule = get_entry(self.paths, rid)
+                rule = checks.rule(rid)
                 if (rule.get("mode") not in {"context", "trial"} or rule.get("kind") != "qualitative"
                         or rule.get("source_status") == "unavailable" or rule.get("stale") or rule.get("source_stale")):
                     raise ValueError("低风险前置中高风险规则不可用，请先核对：" + rule["title"])
@@ -213,25 +239,30 @@ class HybridAssessment:
         if not isinstance(requests, list):
             raise ValueError("计算参数应为列表")
         method_ids = {m["id"] for m in methods()}
+        calculations = []
         for i, request in enumerate(requests):
-            if request.get("method_id") not in method_ids or not isinstance(request.get("inputs"), dict):
+            if (not isinstance(request, dict) or request.get("method_id") not in method_ids
+                    or not isinstance(request.get("inputs"), dict)):
                 raise ValueError("未知计算方法或参数格式错误")
             matches = [r for r in rules if r.get("method_id") == request["method_id"]
                        and r.get("executable") and (not request.get("rule_id") or request["rule_id"] == r["rule_id"])]
             if len(matches) != 1:
                 raise ValueError("计算需绑定本次唯一选定的可试算规则")
             rule = matches[0]
-            fixed = rule.get("method_parameters", {})
-            for key, value in fixed.items():
-                if key in request["inputs"] and request["inputs"][key] != value:
-                    raise ValueError("不能通过参数覆盖规则中的固定判据：" + key)
-            request["inputs"] = {**fixed, **request["inputs"]}
+            request["inputs"] = prepare_rule_inputs(request["method_id"], rule.get("method_parameters", {}),
+                                                     request["inputs"], allow_fixed=True)
             if ("scenario" in request["inputs"]
                     and request["inputs"]["scenario"] != scope["scenario"]["code"]):
                 raise ValueError("计算工况与本次评价工况不一致，请核对后分别建案")
             request.update(rule_id=rule["rule_id"], rule_revision=rule["revision"])
-            if not request.get("evidence_ids") or not set(request["evidence_ids"]) <= set(selected):
+            refs = request.get("evidence_ids")
+            if (not isinstance(refs, list) or not refs or not all(isinstance(k, str) for k in refs)
+                    or len(set(refs)) != len(refs) or not set(refs) <= set(selected)):
                 raise ValueError("计算参数必须绑定本次已核对证据")
+            key = (rule["rule_id"], request["inputs"], set(refs))
+            if key in calculations:
+                raise ValueError("同一规则、参数和证据已加入计算，请移除重复项")
+            calculations.append(key)
             _text(request.get("parameter_basis"), "参数取值依据")
             request.update(request_id="calc_" + str(i + 1), scope=scope, reviewed_by=actor)
         case_id = "hybrid_" + uuid.uuid4().hex
@@ -246,49 +277,27 @@ class HybridAssessment:
                 "packet_hash": identity("packet_", packet), "previous_case_id": body.get("previous_case_id"),
                 "identity_revision": current["identity"]["revision"],
                 "test_only": bool(self.paths.assessment_test_only)}
+        if changes:
+            case["acknowledged_archive_changes"] = changes
         if case["previous_case_id"]:
             previous = self.store.get("hybrid_case", case["previous_case_id"])
             if previous["slope_id"] != slope_id:
                 raise ValueError("修订不能改成另一处边坡")
         with self.store.transaction() as db:
             self.store.put("hybrid_case", case, db)
-        return self.get(case_id)
+        return self._get(case_id, checks)
 
     def staleness(self, case):
-        from .assessment_rule_library import get_entry
-        issues = []
-        try:
-            latest = slope_library.detail(self.paths, slope_id=case["slope_id"])
-            if latest["identity"]["revision"] != case.get("identity_revision"):
-                issues.append("边坡身份已经修改，请核对后新建评价版本")
-            bindings = {b["id"]: b for b in latest["sources"]}
-            for e in case["packet"]["evidence"]:
-                if e.get("attribute_record_id"):
-                    from ..library.slope_attributes import validate_frozen
-                    issues.extend(validate_frozen(self.paths, e))
-                    continue
-                b = bindings.get(e["binding_id"])
-                if not b or not b["identity_ready"] or b["revision"] != e["revision"]:
-                    issues.append("资料归属已经改变，请核对后新建评价版本")
-                elif not b["versions"] or b["versions"][0]["id"] != e["snapshot_id"]:
-                    issues.append("识别证据已有新版本，请核对后新建评价版本")
-                slope_library.source_file(self.paths, e["source_hash"])
-        except (KeyError, OSError, ValueError):
-            issues.append("原始资料不可用或指纹已经变化")
-        for r in case["packet"]["rules"]:
-            try:
-                current = get_entry(self.paths, r["rule_id"])
-                if (current["revision"] != r["revision"] or current.get("source_status") == "unavailable"
-                        or current.get("snapshot_hash") != r.get("snapshot_hash")
-                        or current.get("stale") or current.get("source_stale")):
-                    issues.append("规则或其原件已更新，请新建评价版本")
-            except (KeyError, ValueError, OSError):
-                issues.append("规则来源不可用，请先核对")
-        return sorted(set(issues))
+        with EvidenceChecks(self.paths) as checks:
+            return checks.inspect(case)["stale_reasons"]
 
     def get(self, case_id):
+        with EvidenceChecks(self.paths) as checks:
+            return self._get(case_id, checks)
+
+    def _get(self, case_id, checks):
         case = self.store.get("hybrid_case", case_id)
-        return {"case": case, "stale_reasons": self.staleness(case),
+        return {"case": case, **checks.inspect(case),
                 "read_only": not is_v2(case["packet"]),
                 "read_only_reason": "旧评价使用历史证据协议；原结果保留，重新选择资料可建立新版本。" if not is_v2(case["packet"]) else "",
                 "results": [r for r in self.store.rows("hybrid_result") if r["case_id"] == case_id],
@@ -296,7 +305,10 @@ class HybridAssessment:
 
     def history(self, slope_id):
         cases = [r for r in self.store.rows("hybrid_case") if r["slope_id"] == slope_id]
-        return [{k: r[k] for k in ("case_id", "created_at", "reason", "previous_case_id")} for r in reversed(cases)]
+        with EvidenceChecks(self.paths) as checks:
+            return [{**{k: r[k] for k in ("case_id", "created_at", "reason", "previous_case_id")},
+                     "read_only": not is_v2(r["packet"]), "stale_reasons": checks.inspect(r)["stale_reasons"]}
+                    for r in reversed(cases)]
 
     def supplement(self, body):
         """Explicitly archive and adopt a manual record, then freeze a new case."""
@@ -363,16 +375,15 @@ class HybridAssessment:
         if not is_v2(case["packet"]):
             raise VersionConflict("旧评价只读，请重新选择资料建立新版本；原结果不会重写")
         _require_known_scenario(case)
+        stale = self.staleness(case)
+        if stale:
+            raise VersionConflict("；".join(stale))
         question = body.get("question", "").strip()
         previous = None
         if question:
             previous = self.store.get("hybrid_result", body.get("result_id", ""))
             if previous["case_id"] != case["case_id"] or previous.get("status") != "completed":
                 raise ValueError("追问必须对应本案例已经完成的研判")
-        else:
-            stale = self.staleness(case)
-            if stale:
-                raise VersionConflict("；".join(stale))
         packet = copy.deepcopy(case["packet"])
         calculations = []
         if not question:
@@ -423,6 +434,8 @@ class HybridAssessment:
         decision = body.get("decision")
         if decision not in {"agree", "disagree", "needs_evidence"}:
             raise ValueError("请选择认可、不同意或待补证")
+        if decision == "agree" and has_unresolved_calculation(result):
+            raise ValueError("计算回执尚无有效结果，不能整体同意。可逐项记录核对意见并选择不同意或需要补充证据。")
         targets = {item["item_id"]: item for item in result.get("review_items", [])}
         items = body.get("items", [])
         if not isinstance(items, list):
@@ -462,6 +475,12 @@ def start_job(paths, body):
     if not is_v2(case["packet"]):
         raise VersionConflict("旧评价只读，请重新选择资料建立新版本")
     _require_known_scenario(case)
+    # Reject stale browser submissions before starting a job. The worker checks
+    # the sources again when it runs, including for follow-up questions.
+    if case["packet"].get("evidence"):
+        stale = service.staleness(case)
+        if stale:
+            raise VersionConflict("；".join(stale))
     job_id = "hybrid_job_" + uuid.uuid4().hex
     path = paths.output_dir / "assessment-workspace/tasks" / (job_id + ".json")
     key = (str(paths.output_dir.resolve()), body["case_id"])

@@ -157,6 +157,15 @@ def validate_basis(row, *, condition=False, calculation_ids=()):
         raise ValueError("引用计算回执的项目应明确标记为 calculation")
 
 
+def has_unresolved_calculation(result):
+    """A successful job can contain a receipt with no usable value, including a rule gap."""
+    for receipt in result.get("calculations", []):
+        calculation = receipt.get("result") or {}
+        if calculation.get("status") != "ok" or calculation.get("value") is None:
+            return True
+    return False
+
+
 def review_items(assessment, calculations=()):
     """Stable targets within one immutable result; not automatic fact approval."""
     answer = assessment or {}

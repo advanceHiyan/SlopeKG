@@ -84,7 +84,7 @@ test('unassigned material is saved before review and a master is created only af
   await page.locator('#bindError').getByText('外部编号必须同时填写编号所属范围').waitFor();
   await page.locator('#new-namespace').fill('单位A/G209');await page.getByRole('button',{name:'确认关联',exact:true}).click();
   await page.locator('#bindDialog').waitFor({state:'hidden'});
-  await page.locator('#detail summary').filter({hasText:'修改记录'}).click();
+  await page.locator('#detail summary').filter({hasText:'位置记录与管理'}).click();
   await page.locator('#detail').getByText('系统编号：',{exact:false}).waitFor();
   assert.equal(posted.at(-1).slope_id,'');assert.equal(posted.at(-1).identity.namespace,'单位A/G209');
   assert.match(await page.locator('#detail').textContent(),/permanent-id/);

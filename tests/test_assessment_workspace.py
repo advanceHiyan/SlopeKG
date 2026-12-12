@@ -212,6 +212,7 @@ class AssessmentWorkspaceTests(unittest.TestCase):
     @staticmethod
     def handler(path, body=None):
         handler = object.__new__(SlopeKGHandler)
+        handler.command = 'POST' if body is not None else 'GET'
         handler.path = path
         handler.write_json = Mock()
         handler.read_json_body = Mock(return_value=body)

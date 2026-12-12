@@ -97,7 +97,8 @@
     try {
       const plan = await api.requestJson('/api/deletions/preview', {method:'POST', body:{target}, signal:controller.signal});
       if (generation !== previewGeneration || !dialog.open) return;
-      dialog.innerHTML = '<h2>删除 ' + esc(plan.label) + '</h2><p>' + esc(plan.message) + '</p>' +
+      const title = target.kind === 'assessment' ? '删除评估记录 · ' : '删除 ';
+      dialog.innerHTML = '<h2>' + title + esc(plan.label) + '</h2><p>' + esc(plan.message) + '</p>' +
         (plan.blockers.length ? '<p role="alert"><strong>暂时不能删除，请先处理：</strong></p><ul>' + plan.blockers.map(b => '<li>' + (b.url ? '<a href="' + esc(b.url) + '">' + esc(b.label) + '</a>' : esc(b.label)) + (b.context ? '<small class="block">资料时期：'+esc(b.context)+(b.created_at?' · 创建于 '+esc(new Date(b.created_at).toLocaleString('zh-CN',{hour12:false})):'')+'</small>' : '') + (b.reasons?.length ? '<small class="block">'+b.reasons.map(esc).join('；')+'</small>' : '') + '</li>').join('') + '</ul>' :
           '<p>将永久删除该记录及对应文件，此操作不能撤销。</p>') +
         ((plan.effects || []).length ? '<ul>' + plan.effects.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul>' : '') +

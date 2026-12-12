@@ -9,6 +9,7 @@ VARIABLES = {'development': '发育程度', 'harm': '危害程度', 'assessment_
              'direct_loss_wan': '直接经济损失', 'deaths': '伤亡情况', 'observations': '现场观察',
              'geological_context': '地质环境', 'triggers_and_geological_context_review': '环境与诱因核对'}
 SCENARIOS = {'natural': '天然工况', 'rainstorm': '暴雨工况', 'earthquake': '地震工况',
+             'normal': '正常工况', 'rainfall': '降雨工况', 'unknown': '工况待核对',
              'unspecified': '工况未明确', 'other': '其他工况'}
 
 
@@ -56,9 +57,22 @@ def assessment_label(case, names=None):
     return '边坡 ' + case['slope_id'] if readable(case.get('slope_id')) else '名称未记录的评估对象'
 
 
-def assessment_state(case, results, reviews, hybrid=False):
+def assessment_state(case, results, reviews, hybrid=False, *, checks=None):
     # Follow-up answers are not new assessment conclusions. Never report an old
     # input revision as the current result, or a fact review as a result review.
+    if hybrid and checks is not None:
+        from ..assessment.evidence_contract import is_v2
+        packet = case.get('packet', {})
+        if not is_v2(packet):
+            return {'status': '历史评价只读', 'tone': 'pending', 'result_summary': '',
+                    'next_action': '打开记录查看原结果，重新选择资料后可建立新评价。'}
+        stale = checks.inspect(case)['stale_reasons']
+        if stale:
+            return {'status': '依据已变化，需重新核对', 'tone': 'pending', 'result_summary': '',
+                    'issue': '；'.join(stale), 'next_action': '打开记录，选择“补充资料 / 重新核对”。'}
+        if packet.get('scope', {}).get('scenario', {}).get('code') == 'unknown':
+            return {'status': '资料已保存，工况待核对', 'tone': 'pending', 'result_summary': '',
+                    'next_action': '打开记录，核对工况后建立新评价。'}
     evaluations = [r for r in results if not r.get('question')]
     current = [r for r in evaluations if hybrid and r.get('packet_hash') == case.get('packet_hash') or
                not hybrid and r.get('resolution_version') == case.get('resolution_version')]
@@ -69,6 +83,7 @@ def assessment_state(case, results, reviews, hybrid=False):
     matched = [r for r in reviews if (r.get('result_id') or r.get('target_id')) == result.get('result_id')]
     review = matched[-1] if matched else {}
     if hybrid:
+        from ..assessment.evidence_contract import has_unresolved_calculation
         assessment = result.get('assessment') or {}
         status = {'failed': '评估失败', 'calculated': '计算已完成，待复核'}.get(result.get('status'),
                   '已有研判建议，待复核' if assessment.get('decision') == 'propose' else '依据不足，未形成结论')
@@ -77,6 +92,8 @@ def assessment_state(case, results, reviews, hybrid=False):
         if review:
             status = {'agree': '已记录认可意见', 'disagree': '已有不同意见', 'needs_evidence': '复核要求补充资料'}.get(review.get('decision'), status)
             issue = review.get('reason') or issue
+        elif result.get('status') == 'calculated' and has_unresolved_calculation(result):
+            status = '计算未得到完整结果，需核对'
         next_action = '打开评估，查看依据、缺口和复核意见。'
     else:
         workflow = result.get('workflow_status')
@@ -98,7 +115,7 @@ def assessment_state(case, results, reviews, hybrid=False):
             'result_summary': summary, 'issue': issue, 'next_action': next_action}
 
 
-def assessment_items(dbs):
+def assessment_items(dbs, *, checks=None):
     names = {}
     for tables in dbs.values(): names.update(slope_names(tables))
     items = []
@@ -130,7 +147,8 @@ def assessment_items(dbs):
                         'source_names': sources, 'created_at': case.get('created_at', ''),
                         'version_label': (f"输入第 {case['resolution_version']} 版 · " if case.get('resolution_version') else '') + f'{len(by_case[rid])} 次结果',
                         'view_label': '查看评估', 'slope_id': case.get('workspace_slope_id') or case.get('slope_id', '')}
-                item.update(assessment_state(case, by_case[rid], by_review[rid], table == 'hybrid_case'))
+                item.update(assessment_state(case, by_case[rid], by_review[rid], table == 'hybrid_case',
+                                            checks=checks if database == 'assessment-workspace/assessment.sqlite' else None))
                 items.append(item)
     return items
 

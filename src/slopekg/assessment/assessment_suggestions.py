@@ -116,10 +116,14 @@ def suggest(rows, rules):
     reasons, gaps = [], []
     result = {"evidence_ids": [], "rule_ids": [], "reasons": reasons, "gaps": gaps}
     groups = defaultdict(list)
-    skipped, factors, mixed = 0, 0, 0
+    skipped, archived, factors, mixed = 0, 0, 0, 0
     for row in rows:
         if not _usable(row):
-            skipped += 1
+            if (row.get("review_status") == "archive_adopted" and row.get("admissible")
+                    and row.get("identity_ready") and row.get("quote") and not row.get("issues")):
+                archived += 1
+            else:
+                skipped += 1
             continue
         field = _text(row.get("field"))
         if _FACTOR.search(field + " " + row["quote"]):
@@ -135,13 +139,16 @@ def suggest(rows, rules):
         groups[_group(row)].append(row)
     if skipped:
         gaps.append(f"{skipped} 条记录的归属、原文或采用状态待核对，未列入建议。")
+    if archived:
+        gaps.append(f"{archived} 条档案采用值未自动勾选。需要引用时可在「全部」中核对来源并选入。")
     if factors:
         gaps.append("请另行核对系数和稳定性评价的部位、工况，不能据此判定整坡风险。")
     if mixed:
         gaps.append("有记录同时提及不同工况，需分开核对。")
     related = [matched for group in groups.values() if (matched := _related_rows(group))]
     if not related:
-        gaps.append("请先关联并核对原文或现场记录。" if not rows else "未找到可直接对照的灾种或变形记录，请核对原文。")
+        if archived != len(rows) or not archived:
+            gaps.append("请先关联并核对原文或现场记录。" if not rows else "未找到可直接对照的灾种或变形记录，请核对原文。")
         return result
 
     candidates = []

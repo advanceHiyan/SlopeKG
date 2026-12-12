@@ -123,6 +123,10 @@ def _archived_figures(detail):
             for index, asset in enumerate(version['figures'])]
 
 
+def candidate_key(binding_id, snapshot_id, fact_index):
+    return 'candidate_' + lib.digest([binding_id, snapshot_id, fact_index])
+
+
 def _candidates(detail, compiled, versions=()):
     rows = []
     fields = {f['code']: f for f in compiled['fields']}
@@ -139,7 +143,7 @@ def _candidates(detail, compiled, versions=()):
             field = fields.get(fact.get('attribute_code'))
             references = [{'physical_page': e.get('physical_page', e.get('page')), 'quote': e.get('quote', '')}
                           for e in fact['evidence']]
-            candidate_id = 'candidate_' + lib.digest([binding['id'], version['id'], index])
+            candidate_id = candidate_key(binding['id'], version['id'], index)
             rows.append({'candidate_id': candidate_id,
                          'existing_record_id': recorded.get(candidate_id, ''),
                          'field_code': field['code'] if field else None,
@@ -191,16 +195,27 @@ class PdfChecks(ExitStack):
         super().__init__()
         self.paths, self.db = paths, db
         self.documents, self.pages, self.errors = {}, {}, {}
+        self.verified_sources = {}
 
-    def document(self, sha):
-        import fitz
+    def source(self, sha):
         if not isinstance(sha, str) or not sha:
             raise ValueError('原件缺少内容指纹')
         if sha in self.errors:
             raise ValueError(self.errors[sha])
+        if sha not in self.verified_sources:
+            try:
+                self.verified_sources[sha] = (lib.source_file(self.paths, sha, db=self.db)
+                                              if self.db is not None else lib.source_file(self.paths, sha))
+            except (KeyError, OSError, ValueError) as exc:
+                self.errors[sha] = '原件不可用或指纹不一致，请核对归档文件'
+                raise ValueError(self.errors[sha]) from exc
+        return self.verified_sources[sha]
+
+    def document(self, sha):
+        import fitz
+        path = self.source(sha)
         if sha not in self.documents:
             try:
-                path = lib.source_file(self.paths, sha, db=self.db) if self.db is not None else lib.source_file(self.paths, sha)
                 self.documents[sha] = self.enter_context(fitz.open(path))
             except (KeyError, OSError, RuntimeError, ValueError) as exc:
                 self.errors[sha] = '原件不可用或指纹不一致，请核对归档文件'
@@ -401,11 +416,12 @@ def _view(paths, detail, versions, reviews, compiled, checks=None):
                         'blocked': sum(not r['admissible'] for r in effective.values())}}
 
 
-def view(paths, slope_id):
-    detail = lib.detail(paths, slope_id=slope_id)
+def view(paths, slope_id, *, detail=None, checks=None):
+    if detail is None:
+        detail = lib.detail(paths, slope_id=slope_id)
     with lib.database(paths) as db:
         versions, reviews = _stored(db, slope_id)
-    return _view(paths, detail, versions, reviews, attribute_contract.contract(paths))
+    return _view(paths, detail, versions, reviews, attribute_contract.contract(paths), checks)
 
 
 def _write_state(db, paths, slope_id, version):
@@ -816,10 +832,13 @@ def append_shared_in_transaction(db, paths, detail, shared, actor, reason, check
     return len(proposed)
 
 
-def adopted_evidence(paths, slope_id):
-    current = view(paths, slope_id)
+def adopted_evidence(paths, slope_id, *, detail=None, checks=None, records=None):
+    """Optional records index shares this exact read with assessment source checks."""
+    current = view(paths, slope_id, detail=detail, checks=checks)
     rows = []
     for record in current['adopted_records']:
+        if records is not None:
+            records[record['record_id']] = record
         if not record['assessment_eligible']:
             continue
         source = record['source']
@@ -853,13 +872,14 @@ def adopted_evidence(paths, slope_id):
     return rows
 
 
-def validate_frozen(paths, row):
+def validate_frozen(paths, row, *, index=None):
     try:
-        current = adopted_evidence(paths, row['slope_id'])
-        actual = next((r for r in current if r['evidence_id'] == row.get('evidence_id')), None)
+        if index is None:
+            index = {r['evidence_id']: r for r in adopted_evidence(paths, row['slope_id'])}
+        actual = index.get(row.get('evidence_id'))
         if not actual:
             return ['属性记录已有修订、未采用或来源已失效，请核对后新建评价版本']
-        keys = ('attribute_record_id', 'attribute_revision', 'attribute_review_revision',
+        keys = ('slope_id', 'attribute_record_id', 'attribute_revision', 'attribute_review_revision',
                 'source_kind', 'source', 'fact_scope', 'field_code', 'value', 'unit', 'quote')
         if any(actual.get(k) != row.get(k) for k in keys):
             return ['属性记录或核对版本已经变化，请新建评价版本']

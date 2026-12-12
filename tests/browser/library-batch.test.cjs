@@ -5,9 +5,9 @@ const assert = require('node:assert/strict');
 const {JSDOM} = require('jsdom');
 const read = file => readFileSync(path.resolve(__dirname,'../../web',file),'utf8');
 const tick = () => new Promise(r => setImmediate(r));
-async function screen(t,single=false,fail=false,archived=false){
+async function screen(t,single=false,fail=false,archived=false,context=''){
   const dom = new JSDOM(read('library-batch.html'),{runScripts:'outside-only',
-    url:'http://slopekg.test/web/library-batch.html?'+(single?'slope_id=old':'snapshot_id=snap')});
+    url:'http://slopekg.test/web/library-batch.html?'+(single?'slope_id=old':'snapshot_id=snap')+context});
   t.after(()=>dom.window.close());
   const w=dom.window,$=id=>w.document.getElementById(id),find=q=>w.document.querySelector(q);
   w.HTMLElement.prototype.scrollTo=w.scrollTo=()=>{};
@@ -123,6 +123,17 @@ test('edit an adopted value without reposting original candidates and retain edi
   assert.equal(body.rows[0].items[0].record_revision,3);
   assert.match($('notice').textContent,/变更/);
   $('prev').click();assert.equal(find('[data-edit=edit]').value,'约10');
+});
+test('both returns from a successful supplement preserve the original case but not in the write payload',async t=>{
+  const {find,$,posts,change,submit}=await screen(t,true,false,false,'&hybrid_case=c1');
+  change(find('[data-edit=edit]'),'约10');
+  $('next').click();await submit();
+  assert.equal(posts.length,1);
+  assert.equal(posts[0].slope_id,'old');
+  assert.equal(Object.hasOwn(posts[0],'hybrid_case'),false);
+  for(const a of [$('return'),find('#done a.button')]){
+    assert.deepEqual(Object.fromEntries(new URL(a.href).searchParams),{slope_id:'old',hybrid_case:'c1'});
+  }
 });
 test('selection and bulk fill affect only filtered records, even after changing tabs',async t=>{
   const {find,$,change,w}=await screen(t);

@@ -96,6 +96,15 @@ class SuggestionTests(unittest.TestCase):
         self.assertEqual(result["evidence_ids"], ["human_adopted"])
         self.assertEqual(result["rule_ids"], ["macro"])
 
+    def test_archived_values_are_distinct_from_unusable_evidence(self):
+        row = evidence('a', attribute_record_id='height1', review_status='archive_adopted')
+        only = suggest([row], [rule('r')])
+        self.assertEqual(only['evidence_ids'], [])
+        self.assertIn('档案采用值未自动勾选', ''.join(only['gaps']))
+        self.assertNotIn('归属', ''.join(only['gaps']))
+        mixed = suggest([row, evidence('b', admissible=False)], [rule('r')])
+        self.assertIn('1 条记录的归属', ''.join(mixed['gaps']))
+
     def test_dictionary_classification_alone_cannot_create_observation(self):
         rows = [evidence("a", label="块体", field="裂缝 / 长度", quote="长度约7米"),
                 evidence("b", label="块体", field="破坏形式", quote="滑移式崩塌危岩体")]
