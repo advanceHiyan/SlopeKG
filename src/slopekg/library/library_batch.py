@@ -151,7 +151,7 @@ def _preview(paths, db, checks, snapshot, slope_id, inputs):
                 issues.extend(observed['conflicts'])
                 matches = identity.proposals(db, {'label':first['label'], 'attributes':fields})
                 if any(p['rank'] >= 60 and not p['conflicts'] for p in matches):
-                    issues.append('已有相似档案，请回识别资料选择“单独处理这处边坡的归属”')
+                    issues.append('已有相似档案，请先核对归属，避免重复建档')
             detail = (lib.detail(paths, slope_id=owner, db=db, compact=True, inputs=inputs) if owner else {'sources':members})
             profile = detail.get('identity') or {}
             row = {'id':first['id'], 'slope_id':owner, 'issues':issues,

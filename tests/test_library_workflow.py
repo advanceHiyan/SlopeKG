@@ -4,7 +4,7 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 import unittest
-from slopekg.library import slope_library as lib, slope_attributes as attrs, deletion
+from slopekg.library import slope_library as lib, slope_attributes as attrs, deletion, library_batch, slope_identity
 from slopekg.core.storage import write_json
 from tests import test_deletion
 from tests.test_attribute_contract import dictionary
@@ -123,6 +123,86 @@ if __name__=='__main__':unittest.main()
 class SlopeGroupsTests(unittest.TestCase):
     setUp = test_deletion.DeletionTests.setUp
     run_data = test_deletion.DeletionTests.run_data
+
+    def test_design_worksites_reach_review_with_parts_but_no_automatic_binding(self):
+        write_json(self.paths.attribute_dictionary_file, dictionary())
+        run = self.run_data()
+        doc = run['documents'][0]
+        doc['objects'] = [
+            {'id':'route', 'type':'route_segment', 'name':'G101 K1+000-K9+000'},
+            {'id':'o1', 'type':'hazard_slope', 'name':'K2+010-K2+090右侧危岩体', 'parent_object':'route'},
+            {'id':'o2', 'type':' Hazard-Slope ', 'name':'K3+040-K3+110左侧工点', 'parent_object':'route'},
+            {'id':'sub', 'type':'slope_part', 'name':'上部土质边坡', 'parent_object':'o1'},
+            {'id':'mass', 'type':'rock_mass', 'name':'危岩体块石', 'parent_object':'o1'},
+            {'id':'joint', 'type':'structural_plane', 'name':'节理面', 'parent_object':'o1'},
+            {'id':'point', 'type':'survey_point', 'name':'边坡测量控制点', 'parent_object':'o1'},
+            {'id':'site', 'type':'hazard_site', 'name':'独立灾害点'},
+            {'id':'other', 'type':'slope_part', 'name':'独立边坡部位'}]
+        saved = lib.ingest(self.paths, run, explicit=True)['snapshots'][0]
+        detail = lib.detail(self.paths, snapshot_id=saved['id'])
+        cases = detail['document']['slope_groups']
+        self.assertEqual([c['label'] for c in cases], [doc['objects'][i]['name'] for i in (1,2)])
+        self.assertEqual([len(c['member_ids']) for c in cases], [5,1])
+        self.assertEqual((saved['recognized_slopes'], saved['linked_slopes']), (2,0))
+        self.assertEqual(lib.receipt_for_run(self.paths, run['run_id'])['counts']['recognized_slopes'], 2)
+        rows = library_batch.preview(self.paths, snapshot=saved['id'])['rows']
+        self.assertEqual([r['identity']['start_station_m'] for r in rows], [2010,3040])
+        self.assertTrue(all(r['identity']['route_code']=='G101' and not r['slope_id'] for r in rows))
+        route = next(r for r in detail['sources'] if r['label']=='G101 K1+000-K9+000')
+        info = slope_identity.preview(self.paths, binding_id=route['id'])['source']
+        self.assertFalse(info['conflicts'])
+        self.assertEqual(info['attributes'], {'route_code':'G101','start_station_m':1000,'end_station_m':9000})
+        self.assertFalse(lib.catalog(self.paths)['slopes'])
+
+    def test_saved_design_can_match_survey_without_creating_duplicate(self):
+        write_json(self.paths.attribute_dictionary_file, dictionary())
+        run = self.run_data()
+        obj = run['documents'][0]['objects'][0]
+        obj.update(type='slope', name='G101 K5+010-K5+090右侧边坡')
+        saved = lib.ingest(self.paths, run)['snapshots'][0]
+        case = lib.detail(self.paths, snapshot_id=saved['id'])['document']['slope_groups'][0]
+        identity = slope_identity.preview(self.paths, binding_id=case['id'])['source']['attributes']
+        existing = lib.bind(self.paths, {'binding_id':case['id'], 'revision':0, 'name':obj['name'],
+            'identity':identity, 'actor':'tester', 'reason':'verified synthetic source', 'confirmed':True})['slope']
+        reopened = lib.ingest(self.paths, run)['snapshots'][0]
+        self.assertEqual((reopened['recognized_slopes'], reopened['linked_slopes']), (1,1))
+        design = self.run_data(rid='second-source')
+        doc = design['documents'][0]
+        import fitz
+        pdf = self.paths.raw_dir / 'design.pdf'
+        with fitz.open() as original:
+            original.new_page().insert_text((30,30),'Design: Height 10 m')
+            original.save(pdf)
+        doc.update(path=str(pdf), source_sha256=lib.file_hash(pdf))
+        doc['objects'][0].update(type='hazard_slope', name='G101 K5+010-K5+090右侧危岩体')
+        saved = lib.ingest(self.paths, design)['snapshots'][0]
+        self.assertEqual((saved['recognized_slopes'], saved['linked_slopes']), (1,0))
+        rows = library_batch.preview(self.paths, snapshot=saved['id'])['rows']
+        self.assertEqual(len(rows), 1)
+        self.assertFalse(rows[0]['slope_id'])
+        self.assertIn('已有相似档案', ' '.join(rows[0]['issues']))
+        match = slope_identity.preview(self.paths, binding_id=rows[0]['id'])
+        self.assertEqual(match['candidates'][0]['slope_id'], existing['id'])
+        self.assertFalse(match['auto_linked'])
+        self.assertEqual(len(lib.catalog(self.paths)['slopes']), 1)
+
+    def test_hazard_parent_is_not_an_extra_slope_when_specific_slopes_exist(self):
+        run = self.run_data()
+        doc = run['documents'][0]
+        doc['objects'] = [
+            {'id':'parent','name':'危岩体治理点','type':'hazard_slope'},
+            {'id':'o1','name':'第一段','type':'slope','parent_object':'parent'},
+            {'id':'o2','name':'第二段','type':'边坡','parent_object':'parent'}]
+        saved = lib.ingest(self.paths, run)['snapshots'][0]
+        cases = lib.detail(self.paths, snapshot_id=saved['id'])['document']['slope_groups']
+        self.assertEqual({c['label'] for c in cases}, {'第一段','第二段'})
+        self.assertEqual(len({c['group_id'] for c in cases}), 1)
+
+    def test_first_save_of_non_slope_facts_reports_no_worksites(self):
+        run = self.run_data()
+        run['documents'][0]['objects'] = [{'id':'o1', 'type':'survey_point', 'name':'边坡控制点'}]
+        saved = lib.ingest(self.paths, run, explicit=True)['snapshots'][0]
+        self.assertEqual((saved['facts'], saved['recognized_slopes'], saved['linked_slopes']), (1,0,0))
 
     def test_one_saved_source_tracks_each_slope_without_counting_rules_or_parts(self):
         run=self.run_data();doc=run['documents'][0];base=doc['facts'][0]

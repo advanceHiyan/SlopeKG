@@ -1,7 +1,7 @@
 """User-facing source state: saving, assigning and adopting are distinct actions."""
 from collections import defaultdict
 from .reference_index import ReferenceIndex
-from .source_groups import slope_groups
+from .source_groups import group_counts, slope_groups
 
 
 TABLES = ('snapshots', 'records', 'bindings', 'slopes', 'history', 'attribute_versions', 'attribute_reviews')
@@ -58,12 +58,13 @@ def describe(tables):
             owner = case['slope_id']
             members = [b['id'] for b in owners if owner and b['slope_id'] == owner]
             case['adopted_fields'] = len(set().union(*(adopted_bindings[(sid, bid)] for bid in members)))
-        linked_cases = sum(bool(c['slope_id']) for c in cases)
+        counts = group_counts(cases)
+        linked_cases = counts['linked_slopes']
         dossiers = len({c['slope_id'] for c in cases if c['slope_id']})
         label = (f"{len(cases)} 个识别项 · 已关联 {dossiers} 处档案 · 待关联 {len(cases)-linked_cases} 项"
                  if cases else '已保存识别资料 · 尚未识别到明确边坡')
         result[sid] = {'stage':stage, 'label':label, 'slope_groups':cases,
-            'recognized_slopes':len(cases), 'linked_slopes':linked_cases,
+            **counts,
             'name':data.get('name', sid), 'facts':sum(len(index.payload(r).get('facts', [])) for r in rows),
             'objects':len(rows), 'unlinked_objects':sum(not b.get('slope_id') for b in owners),
             'slopes':[{'id':s, 'name':slopes.get(s,s)} for s in sorted(linked)], 'adopted_fields':count,

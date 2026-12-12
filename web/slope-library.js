@@ -131,7 +131,7 @@
   }
   function caseState(c){
     const source=current.sources.find(s=>s.id===c.id);
-    if(!c.slope_id)return '待建档';
+    if(!c.slope_id)return '待核对归属';
     if(source&&!source.identity_ready)return '已建档 · 归属需复核';
     return c.adopted_fields?`已建档 · 已入库 ${c.adopted_fields} 项属性`:'已建档 · 仅关联原文';
   }

@@ -9,6 +9,8 @@ import re
 import unicodedata
 from difflib import SequenceMatcher
 
+from .source_groups import slope_kind
+
 
 class IdentityConflict(ValueError):
     """A stale revision, duplicate business key, or unacknowledged conflict."""
@@ -169,8 +171,15 @@ def source_identity(db, binding, cache=None):
     objects, by_key = cache.get(snapshot_key, ([], {}))
     # Read identity from this slope/hazard, never from siblings or a whole contract range.
     local = [obj] if obj else []
-    local += [o for o in objects if o.get('parent') in {obj.get('key'), obj.get('label')} and
-              re.fullmatch(r'边坡|高边坡|slope|landslide|滑坡', str(o.get('kind','')), re.I)]
+    children = [o for o in objects if o.get('parent') in {obj.get('key'), obj.get('label')}
+                and slope_kind(o.get('kind'))]
+    if children:
+        # A route or contract may list many independent worksites. Its own
+        # identity must not inherit their stations or sides.
+        members = {json.loads(r[0])['key'] for r in db.execute(
+            '''SELECT r.payload FROM records r JOIN bindings b ON b.id=r.binding_id
+               WHERE r.snapshot_id=? AND b.group_id=?''', (row['id'], root['id']))}
+        local.extend(o for o in children if o['key'] in members)
     ancestors = []; cursor = obj; seen = set()
     while cursor and cursor.get('key') not in seen:
         seen.add(cursor.get('key'))

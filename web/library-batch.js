@@ -72,6 +72,11 @@
       return r;
     });
     $('sourceName').textContent = data.name;
+    if (!single && !rows.length) {
+      $('title').textContent = '查看识别资料';
+      $('loading').innerHTML = '这份资料没有可整表核对的工点。<a href="'+h(back)+'">返回资料库查看原文和其他对象 →</a>';
+      return;
+    }
     $('title').textContent = single ? '整表修改属性' : rows.some(r=>!r.slope_id) ? '整表核对入库' : '整表查看与修改';
     $('loading').hidden = true;
     $('workspace').hidden = false;
@@ -95,6 +100,8 @@
     const edit = (key,label)=>'<input aria-label="'+label+' '+(id+1)+'" data-loc="'+key+'" value="'+h(r[key])+'" '+disabled+'>';
     const partCheck = r.special ? '<label class="special"><input type="checkbox" data-part '+(r.confirmed?'checked':'')+'>'+ (r.parts.length>1 ?
       '已确认这些部位属于同一处，合为一档' : '已确认以上附属对象属于本坡')+'</label>' : '';
+    const review = !r.slope_id && scope.snapshot_id ?
+      '<a href="'+h(back+'&case='+encodeURIComponent(r.id))+'">核对已有档案 →</a>' : '';
     const notes = r.issues.length ? '<div class="warn">'+h(r.issues.join('，'))+'</div>' :
       r.slope_id ? '<a href="./slope-library.html?slope_id='+encodeURIComponent(r.slope_id)+'">单独修改 ↗</a>' :
       (!r.side ? '<span class="warn">侧别不明可留空</span>':'');
@@ -102,6 +109,7 @@
       (r.issues.length?' disabled':'')+'> '+(id+1)+'</label></td><td><strong>'+r.parts.map(h).join('<br>')+'</strong>'+
       (r.extra.length?'<div>同时关联 '+r.extra.map(h).join('、')+'</div>':'')+partCheck+
       '<div class="source-parts">'+(r.slope_id?'<span>已建档 · '+(saved?'已采用 '+saved+' 项':'仅关联原文')+'</span>':'')+
+      review+
       '<button class="page" data-attrs="'+id+'">'+(saved?'修改属性':r.slope_id?'查看资料':'核对属性')+' ↗</button>'+
       '<details><summary>'+r.source_labels.length+' 个对象</summary>'+r.source_labels.map(h).join('<br>')+'</details></div></td>'+
       '<td>'+edit('route','路线')+'</td><td>'+edit('start','起点')+'</td><td>'+edit('end','终点')+'</td><td><select aria-label="侧别 '+(id+1)+'" data-loc="side" '+disabled+'>'+

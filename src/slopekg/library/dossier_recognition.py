@@ -9,6 +9,7 @@ from urllib.parse import urlencode
 from ..core.identity import STATION_RE, stable_id
 from .manual_contract import FIELD_SPECS
 from .manual_validation import normalize_field_value
+from .source_groups import slope_kind
 from ..basic_scan.sections import station_bounds
 from ..core.storage import read_json, verify_file_sha256, write_json
 
@@ -69,7 +70,7 @@ def _objects(document):
     for obj in document.get("objects", []):
         kind = obj.get("type") or ""
         if (isinstance(kind, str) and obj.get("id") in object_ids and obj.get("document_id") == document["id"]
-                and re.search(r"边坡|滑坡|危岩|崩塌", kind)
+                and (slope_kind(kind) or re.search(r"边坡|滑坡|危岩|崩塌", kind))
                 and not re.search(r"部位|分区|局部|断面|剖面|照片|表格|监测|工程|隐患点", kind)):
             yield obj
 

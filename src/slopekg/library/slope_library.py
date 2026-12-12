@@ -19,6 +19,7 @@ import sqlite3
 import uuid
 
 from ..core.storage import read_json, read_jsonl
+from .source_groups import group_counts, slope_groups
 
 
 def encoded(value):
@@ -375,12 +376,15 @@ def _ingest_document(paths, run, doc, route, run_id):
         db.execute('INSERT OR IGNORE INTO sources VALUES(?,?,?)', (sha, source.name, target.stat().st_size))
         db.execute('INSERT OR IGNORE INTO snapshots VALUES(?,?,?,?,?,?)',
                    (snapshot_id, route, run_id, sha, now(), encoded(payload)))
+        observations = []
         for obj in objects:
             # Save source-local observations first. Only a reviewed binding may
             # resolve an actual slope; a new recognition never creates a master.
             binding = _binding_id(sha, obj, objects)
-            existing = db.execute('SELECT id FROM bindings WHERE id=?', (binding,)).fetchone()
-            if not existing:
+            existing = db.execute('SELECT group_id,slope_id FROM bindings WHERE id=?', (binding,)).fetchone()
+            if existing:
+                group_id, slope_id = existing
+            else:
                 root = _root_object(obj, objects)
                 group_id = _binding_id(sha, root, objects) if root else binding
                 known = db.execute('SELECT slope_id FROM bindings WHERE id=?', (group_id,)).fetchone()
@@ -389,7 +393,12 @@ def _ingest_document(paths, run, doc, route, run_id):
                            (binding, sha, obj['label'], slope_id, group_id))
             db.execute('INSERT OR IGNORE INTO records VALUES(?,?,?,?)',
                        (digest([snapshot_id, obj['key']]), snapshot_id, binding, encoded(obj)))
+            observations.append({'id':binding, 'group_id':group_id, 'slope_id':slope_id,
+                                 'label':obj['label'], 'object':obj})
+    # The first save needs the same counts as a reopened snapshot. A document
+    # can contain facts without any worksite suitable for the batch editor.
     return {'id': snapshot_id, 'document_id': doc['id'], 'objects': len(objects),
+            **group_counts(slope_groups(observations)),
             'facts': sum(len(o['facts']) for o in objects), 'url': '/web/slope-library.html?snapshot='+snapshot_id}
 
 
