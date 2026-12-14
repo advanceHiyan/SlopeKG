@@ -18,12 +18,15 @@ class HybridLifecycleTests(unittest.TestCase):
         from slopekg.assessment.evidence_contract import normalize_fact_scope
         self.slope = {"id": "slope", "name": "测试边坡"}
         self.detail = {"identity": {"revision": 1, "scope_revision": 1}, "slope": self.slope, "sources": []}
+        self.detail["subjects"] = [{"id": "upper", "kind": "part", "label": "上部"},
+                                   {"id": "lower", "kind": "part", "label": "下部岩质坡面"}]
         self.sources = [dict(evidence_id='v1', slope_id=self.slope['id'], attribute_record_id='height',
                     attribute_revision=1, review_status='archive_adopted',
                     identity_ready=True, admissible=True, issues=[], field_code='slope_height_m', field='坡高',
                     value=10, normalized_value={"value":"10","unit":"m"}, unit='m', source_kind='document_excerpt',
                     source_hash='a'*64, page=1, document='观察记录', quote='height 10 m', source={'references':[]},
-                    fact_scope=normalize_fact_scope({'subject': {'part_raw': '上部'}, 'stage':'current',
+                    subject_id='upper',
+                    fact_scope=normalize_fact_scope({'subject': {'part_raw': '上部'}, 'stage':'current','scope_kind':'local',
                               'role':'observed','scenario':{'code':'natural','raw':'天然','status':'known'}},
                               object_id=self.slope['id']))]
         self.extra_rules = []
@@ -40,7 +43,7 @@ class HybridLifecycleTests(unittest.TestCase):
             'status': 'completed', 'assessment': {'decision': 'abstain', 'summary': '测试缺项',
                 'support': [], 'counterevidence': [], 'missing': ['缺联动资料'], 'judgments': []}})
         selection = self.api.sources(self.slope['id'])
-        self.body = {'slope_id': self.slope['id'], 'part_raw': '上部', 'selection_version': selection['selection_version'],
+        self.body = {'slope_id': self.slope['id'], 'subject_id':'upper', 'part_raw':'上部', 'selection_version':selection['selection_version'],
             'evidence_ids': [e['evidence_id'] for e in selection['evidence'] if e['admissible']],
             'rule_refs': [{'id': 'R1', 'revision': 1}], 'actor': 'tester', 'reason': 'checked original and period',
             'evidence_reviewed': True, 'time': {'start': '2020-01-01', 'end': '2020-01-01'}, 'scenario': 'natural'}
@@ -265,7 +268,9 @@ class HybridLifecycleTests(unittest.TestCase):
                    recorded_by='记录人', original_description=row['quote'])
         row.pop('source_hash')
         row.pop('page')
-        row['fact_scope']=normalize_fact_scope({'observation_time':{'precision':'day','start':'2020-01-01'}},
+        row.pop('subject_id')
+        self.body.pop('subject_id')
+        row['fact_scope']=normalize_fact_scope({'scope_kind':'whole','observation_time':{'precision':'day','start':'2020-01-01'}},
                                                object_id=self.slope['id'])
         self.body.pop('part_raw')
         self.body['selection_version'] = self.api._selection(self.slope['id'])['selection_version']

@@ -31,7 +31,9 @@ from .assessment_conditions import (
     validate_policy_packet,
     validate_rule_checks,
 )
-from .evidence_binding import bind_parameters, check_types, disjoint_references, rule_fields, validate_target_use
+from .evidence_binding import (INVENTORY, bind_parameters, check_types, disjoint_references,
+                               rule_fields, validate_target_use, excluded_reason)
+from .rule_inputs import input_slots, is_special, qualitative_gap
 from .evidence_contract import (
     PROTOCOL_VERSION,
     SOURCE_KINDS,
@@ -71,7 +73,7 @@ submit_assessment 会检查规则、引用、计算回执和证据覆盖。只�
 不要自行批准或修改规则；不要发布预警、工程签认或未来发生概率。"""
 
 SYSTEM_V2 = """
-研判对象以 scope.subject.part_raw 为准，空值表示整坡。scope_use=local_observation 是局部观察，只能作顶层补充或说明缺项，不可替代整坡参数、判断或核查条件的依据。
+研判对象以 scope.subject 的边坡编号及 subject_id 为准，part_raw 只是对象路径。证据原文部位为空不代表整坡。scope_use=local_observation 是局部观察，只能作顶层补充或说明缺项，不可替代整坡参数、判断或核查条件的依据。
 本案使用 slopekg.hybrid-evidence/2，以下逐项协议替代前面的旧版简写：
 manual 为人工填写，保留其依据，不能替代原件或现场调查。仅确定性判据可以采用 calculation，定性条件不能套用其他方法的计算回执。灾害历史只提供核查线索，滑塌不等同崩塌，技术状况等级不替代预警等级。
 case.scope 是评价问题的范围，不是每条原文的事实范围。每条证据的 fact_scope 单独记录对象、部位、observation_time（观测时间）、report_time（报告时间）及工况；unknown 保持未知。report_time 不得替代 observation_time，“目前”等不详日期不得套用报告所载勘察期。source_kind=field_observation 是人工现场记录，不是PDF引文；其 quote 为原始现场描述，引用时保留来源类别。
@@ -134,6 +136,8 @@ def validate_packet(packet):
                 raise ValueError("研判只接受可核验的已采用档案属性")
             fact_scope = validate_fact_scope(row.get("fact_scope"), object_id=object_id(packet["scope"]))
             validate_target_use(row, packet["scope"])
+            if reason := excluded_reason(row):
+                raise ValueError(reason)
             if row.get("source_kind") not in SOURCE_KINDS:
                 raise ValueError("证据须明确为归档原文、现场记录或人工填写")
             if "scope" in row:
@@ -184,6 +188,10 @@ def validate_packet(packet):
             expected = bind_parameters(request, rule, evidence, packet["scope"])
             if request.get("parameter_evidence") != expected:
                 raise ValueError("试算参数与对应的档案依据已变化")
+            if is_special(rule):
+                from .special_inputs import input_provenance
+                if request.get("input_provenance") != input_provenance(request["inputs"], rule, expected):
+                    raise ValueError("专项计算书参数出处与本次取值不一致")
         if request.get("scope", packet["scope"]) != packet["scope"]:
             raise ValueError("calculation scope differs from this case")
     validate_policy_packet(packet)
@@ -329,10 +337,17 @@ def validate_submission(answer, packet, calculations, *, access=None, question=F
             if not judgment["support"]:
                 raise ValueError("每个候选判断都必须绑定自己的原文依据")
             fields = rule_fields(rules[key])
+            if is_special(rules[key]):
+                raise ValueError("专项计算仅返回试算回执，不能直接形成等级判断")
             if not fields:
                 raise ValueError("本条款尚未绑定可核实的档案字段，请记录缺项")
-            rows = check_types(judgment, evidence, packet["scope"], fields=fields)
+            rows = check_types(judgment, evidence, packet["scope"], fields=fields, slots=input_slots(rules[key]))
             if rules[key]["kind"] == "qualitative":
+                supported = {evidence[ref["evidence_id"]]["field_code"] for ref in judgment["support"]}
+                if gap := qualitative_gap(rules[key], supported):
+                    raise ValueError(gap)
+                if all(evidence[ref["evidence_id"]]["field_code"] in INVENTORY for ref in judgment["support"]):
+                    raise ValueError("设施清单不能单独证明损毁程度或功能状态")
                 if judgment["basis_kind"] == "calculation":
                     raise ValueError("定性条款不能用其他方法的计算回执代替原文依据")
                 if any(r["fact_scope"].get("role") in {"requirement", "design"} for r in rows):
@@ -442,7 +457,8 @@ def tool_operation(workspace, action, args):
         if not identifier:
             return {"items": [{field: r[field], **({"revision": r["revision"], "title": r.get("title"), "kind": r.get("kind")}
                     if is_rule else {"fact_scope" if is_v2(packet) else "scope": r.get("fact_scope" if is_v2(packet) else "scope"),
-                                     "scope_use": r.get("scope_use", "target"),
+                                     "scope_use": r.get("scope_use", "target"), "subject_id": r.get("subject_id"),
+                                     "subject_path": r.get("subject_path"), "field_code": r.get("field_code"),
                                      "source_kind": r.get("source_kind"), "field": r.get("field"), "source": r.get("source"), "page": r.get("page")}),
                     "characters": len(_json(r) if is_rule else r["quote"])} for r in rows],
                     "scope": packet["scope"], "requirements": packet.get("requirements", []),

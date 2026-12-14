@@ -21,7 +21,7 @@ from tests.test_assessment_conditions import packet as low_packet, answer as low
 
 def archived(eid, code, quote, *, date='2020-06-01', role='observed', **values):
     scope = normalize_fact_scope({'scenario':{'status':'known','code':'natural','raw':'天然'},
-                                  'stage':'current','role':role,
+                                  'stage':'current','role':role,'scope_kind':'whole',
                                   'observation_time':{'precision':'day','start':date}}, object_id='synthetic')
     return dict(evidence_id=eid, attribute_record_id='record-'+eid, field_code=code, field=code, quote=quote,
                 source_kind='document_excerpt', fact_scope=scope, source_hash='0'*64, page=1, admissible=True,
@@ -35,6 +35,7 @@ def upgrade(packet):
                        'time': {'start': '2020-01-01', 'end': '2021-12-31'},
                        'scenario': {'code': 'natural'}}
     result['rules'][0]['output_kind'] = 'deformation_possible'
+    result['rules'][0]['context'] = {'archive_inputs': {'observed_crack': 'cracks.exists'}}
     result['evidence'] = [archived('unit-evidence','cracks.exists',packet['evidence'][0]['quote'],value=True)]
     return result
 
@@ -74,23 +75,29 @@ def calculation_case():
 
 def low_case():
     p, a = upgrade(low_packet()),low_answer()
-    sign = archived('sign','cracks.exists','合成现场记录，存在裂缝。',value=True)
+    for row in [*p['rules'], *a['rule_refs'], *a['rule_checks'], *a['judgments']]:
+        row['revision'] = 3
+    sign = archived('sign','deformation_signs','合成现场记录，存在裂缝。',value='裂缝')
     color = archived('warning','conclusion','合成预警核对记录。',role='judgement')
-    structure = archived('structure','facility_damages.exists','设施调查记录。',value=False)
+    color['fact_scope']['topic'] = '预警'
+    inventory = archived('inventory','protection_engineering.has_protection','已设置设施。',value=True)
+    structure = archived('structure','facility_function','设施功能正常。',value='正常')
     impact = archived('road','traffic_condition','道路影响调查记录。')
     series = [archived(f'w{i}','cracks.items.width_mm',f'裂缝 A 宽 {n} mm。',date=f'2020-06-0{i}',
                        item_key='A',value=n,unit='mm',normalized_value={'value':str(n),'unit':'mm'})
-              for i,n in enumerate([1,2,4],1)]
-    p['evidence'] = [sign,color,structure,impact,*series]
+              for i,n in enumerate([1,3,4],1)]
+    p['evidence'] = [sign,color,structure,inventory,impact,*series]
     a['support'] = [reference(sign)]
     a['judgments'][0].update(basis_kind='interpretation',support=[reference(sign)],counterevidence=[])
     for row in a['rule_checks'][0]['conditions']:
         key = row['condition_id']
         records = [sign]
         if key.startswith('trend_'):
-            records = series
+            records = [sign,*series] if key == "trend_nonaccelerating" else series
         elif key in ('creep_confirmed','evidence_consistent'):
             records = [sign,*series]
+        elif key == 'facilities_inventory':
+            records = [inventory]
         elif key.startswith(('screen_structure_', 'facilities_')):
             records = [structure]
         elif key=='screen_deformation_color':
@@ -167,6 +174,8 @@ class PerItemEvidenceTests(unittest.TestCase):
         p, a = upgrade(old_packet()), upgrade_answer(old_answer())
         local = archived('local','cracks.exists','上部有裂缝。',value=True,scope_use='local_observation')
         local['fact_scope']['subject']['part_raw'] = '上部'
+        local['fact_scope']['scope_kind'] = 'local'
+        local['subject_id'] = 'upper'
         p['evidence'].append(local)
         validate_packet(p)
         a['support'].append(reference(local))
@@ -184,6 +193,7 @@ class PerItemEvidenceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'局部观察'):
             validate_submission(a, p, {})
         p['scope']['subject']['part_raw'] = '上部'
+        p['scope']['subject']['subject_id'] = 'upper'
         p['evidence'] = [local]
         a['support'] = [reference(local)]
         validate_packet(p)
@@ -194,6 +204,8 @@ class PerItemEvidenceTests(unittest.TestCase):
         for row in p['evidence']:
             if row['field_code'] == 'cracks.items.width_mm':
                 row['fact_scope']['subject']['part_raw'] = '分区甲 / 上部'
+                row['fact_scope']['scope_kind'] = 'local'
+                row['subject_id'] = 'upper'
                 row['scope_use'] = 'local_observation'
         validate_packet(p)
         with self.assertRaisesRegex(ValueError,'局部观察'):

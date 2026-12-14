@@ -8,7 +8,7 @@ from tests import test_hybrid_assessment as fixtures
 
 
 def evidence(key, **changes):
-    scope = normalize_fact_scope({"subject":{"part_raw":""}, "stage":"current", "role":"observed",
+    scope = normalize_fact_scope({"subject":{"part_raw":""}, "scope_kind":"whole", "stage":"current", "role":"observed",
         "scenario":{"raw":"天然","code":"natural","status":"known"}},object_id="s")
     return {"evidence_id": key, "attribute_record_id": key, "admissible":True, "identity_ready":True,
             "review_status":"archive_adopted", "source_kind":"document_excerpt", "field_code":"collapses.exists",
@@ -19,7 +19,8 @@ def evidence(key, **changes):
 def rule(key, **changes):
     return {"id": key, "revision":3, "title":"变形迹象", "branch":"macro",
             "hazard_types":["边坡"], "output_kind":"deformation_possible", "kind":"qualitative",
-            "mode":"context", "source_status":"current", **changes}
+            "mode":"context", "source_status":"current",
+            "context":{"archive_inputs":{"observed_slump":"collapses.exists"}}, **changes}
 
 
 class SuggestionTests(unittest.TestCase):
@@ -40,8 +41,9 @@ class SuggestionTests(unittest.TestCase):
         self.assertFalse(suggest([evidence("a")], rules[:-1])["evidence_ids"])
 
     def test_no_hazard_inference_from_slump_or_warning_from_technical_grade(self):
-        standard = rule("s", branch="standard", output_kind="development", hazard_types=["崩塌"])
-        warning = rule("w", output_kind="risk")
+        standard = rule("s", branch="standard", output_kind="development", hazard_types=["崩塌"],
+                        context={"archive_inputs":{"nearby":"disaster_history.disaster_types"}})
+        warning = rule("w", output_kind="risk", context={"archive_inputs":{"warning":"conclusion"}})
         grade = evidence("g", field_code="technical_condition_grade", value=5)
         self.assertFalse(suggest([evidence("a"),grade],[standard,warning])["rule_ids"])
         past = evidence("p",field_code="disaster_history.disaster_types",value=["崩塌"])
@@ -78,10 +80,13 @@ class SuggestionTests(unittest.TestCase):
         rows = [evidence(key) for key in "abcd"]
         for row,part in zip(rows, ("整　坡", "分区乙 / 断面 1", "分区乙 / 断面 1", "分区乙 / 断面 10")):
             row["fact_scope"]["subject"]["part_raw"] = part
+            if part.startswith("分区"):
+                row["subject_id"] = "B10" if part.endswith("10") else "B1"
+                row["fact_scope"]["scope_kind"] = "local"
         rules = [rule("r")]
         self.assertEqual(suggest(rows, rules)["evidence_ids"], ["a"])
         self.assertFalse(suggest(rows[1:], rules)["evidence_ids"])
-        self.assertEqual(suggest(rows, rules, part_raw="分区乙 / 断面 1")["evidence_ids"], ["b","c"])
+        self.assertEqual(suggest(rows, rules, part_raw="分区乙 / 断面 1",target_id="B1")["evidence_ids"], ["b","c"])
         self.assertFalse(suggest(rows, rules, part_raw="分区乙")["evidence_ids"])
 
     def test_require_relevant_typed_value_and_preserve_counterevidence(self):
@@ -141,7 +146,10 @@ class RuleBindingTests(unittest.TestCase):
         for rid,required in [('STABILITY-GB','fst'),('STABILITY-3334','ks')]:
             guide = archive_guide(entries[rid],fields)
             self.assertEqual(guide['parameters'],['fs',required])
-            self.assertEqual([s['codes'] for s in guide['slots']], [['stability.factor'],['stability.requirement']])
+            self.assertEqual([s['codes'] for s in guide['slots'] if s['slot'] in guide['parameters']],
+                             [['stability.factor'],['stability.requirement']])
+            if required == 'ks':
+                self.assertIn(['road_grade'], [s['codes'] for s in guide['slots'] if s['slot']=='safety_basis'])
         for rule in entries.values():
             guide = archive_guide(rule,fields)
             self.assertTrue(all(s['codes'] for s in guide['slots']), rule['id'])

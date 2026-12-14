@@ -193,6 +193,134 @@ test('采用值只列一次，多个引文可查，不允许在研判中改原�
   assert.deepEqual(body.evidence_ids,['e1']);assert.equal(body.evidence_annotations,undefined);
 });
 
+test('现场线索保留具体出处和缺阶段提示，不自动选为整坡依据',async t=>{
+  const datum={...evidence,subject_id:'wall1',field:'损毁程度',value:'护栏下沉',page:23};
+  const ui=setup(t,'slope-assessment.html','?slope_id=s1',req=>req.operation==='library-sources'?
+    {...sources,evidence:[datum],suggestions:{evidence_ids:[],rule_ids:[],gaps:[],reasons:[],
+      leads:[{evidence_id:'e1',part:'挡墙',references:['R09','R11'],reason:'缺资料阶段'}]}}:undefined);
+  await waitFor(()=>ui.find('.ha-suggestions'));
+  const text=ui.find('.ha-suggestions').textContent;
+  assert.match(text,/可查原文 1 条 · 缺资料阶段/);
+  assert.match(text,/挡墙 · 损毁程度 · 护栏下沉/);
+  assert.match(text,/R09、R11/);
+  assert.match(text,/第 23 页/);
+  assert.equal(ui.find('[name=haEvidence]:checked'),null);
+});
+test('同名局部对象按编号选择，静态40度不补天然工况，拟建内容不勾选', async t => {
+  const score = {...calcRule, method_id:'interval_score', archive_guide:{parameters:['x']}, method_parameters:{unit:'deg',bands:[]}};
+  const angle = {...evidence, field_code:'slope_gradient', field:'坡度', value:40, unit:'°', part_raw:'下部', subject_id:'unit1',
+    fact_scope:{scenario:{code:'',status:'not_applicable'},subject:{part_raw:'下部'}}};
+  const ui = setup(t, 'slope-assessment.html', '?slope_id=s1', req => {
+    if (req.operation==='methods') return {methods:[{id:'interval_score'}]};
+    if (req.operation==='entries') return {entries:[score]};
+    if (req.operation==='library-sources') return {...sources,evidence:[angle,
+      {...angle,evidence_id:'e2',subject_id:'unit2'},
+      {...angle,evidence_id:'e3',admissible:false,excluded_reason:'拟设计内容仅供查阅'}],
+      parts:['unit1','unit2'].map(subject_id=>({subject_id,part_raw:'下部',parameters:{e1:{name:'x',value:40}}}))};
+    if (req.operation==='hybrid-create') return caseData();
+  });
+  await waitFor(()=>ui.find('#haTargetPart'));
+  ui.set('#haTargetPart','unit1');
+  assert.equal(ui.find('[name=haEvidence][value=e2]'),null);
+  assert.equal(ui.find('[name=haEvidence][value=e3]').disabled,true);
+  assert.match(ui.find('#haEvidenceList').textContent,/拟设计内容仅供查阅/);
+  ui.set('[name=haEvidence][value=e1]',true);ui.set('[name=haRule]',true);ui.set('#haCalcRule','r2');
+  ui.click('[data-action=add-calculation]');
+  await waitFor(()=>!ui.find('#haSlope').disabled);
+  assert.equal(ui.find('[name=scenario]').value,'not_applicable');
+  ui.set('[name=actor]','复核员');ui.set('[name=reason]','核实坡面');
+  ui.set('[name=periodPrecision]','unknown');ui.set('[name=reviewed]',true);ui.click('[data-action=create-only]');
+  await waitFor(()=>ui.find('#haCase h2')&&!ui.find('#haSlope').disabled);
+  const body=ui.requests.find(r=>r.operation==='hybrid-create').body;
+  assert.equal(body.subject_id,'unit1');assert.equal(body.scenario,'not_applicable');
+  assert.equal(body.calculation_requests[0].inputs.x,40);
+});
+
+test('Bishop专项条分采用档案黏聚力，保留剖面、滑面及本次人工依据', async t => {
+  const m={id:'bishop_d30',title:'Bishop法',input_schema:{properties:{scenario:{enum:['normal','natural']},
+    slices:{maxItems:100,items:{properties:{c_kpa:{title:'黏聚力',unit:'kPa'},w_kn:{title:'重力',unit:'kN'}}}}}}};
+  const r={...calcRule,method_id:m.id,archive_guide:{special:true,parameters:[]},method_parameters:{}};
+  const ui=setup(t,'slope-assessment.html','?slope_id=s1',req=>{
+    if(req.operation==='methods')return {methods:[m]};
+    if(req.operation==='entries')return {entries:[r]};
+    if(req.operation==='library-sources')return {...sources,evidence:[{...evidence,field:'黏聚力',value:12,
+      field_code:'material.cohesion',unit:'kPa',material_input:{name:'c_kpa',value:12}}]};
+    if(req.operation==='hybrid-create')return caseData();
+  });
+  await waitFor(()=>ui.find('#haCreateForm'));
+  ui.set('[name=haEvidence]',true);ui.set('[name=haRule]',true);ui.set('#haCalcRule','r2');
+  ui.set('[data-section]','剖面一');ui.set('[data-surface]','滑弧A');ui.set('#haParameterBasis','原表第6页');
+  ui.set('#haCalcInputs [data-input=scenario]','natural');
+  ui.set('[data-material=c_kpa]','e1');
+  assert.equal(ui.find('[data-slice-field=c_kpa]').value,'12');
+  assert.ok(ui.find('[data-slice-field=c_kpa]').readOnly);
+  ui.set('[data-slice-field=w_kn]','25');
+  ui.click('[data-action=add-calculation]');
+  await waitFor(()=>!ui.find('#haSlope').disabled);
+  assert.match(ui.find('#haCalcQueue').textContent,/剖面一/);
+  fillScope(ui);ui.click('[data-action=create-only]');
+  await waitFor(()=>ui.find('#haCase h2')&&!ui.find('#haSlope').disabled);
+  const request = ui.requests.find(r=>r.operation==='hybrid-create').body.calculation_requests[0];
+  assert.deepEqual(request.special,{section:'剖面一',surface:'滑弧A',links:{'slices[0].c_kpa':'e1'}});
+  assert.deepEqual(request.inputs.slices,[{c_kpa:12,w_kn:25}]);
+  assert.equal(request.parameter_basis,'原表第6页');
+});
+
+test('专项复用只带入人工值，保留零值，缺材料、缺条重、工况不符均在入队前说明', async t => {
+  const m={id:'bishop_d30',title:'Bishop法',input_schema:{properties:{scenario:{enum:['normal','natural']},
+    slices:{maxItems:100,items:{required:['c_kpa','w_kn','q_kn'],properties:{
+      c_kpa:{title:'黏聚力',unit:'kPa'},w_kn:{title:'条重',unit:'kN'},q_kn:{title:'附加力',unit:'kN'}}}}}}};
+  const r={...calcRule,method_id:m.id,archive_guide:{special:true,parameters:[]},method_parameters:{}};
+  const doc={...evidence,field:'黏聚力',field_code:'material.cohesion',value:9,unit:'kPa',material_input:{name:'c_kpa',value:9}};
+  const saved=caseData();
+  Object.assign(saved.case.packet,{evidence:[{...doc,value:12}],rules:[r],calculation_requests:[{
+    request_id:'calc_1',method_id:m.id,rule_id:r.id,rule_revision:1,parameter_basis:'旧参数表第8页',
+    special:{section:'剖面2',surface:'滑弧D',links:{'slices[0].c_kpa':'e1'}},
+    inputs:{scenario:'natural',slices:[{w_kn:45,q_kn:0,c_kpa:12}]},evidence_ids:['e1'],
+    input_provenance:{'scenario':{source:'case_input'},'slices[0].w_kn':{source:'case_input'},
+      'slices[0].q_kn':{source:'case_input'},'slices[0].c_kpa':{source:'archive',evidence_id:'e1'}}}]});
+  const ui=setup(t,'slope-assessment.html','?hybrid_case=c1',req=>{
+    if(req.operation==='methods') return {methods:[m]};
+    if(req.operation==='entries') return {entries:[r]};
+    if(req.operation==='hybrid-case') return saved;
+    if(req.operation==='library-sources') return {...sources,evidence:[doc]};
+  });
+  await waitFor(()=>ui.find('[data-action=new-version]')&&!ui.find('#haSlope').disabled);
+  assert.match(ui.find('#haCase').textContent,/专项计算书 · 剖面2 · 滑弧D/);
+  assert.match(ui.find('#haCase').textContent,/档案实值.*黏聚力 12/);
+  assert.match(ui.find('#haCase').textContent,/本次给定/);
+  ui.click('[data-action=new-version]');
+  await waitFor(()=>ui.find('#haCreateForm')&&!ui.find('#haCreateForm').closest('section').hidden&&!ui.find('#haSlope').disabled);
+  ui.set('#haCalcRule','r2');
+  ui.click('[data-action=copy-sheet]');
+  await waitFor(()=>!ui.find('#haSlope').disabled);
+  assert.equal(ui.find('[data-slice-field=c_kpa]').value,'');
+  assert.equal(ui.find('[data-slice-field=w_kn]').value,'45');
+  assert.equal(ui.find('[data-slice-field=q_kn]').value,'0');
+  assert.equal(ui.find('#haParameterBasis').value,'');
+  ui.set('#haParameterBasis','新材料表和上次几何');
+  ui.click('[data-action=add-calculation]');
+  await waitFor(()=>!ui.find('#haSlope').disabled);
+  assert.match(ui.find('#haNotice').textContent,/档案依据/);
+  ui.set('[data-material=c_kpa]','e1');
+  assert.equal(ui.find('[data-slice-field=c_kpa]').value,'9');
+  ui.set('[data-slice-field=w_kn]','');
+  ui.click('[data-action=add-calculation]');
+  await waitFor(()=>!ui.find('#haSlope').disabled);
+  assert.match(ui.find('#haNotice').textContent,/第 1 个条块专项计算缺少条重/);
+  ui.set('[data-slice-field=w_kn]','45');
+  ui.set('#haCalcInputs [data-input=scenario]','normal');
+  ui.click('[data-action=add-calculation]');
+  await waitFor(()=>!ui.find('#haSlope').disabled);
+  assert.match(ui.find('#haNotice').textContent,/工况不一致/);
+  ui.set('#haCalcInputs [data-input=scenario]','natural');
+  ui.click('[data-action=add-calculation]');
+  await waitFor(()=>!ui.find('#haSlope').disabled);
+  assert.match(ui.find('#haCalcQueue').textContent,/剖面2/);
+  assert.equal(ui.find('[name=reviewed]').checked,false);
+  assert.equal(ui.requests.some(r=>r.method==='POST'),false);
+});
+
 test('坡度入队校验，确认页显示实参，禁止重复添加和提交未加入的修改', async t => {
   const scores = {...calcRule, title:'坡度表',method_id:'interval_score',archive_guide:{parameters:['x']},method_parameters:{unit:'deg',bands:[{lower:0,upper:90,score:15}]}};
   const ui = setup(t, 'slope-assessment.html', '?slope_id=s1', req => {
@@ -219,6 +347,19 @@ test('坡度入队校验，确认页显示实参，禁止重复添加和提交�
   await waitFor(()=>ui.find('#haNotice').textContent.includes('未加入'));
   assert.equal(ui.find('#haCalculations').open,true);
   assert.equal(ui.requests.some(r=>r.method==='POST'),false);
+});
+
+test('历史回执直接显示重叠区间的多个分值，不选一个当结果',async t=>{
+  const data=caseData();
+  data.case.packet.rules=[{...calcRule,method_id:'interval_score',title:'坡度区间'}];
+  data.results=[{status:'calculated',result_id:'r',review_items:[],calculations:[{
+    rule_id:'r2',receipt_id:'rc',method_id:'interval_score',inputs:{x:40},evidence_ids:['e1'],
+    result:{status:'unresolved_rule',message:'数值落在重叠区间',intermediates:{x:40,input_unit:'deg',
+      matches:[{label:'低档',score:25},{label:'高档',score:55}]}}
+  }]}];
+  const ui=setup(t,'slope-assessment.html','?hybrid_case=c1',q=>q.operation==='hybrid-case'?data:undefined);
+  await waitFor(()=>ui.find('#haResults'));
+  assert.match(ui.find('#haResults').textContent,/40°.*重叠边界.*25 分.*55 分/s);
 });
 
 test('过期资料仍可查看每项复核意见和原计算的规则、数值、依据，不能重跑', async t => {

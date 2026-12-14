@@ -20,10 +20,10 @@ class AssessmentEvidenceChangeTests(unittest.TestCase):
 
     def fact(self, code, value, *, role='observed', symbol='', unit='1', stage='current', scenario='natural'):
         self.sources.clear()
-        scope = normalize_fact_scope({'subject':{'part_raw':'上部'}, 'role':role, 'stage':stage, 'symbol':symbol,
+        scope = normalize_fact_scope({'subject':{'part_raw':'上部'}, 'scope_kind':'local', 'role':role, 'stage':stage, 'symbol':symbol,
             'observation_time':{'precision':'day','start':'2020-01-01'},
             'scenario':{'status':'known', 'code':scenario, 'raw':'原文工况'}}, object_id=self.slope['id'])
-        self.sources.append(dict(evidence_id='v1', attribute_record_id='record1', attribute_revision=1,
+        self.sources.append(dict(evidence_id='v1', attribute_record_id='record1', attribute_revision=1,subject_id='upper',
             identity_ready=True, slope_id=self.slope['id'], source_kind='document_excerpt',
             source={'references':[]}, document='勘察', page=1, source_hash='b'*64,
             field_code=code, field=code, value=value, unit=unit, normalized_value={'value':str(value),'unit':unit},
@@ -36,6 +36,8 @@ class AssessmentEvidenceChangeTests(unittest.TestCase):
         req = {'method_id':'stability_gb', 'inputs':{'fs':1.2}, 'evidence_ids':['v1'], 'parameter_basis':'原文'}
         row = self.fact('stability.factor',1.2,role='computed',symbol='Fs')
         part = '分区甲 / 单体二'
+        self.detail["subjects"][0].update(parent_id="zoneA", label="单体二", display_path=part)
+        self.detail["subjects"].append({"id":"zoneA","label":"分区甲","kind":"segment"})
         row['fact_scope']['subject']['part_raw'] = part
         shown = self.api.sources(self.slope['id'])
         self.assertFalse(shown['suggestions']['evidence_ids'])
@@ -46,31 +48,36 @@ class AssessmentEvidenceChangeTests(unittest.TestCase):
         self.assertEqual(group['parameters']['v1']['name'],'fs')
         self.assertEqual(group['suggestions']['evidence_ids'],['v1'])
         self.body.pop('part_raw')
+        self.body.pop('subject_id')
         with self.assertRaisesRegex(ValueError,'部位或对象'):
             self.create(['v1'],scope_use='local_observation',local_observation=True)
         for wrong in ('整坡', '分区甲', '单体二', '分区乙 / 单体二', ['分区甲 / 单体二']):
             with self.subTest(part=wrong), self.assertRaises(ValueError):
                 self.create(['v1'],part_raw=wrong,calculation_requests=[req])
-        case = self.create(['v1'],part_raw=part,calculation_requests=[req])['case']
+        case = self.create(['v1'],subject_id='upper',part_raw=part,calculation_requests=[req])['case']
         self.assertEqual(case['packet']['scope']['subject']['part_raw'],part)
         self.assertEqual(self.api.history(self.slope['id'])[0]['part_raw'],part)
         self.assertEqual(self.api.evaluate(dict(case_id=case['case_id'],calculate_only=True))['status'],'calculated')
         other = deepcopy(row)
-        other.update(evidence_id='v2',attribute_record_id='record2')
+        other.update(evidence_id='v2',attribute_record_id='record2',subject_id='lower')
         other['fact_scope']['subject']['part_raw'] = '分区乙 / 单体二'
         self.sources.append(other)
         self.assertEqual(self.api.staleness(case),[])
         other['fact_scope']['subject']['part_raw'] = part
+        self.assertEqual(self.api.staleness(case),[])
+        other["subject_id"] = "upper"
         self.assertTrue(self.api.staleness(case))
 
     def test_local_context_stays_traceable_but_cannot_satisfy_a_whole_slope_slot(self):
-        self.rule.update(output_kind='deformation_possible')
+        self.rule.update(output_kind='deformation_possible',context={'archive_inputs':{'crack':'cracks.exists'}})
         row = self.fact('cracks.exists',True)
         whole = deepcopy(row)
-        whole.update(evidence_id='v2',attribute_record_id='record2')
+        whole.update(evidence_id='v2',attribute_record_id='record2',subject_id=None)
+        whole['fact_scope']['scope_kind']='whole'
         whole['fact_scope']['subject']['part_raw'] = '整坡'
         self.sources.append(whole)
         self.body.pop('part_raw')
+        self.body.pop('subject_id')
         # The request cannot reclassify a local observation as a target fact.
         case = self.create(['v1','v2'],scope_use='target',scope={'subject':{'part_raw':'上部'}})['case']
         packet = case['packet']
@@ -137,12 +144,13 @@ class AssessmentEvidenceChangeTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 trial()
             requirement['fact_scope'] = deepcopy({**row['fact_scope'], 'role':'requirement', 'symbol':'Fst'})
-        requirement.update(item_key='section B')
+        requirement.update(item_key='section B',subject_id='lower')
         with self.assertRaises(ValueError):
             trial()
 
     def test_additions_and_running_changes_are_scoped_and_persisted(self):
-        self.rule.update(branch='macro', output_kind='deformation_possible')
+        self.rule.update(branch='macro', output_kind='deformation_possible',
+                         context={'archive_inputs':{'crack':'cracks.exists','front':'uplifts.exists'}})
         row = self.fact('cracks.exists',True)
         case = self.create(['v1'])['case']
         self.sources.append(dict(row,evidence_id='v2',attribute_record_id='other',field_code='route_name'))
@@ -162,6 +170,7 @@ class AssessmentEvidenceChangeTests(unittest.TestCase):
         self.extra_rules.clear()
         row['supporting_sources'] = [{'source':{'references':[{'physical_page':3,'quote':'同值补出处'}]}}]
         self.assertEqual(self.api.staleness(case), [])
+        self.assertEqual(self.api.get(case['case_id'])["support_changes"], [{"field":"cracks.exists","count":1}])
         def concurrent_change(*a, **kw):
             row['value'] = False
             return {'status':'completed','assessment':{'decision':'abstain','judgments':[]}}
@@ -229,7 +238,7 @@ class AssessmentEvidenceChangeTests(unittest.TestCase):
         check_condition(item,{'v1':row,'v2':second},scope)
         with self.assertRaisesRegex(ValueError,'三个'):
             check_condition(dict(item,condition_id='trend_nonaccelerating'),{'v1':row,'v2':second},scope)
-        second['item_key']='另一条裂缝'
+        second.update(item_key='另一条裂缝',subject_id='lower')
         with self.assertRaises(ValueError):
             check_condition(item,{'v1':row,'v2':second},scope)
 
@@ -441,6 +450,8 @@ class ArchiveAssessmentIntegrationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "局部观察"):
             self.api.create(body)
         body['part_raw'] = '坡脚'
+        self.assertTrue(row['subject_id'])
+        body['subject_id'] = row['subject_id']
         case = self.api.create(body)['case']
         self.assertEqual(self.api.staleness(case),[])
         lib.bind(self.paths,dict(self.audit,binding_id=source['id'],revision=source['revision'],release=True))

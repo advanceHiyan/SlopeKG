@@ -24,6 +24,7 @@ from ..core.storage import read_json, write_json
 from .evidence_freshness import EvidenceChecks, requirements
 from .evidence_binding import (
     archive_slots, bind_parameters, canonical_part, local_observation, parameter, part_of, target_use,
+    excluded_reason, same_target, subject_id, is_special,
 )
 from .evidence_contract import (
     PROTOCOL_VERSION,
@@ -52,7 +53,12 @@ def _scope(body, slope_id):
     scenario = _text(body.get("scenario"), "评价工况")
     if scenario not in SCENARIOS:
         raise ValueError("请选择有效的评价工况")
-    return {"subject": {"canonical_object_id": slope_id, "part_raw": canonical_part(body.get("part_raw", ""))},
+    subject = {"canonical_object_id": slope_id, "part_raw": canonical_part(body.get("part_raw", ""))}
+    if body.get("subject_id"):
+        subject["subject_id"] = _text(body["subject_id"], "局部对象编号")
+    elif subject["part_raw"]:
+        raise ValueError("所选证据的部位或对象缺少已采用的局部编号")
+    return {"subject": subject,
             "time": period, "scenario": {"code": scenario}}
 
 
@@ -71,28 +77,46 @@ class HybridAssessment:
         """Read-only display hints stay outside the source hash and frozen packet."""
         from .assessment_rule_library import catalog
         from .assessment_suggestions import scope_hint, suggest
+        from .special_inputs import material_input
 
-        selection = self._selection(slope_id)
+        with EvidenceChecks(self.paths) as checks:
+            selection = self._selection(slope_id, checks=checks)
+            records = checks.sources(slope_id).records.values()
+            selection["excluded_records"] = [
+                {"field": r["field_label"], "value": r["raw_value"], "unit": r.get("unit"),
+                 "reason": "；".join(r["issues"]) if r.get("issues") else
+                           ("拟设计内容仅供查阅，不能替代实况" if r["field_code"] == "design_note" or
+                            r["fact_scope"].get("stage") == "design" else "未形成可用于研判的档案属性")}
+                for r in records if not r.get("assessment_eligible") and r.get("collection_kind") == "attribute"]
         rows = selection["evidence"]
         parts = defaultdict(list)
         for row in rows:
             row["scope_hint"] = scope_hint(row)
-            row["part_raw"] = part_of(row["fact_scope"])
+            row["part_raw"] = row.get("subject_path") or part_of(row["fact_scope"])
             row["local_observation"] = local_observation(row)
+            row["excluded_reason"] = excluded_reason(row)
+            if row["excluded_reason"]:
+                row["admissible"] = False
             row["parameter"] = parameter(row)
-            if row["part_raw"]:
-                parts[row["part_raw"]].append(row)
+            row["material_input"] = material_input(row) if row["admissible"] else None
+            if subject_id(row):
+                parts[subject_id(row)].append(row)
         try:
             rules = catalog(self.paths)["entries"] if rows else []
         except (OSError, ValueError, KeyError):
             logging.getLogger(__name__).warning("读取研判建议所需的规则失败", exc_info=True)
             rules = []
         selection["suggestions"] = suggest(rows, rules)
-        selection["parts"] = [
-            {"part_raw": part, "suggestions": suggest(group, rules, part_raw=part),
-             "parameters": {r["evidence_id"]: p for r in group if (p := parameter(r, part_raw=part))}}
-            for part, group in sorted(parts.items())
-        ]
+        selection["parts"] = []
+        for _, group in sorted(parts.items()):
+            sid = subject_id(group[0])
+            part = next((r["part_raw"] for r in group if r["part_raw"]), "")
+            selection["parts"].append({
+                "part_raw": part, "subject_id": sid,
+                "suggestions": suggest(group, rules, part_raw=part, target_id=sid),
+                "parameters": {r["evidence_id"]: p for r in group
+                               if (p := parameter(r, part_raw=part, target_id=sid))},
+            })
         return selection
 
     def field_report(self, slope_id):
@@ -133,6 +157,12 @@ class HybridAssessment:
             raise ValueError("请选择至少一项已采用的档案证据，不能重复选择")
         available = {e["evidence_id"]: e for e in current["evidence"]}
         scope = _scope(body, slope_id)
+        if sid := scope["subject"].get("subject_id"):
+            group = [r for r in available.values() if subject_id(r) == sid]
+            if not group:
+                raise ValueError("该局部对象不属于本处已采用档案")
+            scope["subject"]["part_raw"] = group[0]["subject_path"]
+            scope["subject"]["kind"] = group[0]["subject_kind"]
         evidence = []
         for eid in selected:
             row = copy.deepcopy(available.get(eid))
@@ -142,13 +172,14 @@ class HybridAssessment:
                 if row["page"] > len(checks.document(row["source_hash"])):
                     raise ValueError("原页定位超出文件范围")
             row["fact_scope"] = normalize_fact_scope(row["fact_scope"], object_id=slope_id)
+            if reason_blocked := excluded_reason(row):
+                raise ValueError(reason_blocked)
             row["scope_use"] = target_use(row, scope)
             row["case_selection_review"] = {"actor": actor, "reason": reason, "at": now()}
             evidence.append(row)
         stages = {r["fact_scope"].get("stage") for r in evidence}
-        if len(stages) != 1:
-            raise ValueError("所选值的部位或阶段不同，请按同一范围分别研判")
-        scope["stage"] = stages.pop()
+        if len(stages) == 1:
+            scope["stage"] = stages.pop()
         for row in evidence:
             check_reference_scope(row, {"scope": scope, "protocol_version": PROTOCOL_VERSION})
         refs = body.get("rule_refs")
@@ -166,7 +197,7 @@ class HybridAssessment:
                 raise ValueError("规则已停用或来源变化，需先核对：" + rule["title"])
             if rule.get("kind") == "incomplete":
                 raise ValueError("本项只有流程说明，没有判据，不能作为研判输入：" + rule["title"])
-            if rule.get("method_id") and not archive_slots(rule):
+            if rule.get("method_id") and not archive_slots(rule) and not is_special(rule):
                 raise ValueError("该方法缺少逐参数的档案依据，仅可独立试算：" + rule["title"])
             if rule.get("kind") != "incomplete" and rule.get("mode") not in {"context", "trial"}:
                 raise ValueError("规则尚未选定用于上下文或试算：" + rule["title"])
@@ -214,7 +245,13 @@ class HybridAssessment:
                     or len(set(refs)) != len(refs) or not set(refs) <= selected_rows.keys()):
                 raise ValueError("计算参数必须绑定本次已核对证据")
             request["parameter_evidence"] = bind_parameters(request, rule, selected_rows, scope)
-            key = (rule["rule_id"], request["inputs"], set(refs))
+            if is_special(rule):
+                from .special_inputs import input_provenance
+                request["input_provenance"] = input_provenance(request["inputs"], rule,
+                                                              request["parameter_evidence"])
+            elif "special" in request or "input_provenance" in request:
+                raise ValueError("通用试算不能携带未核验的专项计算书")
+            key = (rule["rule_id"], request["inputs"], set(refs), request.get("special"))
             if key in calculations:
                 raise ValueError("同一规则、参数和证据已加入计算，请移除重复项")
             calculations.append(key)
@@ -223,11 +260,11 @@ class HybridAssessment:
         case_id = "hybrid_" + uuid.uuid4().hex
         target = part_of(scope)
         visible = sum(1 for row in available.values()
-                      if part_of(row["fact_scope"]) == target or (not target and local_observation(row)))
+                      if same_target(row, scope) or (not target and not scope["subject"].get("subject_id") and local_observation(row)))
         packet = {"protocol_version": PROTOCOL_VERSION, "case_id": case_id, "scope": scope, "rules": rules, "evidence": evidence,
                   "calculation_requests": requests, "calculations": [],
                   "coverage": {"selected": len(evidence), "available": visible},
-                  "requirements": requirements(rules, evidence, scope),
+                  "requirements": requirements(rules, evidence, scope, requests),
                   "limits": "仅评价已选资料的对应时段；不进行实时监测和外力动态推演。"}
         validate_packet(packet)
         case = {"case_id": case_id, "slope_id": slope_id, "slope_name": current["slope"]["name"],
@@ -270,6 +307,7 @@ class HybridAssessment:
         with EvidenceChecks(self.paths) as checks:
             return [{**{k: r[k] for k in ("case_id", "created_at", "reason", "previous_case_id")},
                      "part_raw": part_of(r["packet"].get("scope", {})),
+                     "subject_id": r["packet"].get("scope", {}).get("subject", {}).get("subject_id"),
                      "test_run": bool(r.get("test_run")), "test_only": bool(r.get("test_only")),
                      "read_only": not is_v2(r["packet"]), "stale_reasons": checks.inspect(r)["stale_reasons"]}
                     for r in reversed(cases)]
