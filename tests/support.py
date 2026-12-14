@@ -21,3 +21,16 @@ def sample_graph() -> dict:
         {"id": "s1", "type": "Slope", "label": "样例边坡", "summary": "",
          "props": {"slope_id": "S1"}},
     ], "edges": [], "evidence": [], "property_assertions": []}
+
+
+def write_form_contract(workspace, manifest):
+    from slopekg.DSHscan.gateway import dump
+    from slopekg.DSHscan.pipeline import sha
+    from slopekg.config import ATTRIBUTE_DICTIONARY_FILE
+    from slopekg.library.attribute_contract import compile_dictionary
+    import json
+
+    base = json.loads(ATTRIBUTE_DICTIONARY_FILE.read_text(encoding='utf8'))
+    path = workspace/'attribute-contract.json'
+    dump(path,compile_dictionary(base))
+    manifest['attribute_contract_sha256'] = sha(path)

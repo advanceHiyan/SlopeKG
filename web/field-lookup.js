@@ -1,4 +1,4 @@
-/* Read-only search over confirmed locations and linked PDF excerpts. No grade inference. */
+/* Read-only search over filed locations and adopted PDF excerpts. No grade inference. */
 (function () {
   'use strict';
   const norm = value => String(value ?? '').normalize('NFKC').toUpperCase().replace(/\s+/g, '');
@@ -16,7 +16,7 @@
     const route = a.route_code || '', side = a.side || '';
     const extra = [s.name, a.external_id, a.location, a.location_description].filter(Boolean).join(' ');
     return {id:s.id, revision:s.identity?.revision, name:s.name, route, side, range, points,
-      search: norm([route, side, range, extra].join(' ')), sources:s.versions || 0};
+      search: norm([route, side, range, extra].join(' ')), sources:s.sources || 0};
   }
   function matches(place, query) {
     let left = norm(query).replace(/(\d+)公里(\d+)米/g,'K$1+$2').replace(/[～~至—–-]/g,' ');
@@ -52,7 +52,7 @@
     return rows.filter(r => {
       if (r.source_kind !== 'document_excerpt' || r.admissible !== true || !r.identity_ready ||
           r.issues?.length || !r.quote?.trim() || !r.source_hash || !Number.isInteger(r.page) || r.page <= 0) return false;
-      const key = JSON.stringify([r.source_hash, r.page, r.label, norm(r.quote)]);
+      const key = JSON.stringify([r.source_hash, r.page, r.label, r.field_code, r.value, r.stage, r.role, norm(r.quote)]);
       if (seen.has(key)) return false;
       seen.add(key);
       return true;
@@ -70,7 +70,7 @@
     {key:'size', query:/多高|高度|坡高|多陡|坡度|多长|长度/, ranks:[/坡高|坡度|坡长|高度约|影响长度/]},
     {key:'crack', query:/开裂|裂缝|裂隙/, ranks:[/裂缝|裂隙|开裂/]},
     {key:'water', query:/排水|渗水|积水|涌水|漏水/, ranks:[/排水|渗水|积水|涌水|漏水/]},
-    {key:'stability',query:/稳定|系数/,ranks:[/整体边坡.*稳定|单个危岩体.*稳定|稳定性系数.*欠稳定/, /稳定性|欠稳定|不稳定/]},
+    {key:'stability',query:/稳定|系数/,ranks:[/整体边坡.*稳定|单个危岩体.*稳定|稳定性系数.*欠稳定/, /稳定性|稳定系数|欠稳定|不稳定/]},
   ];
   function answer(rows, input) {
     const q = norm(input).replace(/[?？。！!]/g,'');
@@ -80,16 +80,16 @@
     const topic = topics.find(t => t.key === input) || topics.find(t => t.key !== 'history' && t.query.test(q))
       || topics.find(t => t.query.test(q));
     const ranked = rows.map(r => {
-      const words = topic?.key === 'crack' ? r.quote : [r.field, r.quote].join(' ');
+      const words = topic?.key === 'crack' && !r.field_code ? r.quote : [r.field, r.label, r.quote].join(' ');
       if (topic?.key === 'part' && !/危岩|落石|崩塌|掉块/.test(words + r.label)) return {r,rank:-1};
-      if (topic?.key === 'rain' && !/暴雨|雨季|降雨|下雨|雨天|强降水|饱和/.test(r.quote)) return {r,rank:-1};
+      if (topic?.key === 'rain' && !/暴雨|雨季|降雨|下雨|雨天|强降水|饱和/.test(words)) return {r,rank:-1};
       if (topic?.key === 'size' && /多高|坡高/.test(q) && !/坡高|边坡高/.test(words)) return {r,rank:-1};
       if (topic?.key === 'size' && /多陡|坡度/.test(q) && !/坡度/.test(words)) return {r,rank:-1};
       const rank = topic ? topic.ranks.findIndex(re => re.test(words)) :
         (q.length >= 2 && norm(words).includes(q) ? 0 : -1);
       const table = /^\s*\d+\s*K\d+\+/.test(r.quote);
       return {r,rank:rank < 0 ? -1 : table ? rank+4 : rank};
-    }).filter(x => x.rank >= 0 && !/^[\d.\s]+$/.test(x.r.quote))
+    }).filter(x => x.rank >= 0 && (x.r.field_code || !/^[\d.\s]+$/.test(x.r.quote)))
       .sort((a,b) => a.rank - b.rank);
     const found = ranked.map(x => x.r);
     if (!found.length) return {text:'在这处边坡的报告摘录里没找到相关内容。可以换个关键词，或请资料员核对原文。', rows:[]};

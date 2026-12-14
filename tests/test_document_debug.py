@@ -61,6 +61,22 @@ class DocumentDebugTests(unittest.TestCase):
         self.assertTrue(result['calls'][0]['cache_hit'])
         self.assertFalse(result['calls'][0]['raw_exchange_saved'])
 
+    def test_trace_decodes_exact_cross_group_row_by_recorded_columns(self):
+        from slopekg.core.storage import read_json
+        from slopekg.document_scan.document_workflow import audit_index,audit_rows
+        folder,cid,key = self.setup_document()
+        run = read_json(folder/'run.json')
+        run['receipts'][0]['stage'] = 'document_cross_audit'
+        write_json(folder/'run.json',run)
+        claim = run['documents'][0]['claims'][0]
+        ctx = audit_index([dict(claim,id='unrelated'),claim],[],[])
+        write_json(folder/'inputs'/(key+'.json'),{'document_id':'doc','prompt':'instruction\n输入：'
+                   +json.dumps(ctx,ensure_ascii=False),'images':[]})
+        write_json(folder/'cache'/(key+'.json'),{'status':'completed','answer':{'flags':[]}})
+        result = document_trace(self.paths, document='doc', claim_id=cid)['calls'][0]
+        self.assertEqual(result['association'],'exact_claim_id')
+        self.assertEqual(result['input_claims'],[audit_rows(ctx)[1]])
+
     def test_invalid_trace_and_cross_route_records_fail_closed(self):
         _, cid, _ = self.setup_document()
         for options in [{'claim_id': 'not-in-run'}, {'claim_id': cid, 'route': 'knowledge'},

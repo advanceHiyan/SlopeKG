@@ -1,6 +1,41 @@
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>设置 · SlopeKG</title>
 <link rel="stylesheet" href="./pages.css"><link rel="stylesheet" href="./navigation.css"><link rel="stylesheet" href="./settings.css"></head>
-<body class="portal-body"><main class="page-main settings-main"><div class="page-heading"><div><p class="eyebrow">设置</p><h1>模型与地图配置</h1><p>为各项任务选择模型，配置查边坡时使用的地图。</p></div><a class="button secondary" href="./pdf-ingestion.html?new=1">去智能识别 →</a></div>
+<body class="portal-body"><main class="page-main settings-main"><div class="page-heading"><div><p class="eyebrow">设置</p><h1>属性说明、地图与模型</h1><p>管理档案和智能识别共用的字段说明，以及地图和任务模型。</p></div><a class="button secondary" href="./pdf-ingestion.html?new=1">去智能识别 →</a></div>
+<details class="card" id="attribute-descriptions">
+  <summary>属性说明<span id="descriptionCount" class="badge" hidden></span></summary>
+  <p>本页只修改说明。保存后，档案中的“？”和新识别任务使用同一份文字。已有档案、识别结果和校验规则保持不变。</p>
+  <div id="descriptionEditor" hidden>
+    <div class="form-grid">
+      <label>查找属性<input type="search" id="descriptionSearch" placeholder="输入字段或分类名称"></label>
+      <label>属性<select id="descriptionField"></select></label>
+    </div>
+    <form id="descriptionForm">
+      <h3 id="descriptionTitle"></h3>
+      <div class="form-grid">
+        <div>
+          <label>说明<textarea id="descriptionText" maxlength="500" rows="6" required placeholder="说明字段含义、所属对象和容易混淆的情形"></textarea></label>
+          <small id="descriptionLimit"></small>
+          <p id="descriptionCurrent" hidden></p>
+          <label>修改人<input id="descriptionActor" autocomplete="name" maxlength="100" required></label>
+        </div>
+        <div class="description-preview">
+          <strong>档案中点“？”后</strong>
+          <div id="descriptionHuman"></div>
+          <strong>新识别任务收到的说明</strong>
+          <p id="descriptionModel"></p>
+        </div>
+      </div>
+      <div class="description-actions">
+        <button class="button" id="descriptionSave" type="submit" disabled>保存说明</button>
+        <button class="button secondary" id="descriptionReset" type="button">撤销本次编辑</button>
+      </div>
+      <details id="descriptionLog" hidden><summary>说明修改记录</summary><div id="descriptionChanges"></div></details>
+    </form>
+  </div>
+  <div class="description-actions"><span role="status" aria-live="polite" id="descriptionStatus"></span>
+    <button type="button" class="button secondary small" id="descriptionRetry" hidden>重新读取</button>
+  </div>
+</details>
 <details class="card" id="amap">
   <summary>高德地图<span class="badge off" id="amapState">正在读取</span></summary>
   <form id="amapForm" autocomplete="off" hidden>
@@ -30,4 +65,4 @@
 </div><div class="checks"><label><input id="enabled" type="checkbox">启用</label><label><input id="imageInput" type="checkbox">支持图像输入</label><label><input id="toolsInput" type="checkbox">支持工具调用</label></div>
 <details id="advanced"><summary>高级参数</summary><div class="form-grid"><label>上下文窗口<input id="contextWindow" type="number" min="1" max="2097152" required></label><label>输出预算方式<select id="budget"><option value="fixed">已知最大输出上限</option><option value="server_remaining">平台按本次输入校验最大预算</option></select></label><label>最大输出 / 平台请求预算<input id="maxTokens" type="number" min="1" max="1048576" required></label><label>输出参数名<select id="tokenParameter"><option>max_tokens</option><option>max_completion_tokens</option></select></label><label class="full">额外请求参数（JSON）<textarea id="requestOptions" rows="3" spellcheck="false"></textarea></label></div><label><input id="privateHttp" type="checkbox">允许 VPN 专用内网 HTTP</label><p>平台预算模式先提交平台边界值；只有服务端明确拒绝并返回输入计数时才使用其剩余预算重发。上下文窗口不代表已验证的独立输出能力；任何截断均视为失败。</p></details>
 <p id="editorError" role="alert"></p><div class="dialog-actions"><button id="saveModel" class="button" type="submit">保存模型</button></div></form></dialog>
-<script src="./navigation.js"></script><script src="./api.js"></script><script src="./settings.js"></script><script src="./amap-settings.js"></script></body></html>
+<script src="./navigation.js"></script><script src="./api.js"></script><script src="./slope-attributes.js?v=20261214"></script><script src="./settings.js"></script><script src="./amap-settings.js"></script></body></html>

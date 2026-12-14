@@ -278,8 +278,11 @@ def _records(paths, run, folder, doc, route, stage):
         return _call_refs(paths, run, folder, doc)
     if route == 'basic':
         if stage == 'facts':
-            return [r for r in read_jsonl(_safe_location(paths.extracted_dir / 'property_assertions.jsonl', paths.root))
-                    if r.get('document_id') == doc['id'] or r.get('source_document_id') == doc['id']]
+            name = 'property_assertions.jsonl' if run.get('debug_archive_id') else 'property_assertions.basic.jsonl'
+            return [r for r in read_jsonl(_safe_location(paths.extracted_dir / name, paths.root))
+                    if r.get('document_id') == doc['id'] or
+                    (not r.get('document_id') and r.get('source_document_id')
+                     and r['source_document_id']==doc.get('source_document_id'))]
         if stage == 'errors':
             return [r for r in _basic_rows(paths, 'ocr_tasks', doc) if r.get('status') != 'done']
         if stage == 'ocr':

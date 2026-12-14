@@ -23,7 +23,7 @@ async function openDocument(t, {noCases=false}={}) {
     id,label:id,member_ids:[id],slope_id:id,figure_indices:i?[4]:[0,1,2,3]
   }));
   const sources=(noCases?[{id:'doc'}]:cases).map(c=>({
-    ...c,history:[],identity_ready:true,versions:[version]
+    ...c,history:[],identity_ready:true,snapshot:version
   }));
   const writes=[];
   w.eval(read('api.js'));

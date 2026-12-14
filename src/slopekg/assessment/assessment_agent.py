@@ -31,6 +31,7 @@ from .assessment_conditions import (
     validate_policy_packet,
     validate_rule_checks,
 )
+from .evidence_binding import bind_parameters, check_types, disjoint_references, rule_fields, validate_target_use
 from .evidence_contract import (
     PROTOCOL_VERSION,
     SOURCE_KINDS,
@@ -70,12 +71,15 @@ submit_assessment 会检查规则、引用、计算回执和证据覆盖。只�
 不要自行批准或修改规则；不要发布预警、工程签认或未来发生概率。"""
 
 SYSTEM_V2 = """
+研判对象以 scope.subject.part_raw 为准，空值表示整坡。scope_use=local_observation 是局部观察，只能作顶层补充或说明缺项，不可替代整坡参数、判断或核查条件的依据。
 本案使用 slopekg.hybrid-evidence/2，以下逐项协议替代前面的旧版简写：
+manual 为人工填写，保留其依据，不能替代原件或现场调查。仅确定性判据可以采用 calculation，定性条件不能套用其他方法的计算回执。灾害历史只提供核查线索，滑塌不等同崩塌，技术状况等级不替代预警等级。
 case.scope 是评价问题的范围，不是每条原文的事实范围。每条证据的 fact_scope 单独记录对象、部位、observation_time（观测时间）、report_time（报告时间）及工况；unknown 保持未知。report_time 不得替代 observation_time，“目前”等不详日期不得套用报告所载勘察期。source_kind=field_observation 是人工现场记录，不是PDF引文；其 quote 为原始现场描述，引用时保留来源类别。
 每个 judgments 项都必须自行提供 support、counterevidence（均与顶层引用相同结构），以及 basis_kind=direct_source|calculation|interpretation|missing_evidence。direct_source表示原文明说；calculation表示计算回执，另给本项 calculation_refs；interpretation表示对原文的解释推论，不能写成已核实事实。judgment不允许missing_evidence。顶层有真引文不能代替每一判断的专属依据。
 每个 rule_checks.conditions 项也必须带 basis_kind；missing_evidence只能配status=unknown，不能配not_met。calculation同样必须带本项calculation_refs。状态和basis_kind都是待人工复核的建议，程序检验引用不是认定语义正确。
 不能把裂缝的走向改称位移方向，也不能从道路邻接关系得出运动朝向；如无明确运动关系只并列原述。累计变形增长不等于速率增加，速率与加速度必须保留各自物理含义。原文未提供多期趋势不能推断蠕变不存在。局部范围不能代替变形程度，也不能从局部缺失外推整坡否定。
 missing 使用对象数组而非字符串：[{rule_id:本次冻结规则ID,condition_id:可选的固定条件ID,item:本次所缺证据名称,reason:为何本规则需要}]。只描述本次选定证据未提供什么，不能据此声称现场没有调查、没有计算或工作尚未完成；替代核实方法不得解释成所有方法都必须做完。无实际缺项就用空数组，不为凑流程编造缺项。
+本次只用已采用的档案值。每个引用须复制该条完整 quote，禁止截去否定、量词或适用条件。不得把相同证据同时列为同一项的支持和反证。目录 requirements 列出各条款对应的档案字段及可核对项；列出的候选仅供核对，不能证明条件已经满足。观测时间、工况、阶段、用途或参数依据不足时明确写缺项，条件标 unknown。没有可比的多期量测不能确认趋势。propose 必须有实际判断。answer 须引用既有规则及依据。
 summary和reason不得加入逐项依据之外的新事实；明确区分原文事实、解释推论及本次资料限制。不要通过自填semantic_review、validation等字段宣称已核对，这些状态由服务端和人工记录维护。
 """
 
@@ -118,15 +122,32 @@ def validate_packet(packet):
         if not isinstance(rule.get("allowed_outputs", []), list):
             raise ValueError("allowed_outputs must be a list")
     evidence = {r["evidence_id"]: r for r in packet.get("evidence", [])}
+    if is_v2(packet):
+        records = [r.get("attribute_record_id") for r in evidence.values()]
+        if not records or len(records) != len(set(records)) or not all(records):
+            raise ValueError("每条依据须来自不同的已采用档案属性")
     for row in evidence.values():
         _text(row.get("quote"), "evidence quote")
         if is_v2(packet):
+            if (not row.get("admissible") or not row.get("field_code") or row.get("issues")
+                    or row.get("review_status") != "archive_adopted"):
+                raise ValueError("研判只接受可核验的已采用档案属性")
             fact_scope = validate_fact_scope(row.get("fact_scope"), object_id=object_id(packet["scope"]))
+            validate_target_use(row, packet["scope"])
             if row.get("source_kind") not in SOURCE_KINDS:
-                raise ValueError("证据须明确为归档原文或人工现场记录")
+                raise ValueError("证据须明确为归档原文、现场记录或人工填写")
             if "scope" in row:
                 raise ValueError("v2证据使用独立fact_scope，不得继续复制case.scope")
-            if row["source_kind"] == "field_observation":
+            if row["source_kind"] == "manual":
+                _text(row.get("recorded_by"), "人工填写人")
+                basis = row.get("basis") or row.get("source", {}).get("basis")
+                _text(basis, "人工填写依据")
+                if row["quote"] != basis:
+                    raise ValueError("人工填写须保留本次实际依据")
+                if any(row.get(k) is not None for k in ("observed_at", "observer", "page", "source_hash",
+                                                        "pdf_url", "binding_id", "snapshot_id", "image_url")):
+                    raise ValueError("人工填写不能伪装成原件引文或现场实测")
+            elif row["source_kind"] == "field_observation":
                 for name in ("observer", "observed_at", "recorded_by", "original_description"):
                     _text(row.get(name), "现场记录 " + name)
                 if date.fromisoformat(row["observed_at"]).isoformat() != row["observed_at"]:
@@ -160,8 +181,9 @@ def validate_packet(packet):
         if not isinstance(refs, list) or not refs or not set(refs) <= evidence.keys():
             raise ValueError("calculation must retain its verified input evidence")
         if is_v2(packet):
-            for evidence_id in refs:
-                check_reference_scope(evidence[evidence_id], packet)
+            expected = bind_parameters(request, rule, evidence, packet["scope"])
+            if request.get("parameter_evidence") != expected:
+                raise ValueError("试算参数与对应的档案依据已变化")
         if request.get("scope", packet["scope"]) != packet["scope"]:
             raise ValueError("calculation scope differs from this case")
     validate_policy_packet(packet)
@@ -196,6 +218,10 @@ def _check_receipt(receipt, packet):
         raise ValueError("calculation receipt hash mismatch")
     if not isinstance(receipt.get("result"), dict):
         raise ValueError("calculation receipt lacks a result")
+    if is_v2(packet):
+        from .assessment_calculations import calculate
+        if _json(receipt["result"]) != _json(calculate(request["method_id"], request["inputs"])):
+            raise ValueError("试算回执与冻结参数的重算结果不一致")
     return receipt
 
 
@@ -262,12 +288,25 @@ def validate_submission(answer, packet, calculations, *, access=None, question=F
             raise ValueError("evidence reference not in frozen case")
         quote = _text(ref.get("quote"), "reference quote")
         _text(ref.get("reason"), "reference reason")
+        if is_v2(packet) and quote.strip() != evidence[ref["evidence_id"]]["quote"].strip():
+            raise ValueError("引用须保留完整档案引句及其适用范围")
         if compact(quote) not in compact(evidence[ref["evidence_id"]]["quote"]):
             raise ValueError("quote is not a continuous source excerpt")
         if check_scope:
             check_reference_scope(evidence[ref["evidence_id"]], packet)
+            if is_v2(packet):
+                validate_target_use(evidence[ref["evidence_id"]], packet["scope"])
     for ref in answer["support"] + answer["counterevidence"]:
         check_reference(ref, check_scope=is_v2(packet) or ref in answer["support"])
+    if is_v2(packet):
+        disjoint_references(answer)
+        if answer["decision"] == "propose" and not answer["judgments"]:
+            raise ValueError("候选结果至少需要一条逐项判断")
+        if answer["decision"] == "propose" and not any(
+                evidence[ref["evidence_id"]].get("scope_use", "target") == "target" for ref in answer["support"]):
+            raise ValueError("局部观察不能单独支持整坡结论")
+        if question and (not used or not (answer["support"] or answer["counterevidence"])):
+            raise ValueError("追问回复须引用本案规则和档案依据")
     for judgment in answer["judgments"]:
         if not isinstance(judgment, dict) or type(judgment.get("revision")) is not int:
             raise ValueError("judgment requires a rule revision")
@@ -289,6 +328,18 @@ def validate_submission(answer, packet, calculations, *, access=None, question=F
                     check_reference(ref)
             if not judgment["support"]:
                 raise ValueError("每个候选判断都必须绑定自己的原文依据")
+            fields = rule_fields(rules[key])
+            if not fields:
+                raise ValueError("本条款尚未绑定可核实的档案字段，请记录缺项")
+            rows = check_types(judgment, evidence, packet["scope"], fields=fields)
+            if rules[key]["kind"] == "qualitative":
+                if judgment["basis_kind"] == "calculation":
+                    raise ValueError("定性条款不能用其他方法的计算回执代替原文依据")
+                if any(r["fact_scope"].get("role") in {"requirement", "design"} for r in rows):
+                    raise ValueError("设计或标准要求值不能代替现场证据")
+                if all(evidence[r["evidence_id"]]["field_code"].startswith("disaster_history.")
+                       for r in judgment["support"]):
+                    raise ValueError("灾害历史不能单独证明当前对象的情况")
             if rules[key].get("kind") == "deterministic" and judgment["basis_kind"] != "calculation":
                 raise ValueError("确定性判断必须标记为calculation并引用本项回执")
         if rules[key].get("kind") == "deterministic":
@@ -296,7 +347,11 @@ def validate_submission(answer, packet, calculations, *, access=None, question=F
                         and r["rule_revision"] == judgment["revision"]
                         and r["method_id"] == rules[key].get("method_id")]
             if is_v2(packet):
-                matching = [r for r in matching if r["receipt_id"] in judgment["calculation_refs"]]
+                supporting_ids = {e["evidence_id"] for e in judgment["support"]}
+                matching = [r for r in matching if r["receipt_id"] in judgment["calculation_refs"]
+                            and set(r["evidence_ids"]) <= supporting_ids]
+                if {r["receipt_id"] for r in matching} != set(judgment["calculation_refs"]):
+                    raise ValueError("每项试算判断须引用对应回执及其全部参数依据")
             if not matching or not any(r["result"].get("value") == judgment["label"]
                                        or (isinstance(r["result"].get("value"), (int, float, dict))
                                            and not isinstance(r["result"]["value"], bool)) for r in matching):
@@ -387,8 +442,10 @@ def tool_operation(workspace, action, args):
         if not identifier:
             return {"items": [{field: r[field], **({"revision": r["revision"], "title": r.get("title"), "kind": r.get("kind")}
                     if is_rule else {"fact_scope" if is_v2(packet) else "scope": r.get("fact_scope" if is_v2(packet) else "scope"),
+                                     "scope_use": r.get("scope_use", "target"),
                                      "source_kind": r.get("source_kind"), "field": r.get("field"), "source": r.get("source"), "page": r.get("page")}),
                     "characters": len(_json(r) if is_rule else r["quote"])} for r in rows],
+                    "scope": packet["scope"], "requirements": packet.get("requirements", []),
                     "calculation_requests": [{k: r[k] for k in ("request_id", "rule_id", "rule_revision", "method_id", "evidence_ids")}
                                              for r in packet.get("calculation_requests", [])]}
         row = next((r for r in rows if r[field] == identifier), None)
@@ -481,6 +538,8 @@ def run_assessment(paths, packet, *, question="", previous_result=None, profile=
     sources = [Path(__file__), paths.root / "scripts/agent_sdk/assessment_tools.mjs",
                paths.root / "scripts/agent_sdk/assessment_run.mjs", paths.root / "src/slopekg/DSHscan/gateway.py",
                paths.root / "src/slopekg/assessment/assessment_calculations.py",
+               paths.root / "src/slopekg/assessment/evidence_binding.py",
+               paths.root / "src/slopekg/library/slope_attributes.py",
                paths.root / "src/slopekg/assessment/assessment_conditions.py", paths.root / "src/slopekg/assessment/evidence_contract.py"]
     protocol = {"version": VERSION, "packet_hash": digest, "case_id": packet["case_id"], "system_prompt": system_prompt,
                 "task_prompt": prompt, "question": question, "model": profile.identity(),

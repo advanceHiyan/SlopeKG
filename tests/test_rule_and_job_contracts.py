@@ -1,18 +1,13 @@
 """Rule, input and job contracts checked without private documents or services."""
 from http import HTTPStatus
 from pathlib import Path
-import copy
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
 from slopekg.jobs import PipelineJobManager, PdfDirectoryWatcher
-from slopekg.library.manual import (
-    apply_slope_overrides,
-    normalize_rule_value,
-    save_manual_rule,
-    save_slope_override,
-)
+from slopekg.library.manual import save_manual_rule
+from slopekg.library.manual_validation import normalize_rule_value
 from slopekg.graph.queries import document_inventory
 from slopekg.engineering.risk import evaluate_condition
 from slopekg.server import SlopeKGHandler
@@ -55,15 +50,6 @@ class RuleAndJobContractTests(unittest.TestCase):
         self.assertTrue(evaluate_condition(0, "exists", True))
         self.assertTrue(evaluate_condition(0, "contains", "0"))
 
-    def test_override_count_only_counts_matching_slopes(self):
-        graph = sample_graph()
-        original = copy.deepcopy(graph)
-        for slope_id in ("s1", "removed"):
-            save_slope_override(slope_id, {"fields": {"slope_height_m": 42}}, self.paths)
-        result = apply_slope_overrides(graph, self.paths)
-        self.assertEqual(result["meta"]["manual_override_count"], 1)
-        self.assertEqual(graph, original)
-
     def test_text_boolean_options_are_rejected_before_starting_jobs(self):
         cases = [("/api/pipeline/jobs", name) for name in ("force_ocr", "reuse_parsed", "use_llm")]
         cases += [("/api/rules/jobs", name) for name in ("use_llm", "force_ocr")]
@@ -101,10 +87,11 @@ class RuleAndJobContractTests(unittest.TestCase):
         self.assertEqual(manager.get(job["id"])["options"]["ocr_pages"], 0)
 
     def test_risk_evaluation_endpoint_tracks_current_manual_rules(self):
-        write_json(self.paths.graph_json, sample_graph())
+        graph = sample_graph()
+        graph['nodes'][0]['props']['slope_height_m'] = 42
+        write_json(self.paths.graph_json, graph)
         write_json(self.paths.root / "data" / "validation" / "risk_gold.json", {"labels": [{"slope_id": "s1", "expert_priority": "P4"}]})
         write_json(self.paths.output_dir / "risk" / "evaluation.json", {"metrics": {"exact_priority_accuracy": 1.0}})
-        save_slope_override("s1", {"fields": {"slope_height_m": 42}}, self.paths)
         self.rule(10)
         handler = object.__new__(SlopeKGHandler)
         handler.path = "/api/risk/evaluation"

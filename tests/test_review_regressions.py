@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from slopekg import server
-from slopekg.library.manual import save_slope_override
+from slopekg.library.quantities import number
 from slopekg.engineering.risk import evaluate_condition, maximum_number
 from slopekg.jobs import PdfDirectoryWatcher
 from tests.support import workspace_paths
@@ -61,13 +61,10 @@ class ReviewRegressionTests(unittest.TestCase):
         self.assertIsNone(maximum_number("NaN", "-inf"))
         self.assertEqual(maximum_number(10**400, 12), 12)
 
-    def test_nonfinite_manual_numbers_never_get_saved(self):
-        with tempfile.TemporaryDirectory() as directory:
-            paths = workspace_paths(Path(directory))
-            for value in ("NaN", "inf", float("nan"), float("-inf"), 10**400):
-                with self.subTest(value=value), self.assertRaises(ValueError):
-                    save_slope_override("sample", {"fields": {"slope_height_m": value}}, paths)
-            self.assertFalse(paths.slope_overrides_json.exists())
+    def test_nonfinite_measurements_are_rejected(self):
+        for value in (float("nan"), float("inf"), -float("inf"), "NaN"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                number({"unit": "m"}, value)
 
     def test_concurrent_uploads_keep_each_original_file(self):
         with tempfile.TemporaryDirectory() as directory:

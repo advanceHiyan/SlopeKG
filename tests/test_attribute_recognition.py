@@ -1,4 +1,4 @@
-"""Optional dictionary coding must never erase raw or repeated observations."""
+"""The same frozen field definition governs validation and canonical source records."""
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -25,7 +25,7 @@ from tests.support import workspace_paths
 
 
 class AttributeRecognitionTests(unittest.TestCase):
-    def test_agent_unknown_optional_code_keeps_original_fact_and_admission(self):
+    def test_agent_unknown_code_keeps_raw_but_requires_correction_before_admission(self):
         with TemporaryDirectory() as td:
             root = Path(td)
             manifest, fact = agent_fixtures.AgentContracts().fixture(root)
@@ -36,12 +36,37 @@ class AttributeRecognitionTests(unittest.TestCase):
             (root / 'outputs/facts.jsonl').write_text(json.dumps(fact), encoding='utf-8')
             calls = [{'tool': 'view_image', 'status': 'ok', 'args': {'path': './inputs/p2.png'}}]
             result = validate_outputs(root, manifest, calls)
-            self.assertFalse(result['errors'])
-            self.assertEqual(result['facts'][0]['attribute_mapping_status'], 'unmapped')
+            self.assertTrue(result['errors'])
+            self.assertEqual(result['facts'][0]['attribute_mapping_status'], 'invalid')
+            self.assertEqual(result['facts'][0]['validation_status'], 'quarantined')
             for key in ('field', 'value', 'field_code', 'item_key', 'scope', 'time'):
                 self.assertEqual(result['facts'][0][key], fact[key])
             dump(root / 'attribute-contract.json', {'fields': []})
             self.assertTrue(validate_outputs(root, manifest, calls)['errors'])
+
+    def test_new_contract_distinguishes_notes_missing_fields_and_actual_business_cells(self):
+        with TemporaryDirectory() as td:
+            root=Path(td)
+            manifest,fact=agent_fixtures.AgentContracts().fixture(root)
+            calls=[{'tool':'view_image','status':'ok','args':{'path':'./inputs/p2.png'}}]
+            for changes,valid in [
+                ({'field_code':'@source'},True),
+                ({'field_code':'@gap','gap_reason':'缺少结构分类'},True),
+                ({'field_code':'@gap'},False),({'field_code':''},False),
+                ({'field_code':'slope_height_m','value':12},False),
+                ({'field_code':'slope_height_m','value':'约2'},True),
+                ({'field_code':'body.height_m','item_key':''},False),
+                ({'field_code':'body.height_m','item_key':'W1'},True),
+                ({'field_code':'stability.factor','value':'2','unit':'1','item_key':'A','role':'requirement'},False),
+                ({'field_code':'stability.requirement','value':'2','unit':'1','item_key':'A','role':'requirement'},True)]:
+                with self.subTest(changes=changes):
+                    row={**fact,**changes}
+                    if row['unit']=='1':
+                        row['evidence']={**fact['evidence'],'quote':'Fs 2'}
+                    (root/'outputs/facts.jsonl').write_text(json.dumps(row),encoding='utf-8')
+                    checked=validate_outputs(root,manifest,calls)
+                    self.assertEqual(not checked['errors'],valid,checked['errors'])
+                    self.assertEqual(checked['facts'][0]['value'],row['value'])
 
     def test_agent_prepare_freezes_complete_contract_without_a_model_call(self):
         import fitz
@@ -73,7 +98,8 @@ class AttributeRecognitionTests(unittest.TestCase):
         for row in claims:
             self.assertEqual(wire_claim(row)['item_key'], row['item_key'])
             self.assertEqual(wire_claim(row)['field_code'], 'slope_height_m')
-        index = audit_index(claims, [group()], [])['claim_index']
+        wire = audit_index(claims, [group()], [])
+        index = [dict(zip(wire['claim_columns'], row, strict=True)) for row in wire['claim_index']]
         self.assertEqual([r['item_key'] for r in index], ['record-a', 'record-b'])
         review = reconcile({'reviews': [{'claim_id': c['id'], 'verdict': 'supported', 'reason': 'literal source',
                                          'supporting_evidence': [], 'correction': {}} for c in claims],
@@ -89,8 +115,8 @@ class AttributeRecognitionTests(unittest.TestCase):
         self.assertEqual(result['claims'][0]['field_code'], 'unlisted.field')
         self.assertEqual(result['invalid_claims'][0]['raw_claim']['item_key'], {'not': 'a string'})
         compiled = recognition_contract()
-        self.assertEqual(recognition_metadata(raw, compiled)['attribute_mapping_status'], 'unmapped')
-        self.assertEqual(recognition_metadata({'field': 'unlisted free observation'}, compiled)['attribute_mapping_status'], 'unmapped')
+        self.assertEqual(recognition_metadata(raw, compiled)['attribute_mapping_status'], 'invalid')
+        self.assertEqual(recognition_metadata({'field': 'unlisted free observation'}, compiled)['attribute_mapping_status'], 'invalid')
 
     def test_compact_dictionary_is_in_every_bounded_extraction_and_review_context(self):
         compiled = recognition_contract()
@@ -120,7 +146,7 @@ class AttributeRecognitionTests(unittest.TestCase):
                      'field_code': 'piping_or_seepage.items.turbidity', 'item_key': 'west-after',
                      'value': 'clear', 'scope': 'west', 'time': 'later',
                      'evidence': [{'block_id': 'b', 'quote': 'Later: clear.'}]}]
-            write_jsonl(paths.extracted_dir / 'property_assertions.jsonl', rows)
+            write_jsonl(paths.extracted_dir / 'property_assertions.basic.jsonl', rows)
             documents = basic_documents(paths)
             facts = normalize_objects(documents[0])[0]['facts']
             self.assertEqual(len(facts), 2)

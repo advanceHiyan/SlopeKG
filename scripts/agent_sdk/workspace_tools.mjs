@@ -30,6 +30,42 @@ export async function confined(root, name, write=false) {
   return absolute;
 }
 
+// Retain every unrelated row byte-for-byte. A failed correction cannot partially
+// overwrite a long running task or silently append a second copy of a fact.
+export async function replaceFacts(file, rows) {
+  if (!Array.isArray(rows) || !rows.length) throw Error('Supply complete replacement facts in an array');
+  const replacements=new Map();
+  for (const row of rows) {
+    if (typeof row?.id !== 'string' || !row.id || replacements.has(row.id) ||
+        !row.document_id || !row.object || !row.field_code || !('value' in row) || !row.evidence)
+      throw Error('Complete facts and unique existing ids are required');
+    replacements.set(row.id,row);
+  }
+  const original=await fs.readFile(file,'utf8');
+  const found=new Set();
+  const result=original.split(/(\r?\n)/).map(line=>{
+    if (!line.trim()) return line;
+    const saved=JSON.parse(line);
+    if (!replacements.has(saved.id)) return line;
+    if (found.has(saved.id)) throw Error('Ambiguous existing fact id: '+saved.id);
+    const next=replacements.get(saved.id);
+    if (next.document_id !== saved.document_id) throw Error('Cannot change the source document of '+saved.id);
+    if (Object.keys(saved).some(key=>!(key in next))) throw Error('Supply the complete fact, including all original fields: '+saved.id);
+    found.add(saved.id);
+    return JSON.stringify(next);
+  }).join('');
+  if (found.size!==replacements.size) throw Error('Unknown fact id in correction');
+  const temp=file+'.'+randomUUID()+'.tmp';
+  try {
+    await fs.writeFile(temp,result,{encoding:'utf8',flag:'wx'});
+    if (original!==await fs.readFile(file,'utf8')) throw Error('Facts have changed. Read them again before correcting.');
+    await fs.rename(temp,file);
+  } finally {
+    await fs.rm(temp,{force:true});
+  }
+  return {path:'outputs/facts.jsonl',replaced:found.size,bytes:Buffer.byteLength(result)};
+}
+
 export async function apply(ctx) {
   const root=path.resolve(process.env.SLOPEKG_AGENT_WORKSPACE);
   const audit=process.env.SLOPEKG_AGENT_TOOL_AUDIT;
@@ -106,10 +142,15 @@ export async function apply(ctx) {
       const p=await confined(root,a.path,true);await fs.mkdir(path.dirname(p),{recursive:true});
       await fs.writeFile(p,a.text,{encoding:'utf8',flag:a.append?'a':'w'});return {path:a.path,bytes:Buffer.byteLength(a.text),append:!!a.append};
     },jsonOutput,false);
-  register('write_json','Write a JSON artifact, or append records to JSONL. For facts.jsonl use jsonl=true and supply an array of complete facts; append=true retains previous batches.',
-    {path:str('Output path'),value:{type:'json',required:true},jsonl:{type:'boolean'},append:{type:'boolean'}},async a=>{
+  register('write_json','Write a JSON artifact, or append records to JSONL. For facts.jsonl use jsonl=true and supply an array of complete facts; append=true retains previous batches. replace_ids=true corrects only the supplied existing ids without rewriting unrelated rows.',
+    {path:str('Output path'),value:{type:'json',required:true},jsonl:{type:'boolean'},append:{type:'boolean'},replace_ids:{type:'boolean'}},async a=>{
       if(a.append&&!a.jsonl)throw Error('Append is only supported for JSONL');
       const p=await confined(root,a.path,true);await fs.mkdir(path.dirname(p),{recursive:true});
+      if(a.replace_ids){
+        if(a.append||!a.jsonl||p!==path.join(root,'outputs','facts.jsonl'))
+          throw Error('replace_ids requires outputs/facts.jsonl, jsonl=true and append=false');
+        return replaceFacts(p,a.value);
+      }
       const text=a.jsonl?(Array.isArray(a.value)?a.value:[a.value]).map(v=>JSON.stringify(v)).join('\n')+'\n':JSON.stringify(a.value,null,2)+'\n';
       await fs.writeFile(p,text,{encoding:'utf8',flag:a.append?'a':'w'});
       const result={path:a.path,bytes:Buffer.byteLength(text),append:!!a.append};

@@ -7,7 +7,6 @@ from pathlib import Path
 from typing import Any
 
 from ..config import PATHS, DemoPaths
-from ..library.manual import apply_slope_overrides
 from .queries import current_risk_screening, evaluate_risk_result
 from .schema import build_completeness
 from ..core.storage import read_json
@@ -44,8 +43,6 @@ def export_standalone_html(
     graph = graph_override if graph_mode == "active" and graph_override is not None else read_json(graph_file, None)
     if not graph:
         raise FileNotFoundError(f"Graph output is missing: {graph_file}")
-    if graph_override is None or graph_mode != "active":
-        graph = apply_slope_overrides(graph, paths)
 
     state_file = {
         "active": paths.state_json, "basic": paths.basic_state_json,

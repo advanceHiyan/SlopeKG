@@ -19,18 +19,6 @@ function setup(t, page, query, api) {
   t.after(()=>dom.window.close());
   return {w,doc:w.document,errors,load:name=>w.eval(readFileSync(path.join(web,name),'utf8'))};
 }
-test('hybrid supplement clicks do not enter the legacy workbench while legacy dialogs remain usable',async t=>{
-  const ui=setup(t,'slope-assessment.html','',{requestJson:async()=>({slopes:[]})});
-  ui.load('slope-assessment.js');await tick();
-  ui.doc.querySelector('#hybridAssessment').innerHTML='<button data-action="supplement">补充原文或现场证据</button>';
-  ui.doc.querySelector('#hybridAssessment button').click();
-  assert.deepEqual(ui.errors,[]);
-  assert.equal(ui.doc.querySelector('#wsDialog').open,false);
-  ui.doc.querySelector('#wsNewSlope').click();
-  assert.equal(ui.doc.querySelector('#wsDialog').open,true);
-  ui.doc.querySelector('#wsDialog [data-action="close-dialog"]').click();
-  assert.equal(ui.doc.querySelector('#wsDialog').open,false);
-});
 async function library(t,caseResponse={case:{case_id:'c1',slope_id:'s1'}},query='?slope_id=s1&hybrid_case=c1') {
   const slopes=[{id:'s1',name:'原评价边坡'},{id:'s2',name:'其他边坡'}];
   const ui=setup(t,'slope-library.html',query,{getJson:async url=>{
@@ -38,7 +26,7 @@ async function library(t,caseResponse={case:{case_id:'c1',slope_id:'s1'}},query=
     if(u.pathname.endsWith('/hybrid-case')) {if(caseResponse instanceof Error)throw caseResponse;return caseResponse;}
     const id=u.searchParams.get('slope_id');
     if(u.pathname.endsWith('/attribute-dictionary'))return {compiled_contract:{fields:[]}};
-    if(u.pathname.endsWith('/attributes'))return {slope_id:id,sources:[{binding_id:'b1'}],records:[],adopted_records:[],legacy:[]};
+    if(u.pathname.endsWith('/attributes'))return {slope_id:id,sources:[{binding_id:'b1'}],records:[],adopted_records:[]};
     return id?{slope:slopes.find(s=>s.id===id),sources:[],identity:{attributes:{},history:[]}}:{slopes,snapshots:[],unassigned:[]};
   }});
   ui.load('slope-attributes.js');
@@ -54,7 +42,7 @@ test('supplement library offers original assessment and a separate new-version r
   ui.doc.querySelector('[data-id="s2"]').click();await tick();
   assert.equal(new URL(ui.w.location.href).searchParams.has('hybrid_case'),false);
   assert.equal(new URL(ui.doc.querySelector('#assessmentContinuation a').href).searchParams.get('history'),'latest');
-  for(const a of ui.doc.querySelectorAll('[data-batch-view]'))assert.equal(new URL(a.href).searchParams.has('hybrid_case'),false);
+  for(const a of ui.doc.querySelectorAll('[data-supplement]'))assert.equal(new URL(a.href).searchParams.has('hybrid_case'),false);
   assert.equal(ui.doc.querySelector('[data-return-assessment]'),null);
   assert.equal(ui.doc.querySelector('[data-revise-assessment]'),null);
   ui.doc.querySelector('[data-id="s1"]').click();await tick();
@@ -69,7 +57,7 @@ test('a missing or different-slope original case never creates misleading return
     const ui=await library(t,response);
     assert.equal(ui.doc.querySelector('[data-return-assessment]'),null);
     assert.equal(ui.doc.querySelector('[data-revise-assessment]'),null);
-    for(const a of ui.doc.querySelectorAll('[data-batch-view]'))assert.equal(new URL(a.href).searchParams.has('hybrid_case'),false);
+    for(const a of ui.doc.querySelectorAll('[data-supplement]'))assert.equal(new URL(a.href).searchParams.has('hybrid_case'),false);
     assert.match(ui.doc.querySelector('#detail').textContent,/原评价边坡/);
     assert.deepEqual(ui.errors,[]);
   }
@@ -104,34 +92,30 @@ test('source navigation can finish on the current slope without remounting its a
   assert.equal(ui.doc.querySelector('#attributes input'),input);
   assert.equal(input.value,'正在核对');
 });
-test('supplement and whole-table editing return to the verified original assessment without changing the batch API scope',async t=>{
-  let finish;
-  const ui=await library(t,new Promise(resolve=>{finish=resolve;}));
-  const links=[...ui.doc.querySelectorAll('[data-batch-view]')];
-  assert.equal(links.length,2);
-  assert.match(ui.doc.querySelector('#assessmentContinuation').textContent,/正在核对来源评价/);
-  for(const a of links)assert.equal(a.hasAttribute('href'),false);
-  finish({case:{case_id:'c1',slope_id:'s1'}});await tick();
-  for(const a of links){
-    const search=new URL(a.href).search;
-    assert.equal(new URL(a.href).searchParams.get('hybrid_case'),'c1');
-    const calls=[];
-    const batch=setup(t,'library-batch.html',search,{requestJson:async (url,opts)=>{
-      calls.push([url,opts.method||'GET']);return {rows:[],name:'测试资料'};
-    }});
-    batch.load('library-batch.js');await tick();
-    assert.deepEqual(calls,[['/api/slope-library/batch?slope_id=s1','GET']]);
-    const back=new URL(batch.doc.querySelector('#return').href);
-    assert.deepEqual(Object.fromEntries(back.searchParams),{slope_id:'s1',hybrid_case:'c1'});
-    const reopened=await library(t,undefined,back.search);
-    assert.equal(new URL(reopened.doc.querySelector('[data-return-assessment]').href).searchParams.get('hybrid_case'),'c1');
-    assert.equal(new URL(reopened.doc.querySelector('[data-revise-assessment]').href).searchParams.get('editing'),'1');
-    assert.deepEqual(batch.errors,[]);
-  }
+
+test('supplement carries verified origin across review without submitting an assessment id',async t=>{
+  const libraryUI=await library(t);
+  const supplement=libraryUI.doc.querySelector('[data-supplement]');
+  assert.ok(supplement);
+  assert.deepEqual(Object.fromEntries(new URL(supplement.href).searchParams),{new:'1',slope_id:'s1',hybrid_case:'c1'});
+  const calls=[];
+  const review=setup(t,'slope-review.html','?run=r1&slope_id=s1&hybrid_case=c1',{requestJson:async(url,opts)=>{
+    calls.push([url,JSON.parse(JSON.stringify(opts.body))]);
+    return {version:'fresh',documents:[{id:'d1',name:'现场'}],groups:[]};
+  }});
+  review.load('slope-review.js');await tick();
+  assert.deepEqual(calls,[['/api/slope-library/form',{operation:'preview',run_id:'r1',route:'agent',slope_id:'s1'}]]);
+  const back=new URL(review.doc.querySelector('#return').href);
+  assert.deepEqual(Object.fromEntries(back.searchParams),{slope_id:'s1',hybrid_case:'c1'});
+  const reopened=await library(t,undefined,back.search);
+  assert.equal(new URL(reopened.doc.querySelector('[data-return-assessment]').href).searchParams.get('hybrid_case'),'c1');
+  assert.equal(new URL(reopened.doc.querySelector('[data-revise-assessment]').href).searchParams.get('editing'),'1');
+  assert.deepEqual(review.errors,[]);
 });
-test('document batches never forward a slope-specific assessment',async t=>{
-  const ui=setup(t,'library-batch.html','?snapshot_id=d1&slope_id=s1&hybrid_case=c1',
-    {requestJson:async()=>({rows:[],name:'空表'})});
-  ui.load('library-batch.js');await tick();
+
+test('review without a dossier never forwards an unrelated assessment id',async t=>{
+  const ui=setup(t,'slope-review.html','?snapshot_id=d1&hybrid_case=c1',
+    {requestJson:async()=>({version:'v',documents:[],groups:[]})});
+  ui.load('slope-review.js');await tick();
   assert.deepEqual(Object.fromEntries(new URL(ui.doc.querySelector('#return').href).searchParams),{snapshot_id:'d1'});
 });

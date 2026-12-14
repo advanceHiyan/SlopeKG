@@ -33,13 +33,12 @@ class LibraryFieldLabelTests(unittest.TestCase):
                 return db.execute('SELECT payload FROM records').fetchone()[0]
 
         original = snapshot()
-        facts = lib.detail(self.paths, slope_id=slope)['sources'][0]['versions'][0]['object']['facts']
-        candidates = attrs.view(self.paths, slope)['candidates']
-        expected = [None, None, None, 'cracks.length_m', 'cracks.width_mm', 'items.kind', 'height']
-        self.assertEqual([f['attribute_code'] for f in facts], expected)
-        self.assertEqual([c['field_code'] for c in candidates], expected)
+        facts = lib.detail(self.paths, slope_id=slope)['sources'][0]['snapshot']['object']['facts']
+        view = attrs.view(self.paths, slope)
+        self.assertEqual([f['attribute_code'] for f in facts], [None]*3 + ['cracks.length_m'] + [None]*3)
         self.assertEqual([f['field_label'] for f in facts[:3]], ['长度', '宽度', '类别'])
-        self.assertEqual([c['field_label'] for c in candidates], [f['field_label'] for f in facts])
-        self.assertTrue(all(c['attribute_mapping_status'] == 'unmapped' for c in candidates[:3]))
+        self.assertEqual([f['attribute_mapping_status'] for f in facts], ['invalid']*3 + ['mapped'] + ['invalid']*3)
+        self.assertNotIn('candidates', view)
+        self.assertEqual(view['records'], [])
         self.assertEqual(facts[0]['raw'], doc['facts'][0])
         self.assertEqual(snapshot(), original)

@@ -7,10 +7,12 @@ const {JSDOM, VirtualConsole} = require('jsdom');
 
 const clone = x => JSON.parse(JSON.stringify(x));
 const compiled = {version:'slope-attributes/1',fields:[
-  {code:'geometry.height',label:'坡高',data_type:'number',selectable:true,repeat_path:'',normalization_status:'defined'},
+  {code:'geometry.height',label:'坡高',description:'只填本坡高度',unit:'m',data_type:'number',selectable:true,repeat_path:'',normalization_status:'defined'},
   {code:'survey.items',label:'调查项目',data_type:'array<string>',selectable:true,repeat_path:'',normalization_status:'defined'},
   {code:'survey.observed',label:'是否观测',data_type:'boolean',selectable:true,repeat_path:'',normalization_status:'defined'},
   {code:'components.items.kind',label:'部件原称',data_type:'string',selectable:true,repeat_path:'components.items',normalization_status:'pending_definition'},
+  {code:'components.items.width',label:'部件宽度',unit:'mm',data_type:'number',repeat_path:'components.items',condition_label:'存在部件时填写'},
+  {code:'identity.side',label:'侧别',data_type:'string'},
   {code:'photos',label:'附件照片',data_type:'array<file_ref>',selectable:false,collection_kind:'attachment'},
   {code:'external_links',label:'外部资料链接',data_type:'array<uri>',selectable:false,collection_kind:'external_reference'},
 ]};
@@ -23,8 +25,8 @@ const pdfSource = () => ({kind:'document_excerpt',binding_id:'b1',source_hash:'a
   physical_page:2,quote:'原文高度 10 m',references:[{physical_page:2,quote:'原文高度 10 m'}, {physical_page:3,quote:'续表表头：坡高（m）'}]});
 const record = extra => ({record_id:'r1',revision:1,status:'pending',field_code:'geometry.height',raw_value:10,
   unit:'m',item_key:'',fact_scope:factScope(),source:fieldSource(),recorded_by:'录入乙',reason:'现场笔记',
-  issues:[],changes:[],reviews:[],review_revision:0,effective_revision:null,...extra});
-const baseView = () => ({slope_id:'s1',version:'version-1',records:[],adopted_records:[],legacy:[],candidates:[],
+  issues:[],changes:[],review:null,...extra});
+const baseView = () => ({slope_id:'s1',version:'version-1',records:[],adopted_records:[],identity_values:{'identity.side':''},
   sources:[{binding_id:'b1',source_hash:'a'.repeat(64),snapshot_id:'snap1',document:'原文调查.pdf',label:'坡脚',
     identity_ready:true,pdf_url:'/api/slope-library/source?source='+ 'a'.repeat(64)}],
   summary:{records:0,pending:0,adopted:0,blocked:0}});
@@ -33,7 +35,7 @@ async function until(check, message='DOM did not settle') {
   const end=Date.now()+2500;
   while(!check()) {if(Date.now()>end)throw new Error(message);await new Promise(resolve=>setTimeout(resolve,5));}
 }
-async function setup(t, initial={}) {
+async function setup(t, initial={}, contract=compiled) {
   const errors=[], virtualConsole=new VirtualConsole();
   virtualConsole.on('jsdomError',e=>errors.push(e.message));
   const dom=new JSDOM('<main><div id="host"></div></main>',{url:'http://slopekg.test/web/slope-library.html',runScripts:'outside-only',virtualConsole});
@@ -41,7 +43,8 @@ async function setup(t, initial={}) {
   w.HTMLElement.prototype.scrollIntoView=function(){};
   w.fetch=async(url,options={})=>{
     const u=new URL(url,w.location.href);
-    if(u.pathname==='/api/attribute-dictionary')return {ok:true,status:200,json:async()=>({compiled_contract:clone(compiled)})};
+    if(state.view.failFirst){state.view.failFirst=false;return {ok:false,status:503,json:async()=>({error:'读取暂时失败'})};}
+    if(u.pathname==='/api/attribute-dictionary')return {ok:true,status:200,json:async()=>({compiled_contract:clone(contract)})};
     assert.equal(u.pathname,'/api/slope-library/attributes');
     if(options.method==='POST') {
       const body=JSON.parse(options.body);state.requests.push(body);
@@ -66,8 +69,8 @@ async function setup(t, initial={}) {
   return {w,host,state,click,fill,submit};
 }
 function sharedEntry(ui, code='geometry.height', raw='10') {
-  ui.fill('field_code',code);ui.fill('raw_value',raw);ui.fill('actor','录入人');ui.fill('reason','按原始记录录入');
-  ui.fill('attribute_scope.part_raw','坡脚');
+  ui.click('[data-fill-field="'+code+'"]');if(raw)ui.fill('raw_value',raw);ui.fill('actor','录入人');ui.fill('reason','按原始记录录入');
+  if(ui.host.querySelector('[name="attribute_scope.part_raw"]'))ui.fill('attribute_scope.part_raw','坡脚');
 }
 function enterField(ui) {
   ui.fill('source_kind','field_observation');ui.fill('observer','现场观察人');
@@ -75,11 +78,11 @@ function enterField(ui) {
 }
 
 test('PDF entry posts the source identity, physical page, literal quote and original scope',async t=>{
-  const ui=await setup(t);ui.click('[data-add-attribute]');sharedEntry(ui);
-  ui.fill('value_format','number');ui.fill('binding_id','b1');ui.fill('physical_page','2');ui.fill('quote','原文高度 10 m');
+  const ui=await setup(t);sharedEntry(ui);
+  ui.fill('source_kind','document_excerpt');ui.fill('binding_id','b1');ui.fill('physical_page','2');ui.fill('quote','原文高度 10 m');
   ui.fill('attribute_scope.report_time.precision','month');ui.fill('attribute_scope.report_time.start','2026-11');
   await ui.submit();const body=ui.state.requests[0];
-  assert.equal(body.raw_value,10);assert.equal(body.source.kind,'document_excerpt');assert.equal(body.source.physical_page,2);
+  assert.equal(body.raw_value,'10');assert.equal(body.source.kind,'document_excerpt');assert.equal(body.source.physical_page,2);
   assert.equal(body.source.source_hash,'a'.repeat(64));assert.equal(body.fact_scope.observation_time.precision,'unknown');
   assert.equal(body.fact_scope.report_time.start,'2026-11');assert.equal(body.fact_scope.report_time.precision,'month');
   assert.equal(body.operation,'save_adopted');assert.equal(body.confirmed,true);
@@ -88,7 +91,7 @@ test('PDF entry posts the source identity, physical page, literal quote and orig
 });
 
 test('field entry has real observer metadata and never posts a fabricated PDF identity',async t=>{
-  const ui=await setup(t,{sources:[]});ui.click('[data-add-attribute]');sharedEntry(ui);enterField(ui);
+  const ui=await setup(t,{sources:[]});sharedEntry(ui);enterField(ui);
   await ui.submit();const body=ui.state.requests[0];
   assert.deepEqual(body.source,{kind:'field_observation',observer:'现场观察人',observed_at:'2026-11-20',original_description:'原始现场记录：高度约十米'});
   for(const key of ['source_hash','binding_id','snapshot_id','physical_page','page'])assert.equal(key in body.source,false);
@@ -101,32 +104,36 @@ test('editing one adopted record keeps all PDF sources and never opens an adopti
     raw_value:'旧式护罩',unit:'',item_key:'坡脚设施 A',source});
   const ui=await setup(t,{records:[current],adopted_records:[current]});
   assert.equal(ui.host.querySelector('[data-handle-report]'),null);
-  ui.click('[data-edit-record]');ui.fill('actor','录入人');ui.fill('reason','核对原页');await ui.submit();
+  ui.click('[data-edit-record]');ui.fill('source_kind','document_excerpt');ui.fill('actor','录入人');ui.fill('reason','核对原页');await ui.submit();
   const body=ui.state.requests[0];assert.equal(body.operation,'save_adopted');assert.equal(body.item_key,'坡脚设施 A');
   assert.deepEqual(body.source.references,source.references);assert.equal(body.raw_value,'旧式护罩');
   assert.equal(body.field_code,'components.items.kind');
 });
 
 test('generic list input and unknown boolean wording are not converted into invented categories',async t=>{
-  const ui=await setup(t,{sources:[]});ui.click('[data-add-attribute]');sharedEntry(ui,'survey.items','裂缝\n排水');enterField(ui);
-  ui.fill('value_format','list');await ui.submit();assert.deepEqual(ui.state.requests[0].raw_value,['裂缝','排水']);
-  ui.click('[data-add-attribute]');sharedEntry(ui,'survey.observed','未核查');enterField(ui);await ui.submit();
+  const ui=await setup(t,{sources:[]});sharedEntry(ui,'survey.items','裂缝\n排水');enterField(ui);
+  await ui.submit();assert.deepEqual(ui.state.requests[0].raw_value,['裂缝','排水']);
+  sharedEntry(ui,'survey.observed','未核查');enterField(ui);await ui.submit();
   assert.equal(ui.state.requests[1].raw_value,'未核查');
 });
 
 test('editing an existing boolean false preserves its type without turning unknown into false',async t=>{
-  const ui=await setup(t,{records:[record({field_code:'survey.observed',raw_value:false})]});
+  const ui=await setup(t,{adopted_records:[record({field_code:'survey.observed',raw_value:false})]});
   ui.click('[data-edit-record]');ui.fill('actor','修改人');ui.fill('reason','更正说明而非原值');await ui.submit();
   assert.equal(ui.state.requests[0].raw_value,false);
 });
 
-test('pending revision shows the effective older adopted value and sends an explicit revision operation',async t=>{
-  const old=record({status:'adopted',raw_value:10,review_revision:1});
-  const newest=record({revision:2,raw_value:12,effective_revision:1,effective_record:old});
-  const ui=await setup(t,{records:[newest],summary:{records:1,pending:1,adopted:1,blocked:0}});
-  assert.match(ui.host.textContent,/当前采用 · 10/);
-  ui.click('[data-edit-record]');ui.fill('actor','修订人');ui.fill('reason','更正录入');await ui.submit();
-  assert.equal(ui.state.requests[0].record_id,'r1');assert.equal(ui.state.requests[0].record_revision,2);
+test('manual correction records its own basis and addresses the current revision only',async t=>{
+  const old=record({status:'adopted',source:pdfSource(),raw_value:10,revision:2});
+  const ui=await setup(t,{adopted_records:[old],records:[old]});
+  ui.click('[data-edit-record]');ui.fill('actor','修订人');ui.fill('raw_value','最大约28.500');ui.fill('reason','按实地复查改正');
+  await ui.submit();
+  const [body]=ui.state.requests;
+  assert.deepEqual(body.source,{kind:'manual',basis:'按实地复查改正'});
+  assert.equal(body.record_id,'r1');assert.equal(body.record_revision,2);
+  assert.equal(body.raw_value,'最大约28.500');assert.equal(body.unit,'m');
+  assert.deepEqual(body.fact_scope,old.fact_scope);
+  assert.equal('candidate_id' in body,false);
 });
 
 test('change log shows only changed fields, original units and escaped reviewer text',async t=>{
@@ -159,7 +166,7 @@ function fillReport(ui,id){
 }
 test('saving one report keeps the other report and a manual attribute draft on screen',async t=>{
   const ui=await setup(t,{sources:[],records:['r1','r2'].map(record_id=>record({record_id,is_field_report:true}))});
-  ui.click('[data-add-attribute]');sharedEntry(ui);enterField(ui);
+  sharedEntry(ui);enterField(ui);
   const first=fillReport(ui,'r1'),second=fillReport(ui,'r2');
   ui.click('[data-handle-report="r2"]');
   assert.equal(second.isConnected,true);
@@ -178,7 +185,7 @@ test('saving one report keeps the other report and a manual attribute draft on s
   assert.equal(ui.state.requests[2].version,'version-3');
 });
 test('changed and already handled reports keep a non-submittable draft on conflict refresh',async t=>{
-  for(const change of [{review_revision:1},{revision:2},{status:'adopted'}]){
+  for(const change of [{revision:2},{status:'adopted'}]){
     const ui=await setup(t,{records:[record({is_field_report:true})]});
     const form=fillReport(ui,'r1');
     ui.state.failNext={status:409,message:'资料已更新'};
@@ -198,7 +205,7 @@ test('changed and already handled reports keep a non-submittable draft on confli
 });
 
 test('version conflict retains the draft through refreshing data and allows resubmission with the new version',async t=>{
-  const ui=await setup(t,{sources:[]});ui.click('[data-add-attribute]');sharedEntry(ui,'survey.observed','未核查，需复访');enterField(ui);
+  const ui=await setup(t,{sources:[]});sharedEntry(ui,'survey.observed','未核查，需复访');enterField(ui);
   ui.state.failNext={status:409,message:'资料已经更新，请刷新后核对'};await ui.submit();
   assert.equal(ui.host.querySelector('[name=raw_value]').value,'未核查，需复访');
   ui.state.view.version='version-external-update';ui.click('[data-reload-attributes]');
@@ -210,7 +217,7 @@ test('version conflict retains the draft through refreshing data and allows resu
 
 test('untrusted raw values, sources and reviewers render as text, including the actual recorder',async t=>{
   const malicious='<img src=x onerror="alert(1)">';
-  const ui=await setup(t,{records:[record({raw_value:malicious,reason:malicious,
+  const ui=await setup(t,{adopted_records:[record({raw_value:malicious,reason:malicious,
     source:{...fieldSource(),original_description:malicious,recorded_by:'真实录入人'},
     reviews:[{actor:malicious,decision:'adopt',reason:malicious}]})]});
   assert.equal(ui.host.querySelectorAll('img,script').length,0);assert.match(ui.host.textContent,/真实录入人/);
@@ -219,7 +226,7 @@ test('untrusted raw values, sources and reviewers render as text, including the 
 });
 
 test('duplicate submit is disabled and a server validation error keeps the repeated-item input',async t=>{
-  const ui=await setup(t,{sources:[]});ui.click('[data-add-attribute]');sharedEntry(ui,'components.items.kind','待核对原称');enterField(ui);
+  const ui=await setup(t,{sources:[]});sharedEntry(ui,'components.items.kind','待核对原称');enterField(ui);
   ui.fill('item_key','坡脚设施 X');ui.state.hold=true;ui.state.failNext={status:400,message:'请补足原始记录'};
   const form=ui.host.querySelector('[data-attribute-form]');
   form.dispatchEvent(new ui.w.Event('submit',{bubbles:true,cancelable:true}));await until(()=>ui.state.release);
@@ -229,12 +236,10 @@ test('duplicate submit is disabled and a server validation error keeps the repea
 });
 
 test('external references use truthful registration metadata and disable fake PDF or field sources',async t=>{
-  const ui=await setup(t,{sources:[]});ui.click('[data-add-attribute]');
+  const ui=await setup(t,{sources:[]});
   sharedEntry(ui,'external_links','https://example.test/a\nhttp://example.test/b');
   const form=ui.host.querySelector('[data-attribute-form]');
-  assert.equal(form.elements.source_kind.value,'reference_registration');
-  assert.equal([...form.elements.source_kind.options].find(o=>o.value==='field_observation').disabled,true);
-  assert.equal([...form.elements.source_kind.options].find(o=>o.value==='document_excerpt').disabled,true);
+  assert.equal(form.elements.source_kind,undefined);
   ui.fill('registrant','引用登记人');ui.fill('registered_at','2026-12-03');ui.fill('reference_basis','已有资料地址');
   await ui.submit();const body=ui.state.requests[0];
   assert.deepEqual(body.raw_value,['https://example.test/a','http://example.test/b']);
@@ -245,9 +250,9 @@ test('external references use truthful registration metadata and disable fake PD
 test('attachment references only select existing archived figures and never offer upload inputs',async t=>{
   const figures=[{binding_id:'b1',snapshot_id:'snap1',index:0,page:2,caption:'既有图题',document:'原文.pdf',identity_ready:true},
     {binding_id:'b2',snapshot_id:'snap2',index:1,page:3,caption:'待归属图件',document:'另一原文.pdf',identity_ready:false}];
-  const ui=await setup(t,{reference_options:{archived_figures:figures}});ui.click('[data-add-attribute]');
+  const ui=await setup(t,{reference_options:{archived_figures:figures}});
   sharedEntry(ui,'photos','');const form=ui.host.querySelector('[data-attribute-form]');
-  assert.equal(form.elements.raw_value.disabled,true);assert.equal(ui.host.querySelectorAll('input[type=file]').length,0);
+  assert.equal(form.elements.raw_value,undefined);assert.equal(ui.host.querySelectorAll('input[type=file]').length,0);
   assert.equal(form.elements.figure_refs.options[1].disabled,true);form.elements.figure_refs.options[0].selected=true;
   ui.fill('registrant','登记人');ui.fill('registered_at','2026-12-03');ui.fill('reference_basis','引用已归档图题');
   await ui.submit();assert.deepEqual(ui.state.requests[0].raw_value,[{binding_id:'b1',snapshot_id:'snap1',index:0}]);
@@ -259,6 +264,200 @@ test('an adopted reference is labelled as a registration rather than engineering
     raw_value:['https://example.test/monitoring'],assessment_eligible:false,
     source:{kind:'reference_registration',registrant:'登记人',registered_at:'2026-12-03',basis:'已有监测平台网址',recorded_by:'录入乙'}});
   const ui=await setup(t,{records:[row],adopted_records:[row],summary:{records:1,pending:0,adopted:1,adopted_attributes:0,adopted_references:1,blocked:0}});
-  assert.match(ui.host.textContent,/资料引用，不进入工程研判/);assert.match(ui.host.textContent,/人工引用登记 · 非工程事实/);
+  assert.match(ui.host.textContent,/资料引用，不进入工程研判/);assert.match(ui.host.textContent,/人工引用登记/);
   assert.doesNotMatch(ui.host.textContent,/观察人：登记人/);
+});
+
+test('empty archives display every dictionary field including the children of empty groups',async t=>{
+  const ui=await setup(t);
+  const names=()=>[...ui.host.querySelectorAll('[data-field]')].map(n=>n.dataset.field);
+  const order=compiled.fields.map(f=>f.code);
+  assert.equal(ui.host.querySelector('[aria-pressed=true]').dataset.viewMode,'all');
+  assert.deepEqual(names(),order);
+  assert.match(ui.host.textContent,/存在部件时填写/);
+  assert.equal(ui.host.querySelector('[data-field="identity.side"] a').hash,'#identity');
+  assert.equal(ui.host.querySelector('[data-field="identity.side"] [data-entry]'),null);
+  assert.equal(ui.host.querySelector('[data-use-candidate],[name=field_code],[name=value_format]'),null);
+  ui.click('[data-view-mode=filled]');
+  assert.deepEqual(names(),[]);
+  ui.click('[data-view-mode=blank]');
+  assert.deepEqual(names(),order);
+  ui.click('[data-field="geometry.height"] [data-show-help]');
+  assert.match(ui.host.querySelector('.attribute-help').textContent,/只填本坡高度/);
+  assert.match(ui.host.querySelector('.attribute-help a').href,/settings\.html\?field=geometry.height#attribute-descriptions/);
+  ui.click('[data-field="geometry.height"] [data-show-help]');
+  assert.equal(ui.host.querySelector('.attribute-help').hidden,true);
+});
+
+test('default view keeps zero, false and identity, and holes are detected per repeated object',async t=>{
+  const adopted_records=[
+    record({record_id:'a',field_code:'components.items.kind',item_key:'西侧',raw_value:'钢构件',unit:''}),
+    record({record_id:'b',field_code:'components.items.width',item_key:'东侧',raw_value:'5～20',unit:'cm',
+      normalized_value:{range:['50','200'],unit:'mm'}}),
+    record({record_id:'c',field_code:'survey.observed',raw_value:false,unit:''}),
+    record({record_id:'d',raw_value:'0',unit:'m'})
+  ];
+  const ui=await setup(t,{adopted_records,identity_values:{'identity.side':'右侧'}});
+  assert.equal(ui.host.querySelector('[aria-pressed=true]').dataset.viewMode,'filled');
+  assert.deepEqual([...ui.host.querySelectorAll('.attribute-value')].map(v=>v.textContent),['0 m','否','钢构件','5～20 cm','右侧']);
+  assert.match(ui.host.textContent,/统一值 50～200 mm/);
+  ui.click('[data-view-mode=blank]');
+  assert.equal(ui.host.querySelector('[data-field="components.items.width"] .attribute-object').textContent,'西侧');
+  assert.equal(ui.host.querySelector('[data-field="components.items.kind"] .attribute-object').textContent,'东侧');
+  ui.click('[data-fill-field="components.items.width"]');
+  ui.fill('raw_value','约5.050～20.08');ui.fill('unit','cm');ui.fill('actor','甲');ui.fill('reason','现场记录');
+  ui.click('[data-view-mode=all]');
+  await ui.submit();
+  const body=ui.state.requests[0];
+  assert.equal(body.item_key,'西侧');
+  assert.equal(body.raw_value,'约5.050～20.08');assert.equal(body.unit,'cm');
+});
+
+test('same plane name in two segments leaves independent holes and prefills only the selected position',async t=>{
+  const fields=['direction_deg','dip_deg'].map((key,i)=>({code:'plane.'+key,label:['倾向','倾角'][i],unit:'°',data_type:'number',repeat_path:'plane'}));
+  const segment=(part,i)=>record({record_id:'yc'+i,field_code:fields[i].code,item_key:'YC',raw_value:['283','42'][i],unit:'°',
+    fact_scope:{...factScope(part),stage:'current',role:'observed',mode:'测线',symbol:'α',note:'单项附注',
+      report_time:{raw:'报告发布',start:null,end:null,precision:'unknown'},scenario:{raw:'天然',status:'known',code:'natural'}}});
+  const adopted_records=[segment('上段',0),segment('下段',1)];
+  const ui=await setup(t,{adopted_records},{fields});
+  const rows=()=>[...ui.host.querySelectorAll('.attribute-record')];
+  assert.equal(rows().length,2);
+  assert.match(rows()[0].textContent,/上段/);assert.match(rows()[1].textContent,/下段/);
+  ui.click('[data-view-mode=all]');
+  assert.equal(rows().length,4);
+  ui.click('[data-view-mode=blank]');
+  assert.deepEqual(rows().map(r=>r.dataset.field),['plane.dip_deg','plane.direction_deg']);
+  assert.match(rows()[0].textContent,/上段 · 现状 · 天然/);assert.match(rows()[1].textContent,/下段 · 现状 · 天然/);
+  ui.click('[data-fill-field="plane.direction_deg"]');
+  assert.match(ui.host.querySelector('[data-attribute-form] h4').textContent,/YC · 下段/);
+  ui.fill('raw_value','295');ui.fill('actor','甲');ui.fill('reason','补充现场调查');
+  await ui.submit();
+  const entry=ui.state.requests[0], scope=entry.fact_scope;
+  assert.equal(entry.record_id,undefined);assert.equal(entry.item_key,'YC');
+  assert.equal(scope.subject.part_raw,'下段');assert.equal(scope.stage,'current');
+  assert.deepEqual(scope.scenario,adopted_records[1].fact_scope.scenario);
+  assert.deepEqual(scope.observation_time,adopted_records[1].fact_scope.observation_time);
+  assert.equal(entry.source.kind,'manual');assert.equal(scope.report_time.raw,'');
+  assert.ok(!scope.mode && !scope.symbol && !scope.note && scope.role!=='observed');
+});
+
+test('server position joins only equivalent rows and keeps the original spelling for an edit',async t=>{
+  const fields=compiled.fields.filter(f=>f.repeat_path==='components.items');
+  const component=(code,i,key,part,position_key)=>record({record_id:'p'+i,field_code:code,item_key:key,
+    fact_scope:factScope(part),position_key});
+  const ui=await setup(t,{adopted_records:[
+    component(fields[0].code,1,'YC','上段','upper'),
+    component(fields[1].code,2,'ＹＣ','上 段','upper'),
+    component(fields[1].code,3,'YC','下段','lower')
+  ]},{fields});
+  ui.click('[data-view-mode=all]');
+  assert.equal(ui.host.querySelectorAll('.attribute-record').length,4);
+  assert.match(ui.host.querySelector('.attribute-record:not([data-record])').textContent,/下段/);
+  ui.click('[data-edit-record=p2]');
+  assert.equal(ui.host.querySelector('[name=item_key]').value,'ＹＣ');
+  assert.equal(ui.host.querySelector('[name="attribute_scope.part_raw"]').value,'上 段');
+});
+
+test('manual stability rows start with an explicit, editable whole-slope position',async t=>{
+  const fields=['factor','requirement','conclusion'].map((code,i)=>({code:'stability.'+code,label:['计算系数','校核要求','结论'][i],
+    data_type:i===2?'string':'number',unit:i===2?'':'1',repeat_path:'stability'}));
+  const ui=await setup(t,{},{fields});
+  for (const [i,field] of fields.entries()) {
+    ui.click('[data-fill-field="'+field.code+'"]');
+    const part=ui.host.querySelector('[name="attribute_scope.part_raw"]');
+    assert.match(part.closest('label').textContent,/适用部位（默认整坡，可改具体对象）/);
+    assert.equal(part.value,'整坡');
+    if (i===1) ui.fill('attribute_scope.part_raw','W6');
+    ui.fill('item_key','天然');ui.fill('raw_value',['1.13','≥1.15','不满足'][i]);
+    ui.fill('actor','甲');ui.fill('reason','勘察表');await ui.submit();
+    const scope=ui.state.requests[i].fact_scope;
+    assert.equal(scope.subject.part_raw,i===1?'W6':'整坡');
+    if (i<2) assert.equal(scope.role,i===0?'computed':'requirement');
+  }
+});
+
+test('repeated natural condition keeps the object visible once on edits and changed object in the journal',async t=>{
+  const fields=[{code:'stability.factor',label:'稳定性系数',unit:'1',data_type:'number',repeat_path:'stability'}];
+  const make=(part,id)=>record({record_id:id,revision:3,item_key:'天然',field_code:fields[0].code,unit:'1',raw_value:'1.158',
+    fact_scope:{...factScope(part),stage:'current',role:'computed',mode:'滑移',symbol:'Fs',note:'剖面 A',
+      scenario:{raw:'天然',status:'known',code:'natural'}},
+    changes:[{actor:'乙',reason:'核对原表',part:'W4',scenario:'降雨',unit:'1',changes:{raw_value:{before:'1.2',after:'1.3'}}}]});
+  const adopted_records=[make('W5','first'),make('W6','second')], ui=await setup(t,{adopted_records},{fields});
+  const row=ui.host.querySelector('[data-record=second]');
+  assert.equal(row.textContent.match(/天然/g).length,1);assert.match(row.textContent,/W6/);
+  assert.match(row.querySelector('.attr-change').textContent,/W4 · 降雨/);
+  ui.click('[data-edit-record=second]');
+  assert.match(ui.host.querySelector('[data-attribute-form] h4').textContent,/天然 · W6/);
+  ui.fill('raw_value','1.151');ui.fill('actor','乙');ui.fill('reason','以原表为准');
+  await ui.submit();
+  const body=ui.state.requests[0];
+  assert.equal(body.record_id,'second');assert.equal(body.record_revision,3);
+  assert.equal(body.item_key,'天然');assert.deepEqual(body.fact_scope,adopted_records[1].fact_scope);
+});
+
+test('alternate units and repeated measurements preserve exact input and scope through editing',async t=>{
+  const field={code:'gradient',data_type:'number',label:'坡度',units:['°','坡比','%'],
+    unit_constraints:{'°':{minimum:0,maximum:90},'%':{minimum:0}}};
+  const scope={...factScope('上边坡'),role:'computed',stage:'design',symbol:'坡率',mode:'断面测量'};
+  const item=record({field_code:'gradient',raw_value:'1:0.8000',unit:'坡比',fact_scope:scope,
+    normalized_value:{ratio:['1','0.8'],unit:'坡比'}});
+  const ui=await setup(t,{adopted_records:[item]}, {fields:[field]});
+  assert.match(ui.host.textContent,/上边坡 · 设计 · 计算 · 断面测量 · 坡率/);
+  assert.match(ui.host.textContent,/统一值 1∶0.8/);
+  ui.click('[data-show-help]');
+  assert.match(ui.host.querySelector('.attribute-help').textContent,/°　最小值 0 · 最大值 90 · %　最小值 0/);
+  ui.click('[data-edit-record]');
+  assert.equal(ui.host.querySelector('select[name=unit]').value,'坡比');
+  ui.fill('actor','甲');ui.fill('reason','重新量测');
+  await ui.submit();
+  const first=ui.state.requests[0];
+  assert.equal(first.raw_value,'1:0.8000');assert.equal(first.unit,'坡比');
+  assert.equal(first.fact_scope.stage,'design');assert.equal(first.fact_scope.mode,'断面测量');
+  assert.equal(first.fact_scope.role,'computed');assert.equal(first.fact_scope.symbol,'坡率');
+  ui.click('[data-add-row]');
+  ui.fill('unit','°');ui.fill('raw_value','约76.100～85');ui.fill('actor','乙');ui.fill('reason','另一部位');
+  ui.fill('attribute_scope.part_raw','下边坡');
+  await ui.submit();
+  assert.equal(ui.state.requests[1].record_id,undefined);
+  assert.equal(ui.state.requests[1].unit,'°');
+  assert.equal(ui.state.requests[1].raw_value,'约76.100～85');
+});
+
+test('boundaries, dimensionless factors and source pages remain distinct and do not lose decimals',async t=>{
+  const contract={fields:[...compiled.fields,{code:'factor',label:'稳定系数',unit:'1',data_type:'number'}]};
+  const ui=await setup(t,{adopted_records:[
+    record({raw_value:'最大约28',normalized_value:{stat:'最大',about:true,value:'28.000',unit:'m'},source:pdfSource()}),
+    record({record_id:'r2',field_code:'factor',unit:'1',raw_value:'大于1.15',normalized_value:{op:'>',value:'1.1500',unit:'1'}})
+  ]},contract);
+  assert.match(ui.host.textContent,/统一值 最大约28\.000 m/);
+  assert.match(ui.host.textContent,/统一值 >1\.1500/);
+  assert.doesNotMatch(ui.host.textContent,/大于1\.15 1/);
+  assert.deepEqual([...ui.host.querySelectorAll('[data-record=r1] .attribute-source a')].map(a=>a.hash),['#page=2','#page=3']);
+  ui.click('[data-edit-record=r2]');
+  assert.equal(ui.host.querySelector('[name=unit]'),null);
+  ui.fill('raw_value','1.237');ui.fill('actor','复核人');ui.fill('reason','计算表');
+  await ui.submit();
+  assert.equal(ui.state.requests[0].unit,'1');
+});
+
+test('refresh keeps edits but never overwrites a record that has been changed elsewhere',async t=>{
+  const ui=await setup(t,{adopted_records:[record({status:'adopted'})]});
+  ui.click('[data-edit-record]');ui.fill('actor','甲');ui.fill('reason','更正');ui.fill('raw_value','约10.50');
+  ui.state.failNext={status:409,message:'已发生变更'};
+  await ui.submit();
+  ui.state.view.adopted_records[0].revision++;
+  ui.click('[data-form-error] [data-reload-attributes]');
+  await until(()=>ui.host.querySelector('[type=submit]').disabled);
+  assert.equal(ui.host.querySelector('[name=raw_value]').value,'约10.50');
+  assert.match(ui.host.querySelector('[data-form-error]').textContent,/仅供复制/);
+  await ui.submit();
+  assert.equal(ui.state.requests.length,1);
+});
+
+test('initial archive read failure offers a retry with no write',async t=>{
+  const ui=await setup(t,{failFirst:true});
+  assert.match(ui.host.textContent,/读取暂时失败/);
+  ui.click('[data-reload-attributes]');
+  await until(()=>ui.host.querySelector('[data-fill-field]'));
+  assert.equal(ui.state.requests.length,0);
 });

@@ -35,7 +35,7 @@
   ];
   // A document title may contain a project or uploaded file name.
   const pageLabels = new Map([...links, ...moreLinks,
-    ['library-batch.html', '批量核对'], ['overview.html', '项目总览'], ['settings.html', '设置'],
+    ['slope-review.html', '核对入库'], ['overview.html', '项目总览'], ['settings.html', '设置'],
     ['basic-recognition.html', '基读'], ['knowledge-recognition.html', '知联'],
     ['document-recognition.html', '整读'], ['visual-recognition.html', '视读'], ['assessment-debug.html', '评估调试'],
     ['graph.html', '关系图谱'], ['slopes.html', '边坡档案'], ['risk.html', '风险研判'],
@@ -72,7 +72,7 @@
   let header = document.querySelector('.site-header');
   if (!header) { header = document.createElement('header'); header.className = 'site-header'; document.body.prepend(header); }
   header.classList.add('app-header');
-  const sectionPage = currentMethod ? 'pdf-ingestion.html' : page === 'library-batch.html' ? 'slope-library.html' : page;
+  const sectionPage = currentMethod ? 'pdf-ingestion.html' : page === 'slope-review.html' ? 'slope-library.html' : page;
   function link([file, title]) {
     const current = page === file ? 'page' : sectionPage === file ? 'location' : '';
     return `<a href="./${file}" ${current ? `class="active" aria-current="${current}"` : ''}>${title}</a>`;

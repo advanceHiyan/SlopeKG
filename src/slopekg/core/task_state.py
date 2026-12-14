@@ -1,5 +1,6 @@
 """Execution identities and interrupted-run reconciliation."""
 import os
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from .pipeline_lock import process_is_running
@@ -35,6 +36,21 @@ def execution():
     return {'pid': os.getpid(), 'birth': process_birth(os.getpid())}
 
 
+def _windows_boot_time():
+    """Estimate the start of this kernel session, including sleep and fast startup."""
+    if os.name != 'nt':
+        return None
+    import ctypes
+    try:
+        ticks = ctypes.WinDLL('kernel32', use_last_error=True).GetTickCount64
+        ticks.restype = ctypes.c_ulonglong
+        now = time.time()
+        elapsed = ticks()
+        return now - elapsed / 1000 if elapsed else None
+    except (OSError, AttributeError):
+        return None
+
+
 def alive(owner, *, started_at=None):
     owner=owner or {}
     pid = owner.get('pid') or owner.get('owner_pid') or 0
@@ -42,7 +58,17 @@ def alive(owner, *, started_at=None):
     except (TypeError,ValueError):return False
     if not process_is_running(pid): return False
     birth = process_birth(pid)
-    if owner.get('birth') is not None and birth is not None: return abs(birth-owner['birth']) < 1
+    recorded = owner.get('birth')
+    if recorded is not None:
+        if type(recorded) not in (int, float) or not 0 < recorded < float('inf'):
+            return True
+        if birth is not None:
+            return abs(birth - recorded) < 1
+        # A protected process can reuse a PID after reboot. A full day's margin
+        # tolerates clock corrections. Never infer ownership from a task date.
+        boot = _windows_boot_time()
+        if boot is not None and recorded < boot - 86400:
+            return False
     if started_at and birth:
         try: return birth <= datetime.fromisoformat(started_at.replace('Z','+00:00')).timestamp()+1
         except ValueError: pass

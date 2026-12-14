@@ -6,7 +6,8 @@ from .document_contract import normalized
 
 def wire_claim(c):
     fields=('id','subject','parent_subject','scope','kind','field','field_code','item_key','value','unit','unit_basis',
-            'time','condition','role','target','group_ids','quality_issues')
+            'time','condition','role','target','group_ids','quality_issues','subject_type','owner_group_id',
+            'stage','scenario','symbol','mode','namespace','gap_reason','value_text')
     out={k:c[k] for k in fields if k in c}
     for key in ('evidence','parent_evidence'):
         out[key]=[{'block_id':e['block_id'],'quote':e['quote']} for e in c.get(key,[])]
@@ -59,11 +60,35 @@ def apply_review(claims,review):
     for c in review['additions']:c.update(origin_stage='document_reconcile',reason='added_during_review_requires_followup')
 
 
+AUDIT_FIELDS = ('id','subject','subject_type','owner_group_id','parent_subject','scope','kind','field',
+                'field_code','item_key','value','unit','role','stage','symbol','mode','scenario',
+                'condition','time','target','group_ids')
+
+
 def audit_index(claims,groups,links):
-    fields=('id','subject','parent_subject','scope','field','field_code','item_key','value','unit','role','condition','time','target','group_ids')
+    """Column names are transmitted once. Never split a cross-group review by owner."""
+    rows = []
+    for claim in claims:
+        values = [claim.get(k) for k in AUDIT_FIELDS]
+        for key in ('evidence','parent_evidence'):
+            values.append(list(dict.fromkeys(e['block_id'] for e in claim.get(key,[]))))
+        rows.append(values)
     return {'groups':[{'id':g['id'],'name':g['name'],'kind':g['kind']} for g in groups],
-        'links':links,'claim_index':[{**{k:c[k] for k in fields if c.get(k) not in (None,'',[])},
-            'source_blocks':list(dict.fromkeys(e['block_id'] for e in c['evidence']))} for c in claims]}
+            'links':links,'claim_columns':[*AUDIT_FIELDS,'source_blocks','parent_blocks'],'claim_index':rows}
+
+
+def audit_rows(context):
+    """Decode using the recorded columns, with exact type and order preservation."""
+    columns = context['claim_columns']
+    if not isinstance(columns,list) or not columns or any(not isinstance(c,str) for c in columns) \
+            or len(set(columns)) != len(columns) or 'id' not in columns:
+        raise ValueError('跨组审查缺少有效的候选索引列')
+    rows = []
+    for row in context['claim_index']:
+        if not isinstance(row,list) or len(row) != len(columns):
+            raise ValueError('跨组审查候选索引列数不一致')
+        rows.append(dict(zip(columns,row)))
+    return rows
 
 
 def validate_audit(answer,claims):

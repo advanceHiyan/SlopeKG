@@ -98,7 +98,13 @@ test('missing execution job must not hide a persisted agent run or the actual oc
  ui.load('agent-recognition.js');await tick();await tick();
  assert.equal(reads.some(x=>x.startsWith('/api/agent-recognition?')),true,'persisted run is still readable even when its job receipt is gone');
  assert.match(ui.doc.querySelector('#composerBusy').textContent,/new.pdf/);
- assert.match(ui.doc.querySelector('#feed').textContent,/0 条识别值/);
+ assert.match(ui.doc.querySelector('#taskTitle').textContent,/仍保留的原件/);
+ assert.match(ui.doc.querySelector('[data-task-recovery]').textContent,/0 条识别值.*没有可采用的记录/);
+ assert.equal(ui.doc.querySelector('#nextLibrary').hidden,true);
+ assert.equal(ui.doc.querySelector('#feed a[href*="slope-review.html"]'),null);
+ assert.equal(ui.doc.querySelector('[data-resume]').disabled,true);
+ for(const url of reads.filter(path=>path.startsWith('/api/agent-recognition?') || path.includes('/workspace?')))
+   assert.equal(new URL(url,ui.w.location.href).searchParams.get('run'),'kept');
  assert.equal(new URL(ui.w.location.href).searchParams.get('run'),'kept');
  assert.equal(new URL(ui.w.location.href).searchParams.has('job'),false);
  assert.match(ui.doc.querySelector('#error').textContent,/执行记录已不可用/);

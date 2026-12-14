@@ -1,106 +1,42 @@
-# Generic attributes and change history
+# Slope fields, adoption and change history
 
-The daily entry is `/web/slope-library.html`. Existing graph slopes retain their
-permanent identity; new slopes can be created without a PDF. The old manual
-overwrite form links to this entry. Its write endpoints return HTTP 410, while
-historical reads remain available.
+See the [library walkthrough](slope-library.md) for the user flow. Saving a recognition result preserves a source. Only an explicit adoption writes recognized values into a slope dossier.
 
-## Creating a slope from one unassigned source
+## One field definition
 
-The single-source dialog uses the same preview and confirmation endpoint
-as cross-document review. With `create: true` and an empty `slope_id` it checks
-the proposed name, location and duplicate decisions before showing attributes.
-Every item starts unselected. Editing a value or unit selects it. Only selected,
-eligible items enter the new dossier. Explicit `identity_only: true` is required
-for an empty selection. The server rechecks location, source membership and
-attribute eligibility before committing the dossier and selected values together.
+`config/slope-fields.json` defines 105 leaf fields. Six identify the slope, 96 describe it and three register references. A blank field has no stored value. Repeated items can contribute multiple values to one field.
 
-## Reviewing a second source
+- `GET /api/attribute-dictionary` returns `schema_version` and `compiled_contract`. Use `compiled_contract.fields` in order. The full code identifies the field. A label, similar number or compatible unit cannot identify it.
+- `POST /api/settings/attribute-descriptions` accepts `field_code`, `revision`, `actor` and `description`. The current instructions are shared by the form and subsequent recognition tasks. An edit leaves types, allowed units, options, dependencies and validation rules unchanged. The recognition prompt excludes the edit log.
+- The definitions are projected into `attribute_fields`. The per-workspace edits in `field_descriptions` supply the latest wording. Each record carries its field definition hash so a wording edit alone leaves adopted values intact.
 
-For an unassigned source and an existing slope, POST to
-`/api/slope-library/merge` with operation `preview` to compare the proposed
-group with the registered location, adopted attributes and original excerpts.
-An unmatched old entry stays in place. A missing match says nothing about
-whether the other PDF mentions the fact.
+## Review one or more sources
 
-Operation `merge` requires the returned version, signed confirmation and one
-permitted decision per incoming candidate. The server rebuilds the preview
-inside the write transaction. Association, decisions, attribute changes and
-reviews commit together. Supporting evidence retains the current value.
-A replacement keeps the attribute ID and prior candidate IDs for tracing
-frozen evaluation evidence. The preview lists direct attribute references in
-the daily assessment workspace. It never rewrites prior assessments.
+A snapshot belongs to one source document in a recognition run. Each binding points to a single snapshot through its object record. Reopening the same saved result reuses it. A later run can cite the same PDF bytes while retaining its own objects and evidence. Clients should identify the snapshot explicitly.
 
-## Collection contract
+Use `POST /api/slope-library/form` for both new and existing slopes.
 
-`GET /api/attribute-dictionary` returns the original dictionary and
-`compiled_contract`. Leaf codes drive both extraction and manual selection.
-Definition/taxonomy status does not prohibit collecting literal wording.
-Unknown booleans stay unknown; frequencies and damage descriptions are not
-automatically converted into annual rates or risk grades.
+1. Send `operation=preview` with either `snapshot_id` or `run_id` and `route`. A run may also specify `document_id`. Previewing a run can save its sources. Pass `slope_id` to compare against a specified dossier. If prompted, choose an offered target per group and give a reason in `targets`. Request the preview again.
+2. Review the target and each row. A writable value requires an explicit field, an identified slope, appropriate scope, valid typed content and verifiable source references. The server keeps background material (`@source`) and unfilled items such as dictionary gaps (`@gap`) separate from the choices.
+3. Send `operation=adopt` with the same scope and targets, the returned `version`, an `operation_id`, `actor`, `confirmed=true` and `groups`. Each group contains only `id` and `accept`, a list of offered row or choice IDs. Choose at most one value per cell. Submit an identity-only choice only when offered.
+4. The server rebuilds the preview in the write transaction. It commits the chosen slopes, source associations, values and receipt together. Retry an uncertain submission with its identical body and operation ID. On a stale preview, refresh and review the new choices.
 
-File references and URIs are identified by their dictionary data types. They
-are registered as references, not engineering facts. Existing archived figures
-can be referenced; URI registration does not fetch URLs. Neither is exported
-as assessment evidence.
+A cell is keyed within a slope by field, repeat item, part, observation period, stage, scenario, role, method or mode, symbol and statistic. Report date belongs to provenance. Equivalent quantities can share a cell across units. Approximation, inequalities and intervals affect value comparison. An equal value with a new citation keeps the primary source and adds supporting evidence. Replacement retains the record ID and uses the newly selected source. Unselected and unmatched old values remain unchanged.
 
-## Saving and editing dossier attributes
+## Other writes
 
-Use the [report table](slope-library.md) to check locations, sources and
-values before filing. `GET /api/slope-library/batch` previews a report by
-`snapshot_id` or a dossier by `slope_id`. POST the selected rows, view
-`version`, `actor`, `reason` and `confirmed: true` to the same endpoint.
-The selected changes are committed together. Unselected material remains
-available in the original report.
+| Entry | Contract |
+| --- | --- |
+| Slope identity | `/api/slope-library/identity` creates or edits the name, scoped external ID, route, stations and side. Identity fields cannot be duplicated as attribute rows. |
+| Manual attribute | Read `GET /api/slope-library/attributes?slope_id=…`. POST `operation=save_adopted` to the same endpoint with slope ID, view version, full field code, raw value, unit, item key, scope, source, actor, reason and confirmation. Editing also requires `record_id` and the exact `record_revision`. The server derives the normalized value and rejects client-supplied candidate links. |
+| Site report | POST the current version, observer, observation date, part and description to `/api/slope-library/field-notes?slope_id=…`. This produces a pending observation under `remarks`. Only a pending report can receive `operation=handle_report` on the attributes endpoint with a confirmed `adopt` or `reject` decision. The original report survives later edits. |
 
-For a single edit, read `GET /api/slope-library/attributes?slope_id=...`.
-POST `operation: save_adopted` with the slope ID, view `version`, field code,
-original value, repeat-item key, source, factual scope, recorder, reason and
-`confirmed: true`. Corrections carry `record_id` and the exact
-`record_revision` for concurrency control. A single transaction updates
-`attribute_records`, logs changed fields with their before and after values in
-`attribute_changes` and records the decision in `attribute_reviews`. The archive
-keeps the current adopted value and any separate proposal awaiting review.
-Each batch shares one operation ID. Existing assessments keep their cited evidence.
+`document_excerpt` cites an archived source, physical pages and quotes. `field_observation` records who observed what and when. `manual` requires a stated basis. `reference_registration` records a figure or URI for lookup only.
 
-Site reports submitted through `/api/slope-library/field-notes` are handled
-separately. Only a pending site report can be accepted or declined with
-`operation: handle_report` on `/api/slope-library/attributes`.
+## Current rows and frozen assessments
 
-Source kinds are `document_excerpt` (archived identity/hash/page/quote),
-`field_observation` (observer/date/original description), and
-`reference_registration` (registrant/date/basis). Their metadata cannot be
-interchanged to bypass source validation. Multiple parts, times and repeat
-items remain separate. Conflicting effective values in the same scope are
-excluded from assessment until resolved.
+In `output/demo/slope-library/dossiers.sqlite3`, `slopes` holds the current identity. `slope_identity_events` logs changed fields. Renaming advances the edit revision while a change of location or identification scope also advances `scope_revision`.
 
-`adopted_records` is the effective archive projection. `adopted_evidence`
-exports only admissible engineering attributes. Archive counts, evidence
-selection and source-version validation use this projection. Legacy graph
-completeness remains separately labelled historical statistics; it is not a
-projection of this store.
+`attribute_records` stores one current row per attribute cell with separate columns for raw and normalized values, unit, scope, source, recorder, reason and decision. Form adoption and manual writes share validation and the same journal. `attribute_changes` stores actual before/after differences with the operator, time, reason and previous decision. Appending a source can advance the revision without changing the value. The revision guards concurrent edits.
 
-## Assessment compatibility
-
-New packets use `slopekg.hybrid-evidence/2`. Observation date, report date,
-subject/part and scenario are stored separately. Unknown dates are not replaced
-by case-window bounds. Frozen evidence retains its scope at the time of assessment.
-
-Each judgment/condition declares a basis kind and its own supporting and
-opposing evidence. Missing evidence has structured identifiers. Critical review
-items require explicit item-level opinions before whole-result agreement.
-Legacy packets remain readable and immutable; new evidence creates a new case.
-
-Structural validation does not prove semantic entailment. Model explanations
-remain visibly unverified and must not be presented as professional sign-off.
-Dictionary coverage likewise does not establish extraction accuracy or full
-automatic handoff. Partial model runs retain their failure state.
-
-## Verification
-
-Backend tests cover generic fields, repeated items, source identity, unknowns,
-conflicts, revisions, restoration, HTTP persistence and frozen assessments.
-Browser tests cover entry points, draft preservation, source-kind separation,
-item reviews and legacy read-only handling. Real model regressions and manual
-browser observations are separate evidence from these mechanism tests; their
-private artifacts and any unresolved findings are not committed.
+`adopted_evidence` exports only admissible adopted attributes. Each record contributes one evidence ID across all supporting citations. Assessment checks the object, period, scenario and evidence required by the rule. A manual basis cannot stand in for an observation or required original document. Previous assessments retain their actual inputs. Changes to relevant values, primary evidence, scope, applicable rules or missing inputs can prompt review. Adding another citation to an unchanged value alone does not invalidate the earlier result.

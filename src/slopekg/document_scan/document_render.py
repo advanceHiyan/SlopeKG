@@ -41,7 +41,7 @@ def render_report(result,out):
         body.append(detail('资料组执行、来源修复与跨组审核', {k:doc.get(k) for k in ('workflow_complete','dossier_plan','completed_batches','source_repairs','dossier_reviews','cross_group_audit','repair_queue')}))
         body.append('<h3>3 · 提取结果与证据</h3><table><thead><tr><th>主体 / 范围</th><th>字段</th><th>值 / 单位</th><th>状态</th><th>证据及完整记录</th></tr></thead><tbody>')
         for f in doc['facts']:
-            body.append('<tr><td>'+escape(f['subject'] or '主体未定')+'<br><small>'+escape(f['scope'])+'</small></td><td>'+escape(f['field'])+'</td><td>'+escape(f['value']+' '+f['unit'])+'</td><td>'+escape(f['status'])+'</td><td>'+detail('查看原文、归属及门控',f)+'</td></tr>')
+            body.append('<tr><td>'+escape(f['subject'] or '主体未定')+'<br><small>'+escape(f['scope'])+'</small></td><td>'+escape(f['field'])+'</td><td>'+escape(str(f['value'])+' '+f['unit'])+'</td><td>'+escape(f['status'])+'</td><td>'+detail('查看原文、归属及门控',f)+'</td></tr>')
         body.append('</tbody></table>'+detail('全部提取候选（含去重前版本）',doc['claims'])+detail('未决项与失败',{'errors':doc['errors'],'unresolved':doc['unresolved'],'review':doc.get('final_review')}))
         body.append('<h3>4 · 每次实际输入输出</h3>')
         for trace in read_json(out/'debug-trace.json',[]):

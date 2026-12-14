@@ -352,12 +352,12 @@ def _collect_slope_evidence(slope: dict[str, Any], related: list[dict[str, Any]]
     historical_observations = [fact for fact in all_observations if fact not in observations]
     temporal_validity["current_dynamic_evidence"] = bool(observations) or temporal_validity["eligible_as_current"]
 
-    manual_hazard_body = props.get("hazard_body")
-    manual_hazard_values = manual_hazard_body if isinstance(manual_hazard_body, list) else [manual_hazard_body]
+    hazard_body = props.get("hazard_body")
+    hazard_values = hazard_body if isinstance(hazard_body, list) else [hazard_body]
     hazard_types = unique(
         [
             *(term for term in ("滑坡", "崩塌", "泥石流", "落石") if term in str(slope.get("summary") or "")),
-            *(term for term in ("滑坡", "崩塌", "泥石流", "落石") if term in str(props.get("hazard_type") or manual_hazard_body or "")),
+            *(term for term in ("滑坡", "崩塌", "泥石流", "落石") if term in str(props.get("hazard_type") or hazard_body or "")),
             *(
                 value
                 for fact in susceptibility
@@ -367,32 +367,9 @@ def _collect_slope_evidence(slope: dict[str, Any], related: list[dict[str, Any]]
     )
     body_types = unique([
         *(fact["node"].get("props", {}).get("body_type") or "灾害体（类型未明确）" for fact in hazard_bodies),
-        *(value for value in manual_hazard_values if value and value != "无明确灾害体"),
+        *(value for value in hazard_values if value and value != "无明确灾害体"),
     ])
     stability_scenarios = unique_stability_records([stability_record(fact) for fact in stability])
-    if props.get("stability_factor") not in (None, "") or props.get("stability_status") not in (None, ""):
-        stability_scenarios.append(
-            {
-                "node_id": f"manual_stability_{slope['id']}",
-                "condition": str(props.get("stability_condition") or "人工补录工况"),
-                "fs": safe_float(props.get("stability_factor")),
-                "required_fs": None,
-                "status": props.get("stability_status"),
-                "analysis_scope": "现状边坡",
-                "section": None,
-                "body_id": None,
-                "failure_mode": None,
-                "source_kind": "人工补录",
-                "value_source": "manual_verified_input",
-                "quality_issues": [],
-                "eligible_for_screening": True,
-                "review_note": "人工补录数据；应结合数据日期和来源说明复核",
-                "evidence": None,
-                "document_scope_is_existing_slope": True,
-                "current_status_known": True,
-                "evidence_alignment": "manual",
-            }
-        )
     scenario_stability = [
         row for row in stability_scenarios
         if row["analysis_scope"] == "现状边坡" or (
@@ -752,18 +729,17 @@ def assess_slope(
 
 
 def dynamic_temporal_validity(props: dict[str, Any], *, today: date | None = None) -> dict[str, Any]:
-    """Classify dated manual dynamic data without treating the bands as warning thresholds."""
+    """Use explicit observation dates and scope from the supplied graph only."""
     dynamic_fields = {
         "deformation_observation", "overall_slope_deformation_severity", "rainfall",
         "groundwater", "monitoring", "protection_condition",
     }
-    manual = props.get("manual_override") if isinstance(props.get("manual_override"), dict) else {}
-    supplied_fields = {str(value) for value in manual.get("fields", [])}
-    present_fields = sorted(
-        code for code in dynamic_fields
-        if code in supplied_fields and props.get(code) not in (None, "", [], {}, "未核查")
-    )
-    observed_at = manual.get("observed_at")
+    current = props.get("current_status_known") is True or props.get("temporal_scope") in {
+        "current", "recent_inspection", "real_time_monitoring",
+    }
+    present_fields = sorted(code for code in dynamic_fields
+                            if current and props.get(code) not in (None, "", [], {}, "未核查"))
+    observed_at = props.get("observed_at") if present_fields else None
     if not present_fields:
         return {
             "status": "not_provided", "label": "无带日期的近期数据", "observed_at": observed_at,

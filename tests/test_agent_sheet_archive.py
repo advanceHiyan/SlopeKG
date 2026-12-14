@@ -9,7 +9,7 @@ import fitz
 
 from slopekg.DSHscan.pipeline import AgentPipeline, dump, load, validate_outputs
 from slopekg.DSHscan.service import agent_workspace, resume_inputs
-from slopekg.DSHscan.review import project
+from slopekg.DSHscan.delivery import verified_run
 from slopekg.DSHscan.settings import AgentSettings
 from slopekg.recognition.sheet_archive import plan_sheets
 from tests.support import workspace_paths
@@ -87,6 +87,7 @@ class SheetRouting(unittest.TestCase):
         dump(out/'figures.json', {'figures': []})
         (out/'report.md').write_text('test')
         fact=dict(id='1',document_id=doc['id'],object='A',parent_object='',field='depth',
+                  field_code='@source',scope='',time='',item_key='',
                   value=4.5,unit='m',condition='',role='observed',status='ok',uncertainty='',
                   evidence=dict(physical_page=1,quote='depth: 4.5 m',locator='row'))
         (out/'facts.jsonl').write_text(json.dumps(fact))
@@ -111,11 +112,11 @@ class SheetRouting(unittest.TestCase):
         self.assertEqual(run['summary']['actual_image_pages'], 0)
         self.assertEqual([p['physical_page'] for p in run['coverage']['pages']], [1, 3])
         self.assertTrue(all(not p['image_viewed'] for p in run['coverage']['pages']))
-        effective=project(self.paths, run, validate=True)
-        self.assertTrue(effective['handoff_ready'], effective['candidate_review'])
+        effective=verified_run(self.paths, run)
         self.assertEqual(effective['coverage'],run['coverage'])
         run['documents'][0]['selection']['selected_pages']=[1,2,3]
-        self.assertFalse(project(self.paths,run,validate=True)['handoff_ready'])
+        with self.assertRaisesRegex(ValueError,'选页'):
+            verified_run(self.paths,run)
 
     def test_explicit_page_keys_cannot_silently_expand_to_the_entire_pdf(self):
         agent = AgentPipeline(self.paths, self.config)

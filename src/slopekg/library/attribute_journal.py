@@ -1,4 +1,4 @@
-"""Keep current attribute values, unresolved proposals and a compact change journal."""
+"""One current value, its adoption decision, and only the changes since creation."""
 import json
 import uuid
 
@@ -13,7 +13,7 @@ def _reference(row):
 
 def _values(row):
     return {**{k: row.get(k) for k in ('raw_value', 'unit', 'item_key', 'fact_scope', 'source',
-                                       'identity_revision', 'dictionary_fingerprint')},
+                                       'identity_signature', 'definition_hash')},
             'supporting_sources': row.get('supporting_sources', []), 'candidate': _reference(row)}
 
 
@@ -23,14 +23,13 @@ def differences(before, after):
             if lib.encoded(left[k]) != lib.encoded(v)}
 
 
-def _log(db, before, after, operation, *, migrating=False):
+def _log(db, before, after, operation):
     changes = differences(before, after)
     if not changes:
-        if migrating:
-            return
         raise ValueError('属性、部位和来源均未修改，无需重复保存')
     event = {'operation_id': operation, 'actor': after['recorded_by'], 'reason': after['reason'],
              'at': after['created_at'], 'field': after['field_label'], 'changes': changes,
+             'previous_decision': before['review'],
              'part': after.get('fact_scope', {}).get('subject', {}).get('part_raw') or after.get('item_key'),
              'unit': after.get('unit'), 'scenario': after.get('fact_scope', {}).get('scenario', {}).get('raw')}
     db.execute('INSERT INTO attribute_changes(record_id,slope_id,revision,payload) VALUES(?,?,?,?)',
@@ -47,49 +46,67 @@ def field_note(row, status):
             'description': source['original_description'], 'status': status, 'created_at': row['created_at']}
 
 
-def insert(db, record, operation=None, *, migrating=False):
-    from .slope_attributes import _is_field_report
+# Plain columns are directly searchable. Only composite evidence and scope use JSON.
+_COLUMNS = ('record_id','slope_id','field_code','revision','created_at','unit',
+            'item_key','recorded_by','reason','entry_kind')
+_STRUCTURED = ('raw_value','normalized_value','source','fact_scope')
+_CONTEXT = ('collection_kind','field_label','normalization_status','identity_revision',
+            'identity_signature','definition_hash','dictionary_version','dictionary_fingerprint',
+            'candidate_reference','supporting_sources','original_report')
+
+
+def read(row):
+    record = {**json.loads(row['context']), **{k: row[k] for k in _COLUMNS},
+              **{k: json.loads(row[k]) for k in _STRUCTURED}}
+    record['status'] = row['status']
+    record['review'] = json.loads(row['decision']) if row['decision'] else None
+    record['is_field_report'] = row['entry_kind'] == 'field_report'
+    return record
+
+
+def reference_rows(db):
+    """Expose the same provenance to source counts and the deletion reference index."""
+    return [{'record_id': r['record_id'], 'revision': r['revision'], 'slope_id': r['slope_id'],
+             'payload': lib.encoded(read(r))} for r in db.execute('SELECT * FROM attribute_records')]
+
+
+def save(db, record, decision, operation=None):
+    """The caller has locked the dossier and checked its full set of values."""
+    from .slope_attributes import _record_key
 
     rid, rev, sid = record['record_id'], record['revision'], record['slope_id']
-    before = db.execute('SELECT payload FROM attribute_records WHERE record_id=? ORDER BY revision DESC LIMIT 1',
-                        (rid,)).fetchone()
+    before = db.execute('SELECT * FROM attribute_records WHERE record_id=?', (rid,)).fetchone()
     if before:
-        previous = json.loads(before[0])
+        previous = read(before)
         if (previous['slope_id'] != sid or previous['revision'] + 1 != rev
-                or previous['field_code'] != record['field_code']):
+                or previous['field_code'] != record['field_code'] or previous['status'] != 'adopted'):
             raise ValueError('属性记录不连续或归属不一致，已取消写入')
-        _log(db, previous, record, operation or operation_id(), migrating=migrating)
-        # Retain exact IDs for frozen recognition evidence, never old observation payloads.
-        prior = set(previous.get('prior_candidate_ids', []))
-        ref = _reference(previous)
-        if ref.get('candidate_id'):
-            prior.add(ref['candidate_id'])
-        prior.update(s['candidate_id'] for s in previous.get('supporting_sources', []))
-        prior.discard(_reference(record).get('candidate_id'))
-        prior.difference_update(s['candidate_id'] for s in record.get('supporting_sources', []))
-        if prior:
-            record['prior_candidate_ids'] = sorted(prior)
-        if _is_field_report(previous):
-            event = db.execute('''SELECT payload FROM attribute_reviews WHERE record_id=? AND record_revision=?
-                                  ORDER BY id DESC LIMIT 1''', (rid, previous['revision'])).fetchone()
-            status = ('adopted' if json.loads(event[0])['decision'] == 'adopt' else 'rejected') if event else 'pending'
-            record['original_report'] = field_note(previous, status)
+        _log(db, previous, record, operation or operation_id())
+        if previous['is_field_report']:
+            record['original_report'] = field_note(previous, previous['status'])
         elif 'original_report' in previous:
             record['original_report'] = previous['original_report']
     elif rev != 1:
         raise ValueError('属性原记录缺失，已取消写入')
-    # A proposal never displaces an adopted value. Both writes share the caller's transaction.
-    db.execute("DELETE FROM attribute_records WHERE record_id=? AND slot='proposal'", (rid,))
-    db.execute("""INSERT INTO attribute_records(record_id,revision,slope_id,created_at,payload,slot)
-                  VALUES(?,?,?,?,?,'proposal')""",
-               (rid, rev, sid, record['created_at'], lib.encoded(record)))
+    cell = _record_key(record) if record['collection_kind'] == 'attribute' else None
+    fields = (*_COLUMNS, *_STRUCTURED, 'cell_key', 'decision', 'context')
+    values = [*(record[k] for k in _COLUMNS), *(lib.encoded(record[k]) for k in _STRUCTURED),
+              cell, lib.encoded(decision) if decision else None,
+              lib.encoded({k: record[k] for k in _CONTEXT if k in record})]
+    if before:
+        assignments = ','.join(k+'=?' for k in fields[1:])
+        db.execute('UPDATE attribute_records SET '+assignments+' WHERE record_id=?', (*values[1:], rid))
+    else:
+        db.execute('INSERT INTO attribute_records ('+','.join(fields)+') VALUES ('+
+                   ','.join('?' for _ in fields)+')', values)
 
 
-def promote(db, rid, rev):
-    if db.execute('SELECT max(revision) FROM attribute_records WHERE record_id=?', (rid,)).fetchone()[0] != rev:
-        raise ValueError('属性已变化，请重新核对')
-    db.execute('DELETE FROM attribute_records WHERE record_id=? AND revision<>?', (rid, rev))
-    db.execute("UPDATE attribute_records SET slot='current' WHERE record_id=? AND revision=?", (rid, rev))
+def decide_report(db, record, decision):
+    result = db.execute("""UPDATE attribute_records SET decision=?
+                         WHERE record_id=? AND revision=? AND status='pending' AND entry_kind='field_report'""",
+                        (lib.encoded(decision), record['record_id'], record['revision']))
+    if result.rowcount != 1:
+        raise ValueError('上报已处理，请刷新查看')
 
 
 def attach(db, result):
@@ -102,67 +119,74 @@ def attach(db, result):
     return result
 
 
-def schema(db):
-    tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    if 'attribute_records' in tables and 'attribute_versions' not in tables:
-        return
-    # No executescript here: sqlite3 would commit before the migration completed.
-    with db:
-        db.execute('BEGIN IMMEDIATE')
-        tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        if 'attribute_records' in tables:
-            if 'attribute_versions' in tables:
-                raise ValueError('检测到两套属性存储，需核对后再迁移')
-            return
-        old = 'attribute_versions' in tables
-        if old:
-            db.execute('ALTER TABLE attribute_reviews RENAME TO old_attribute_reviews')
-        db.execute("""CREATE TABLE attribute_records(
-            record_id TEXT NOT NULL, revision INTEGER NOT NULL, slope_id TEXT NOT NULL REFERENCES slopes(id),
-            created_at TEXT NOT NULL, payload TEXT NOT NULL, slot TEXT NOT NULL CHECK(slot IN ('current','proposal')),
-            PRIMARY KEY(record_id,slot), UNIQUE(record_id,revision))""")
-        db.execute('CREATE INDEX attribute_records_slope ON attribute_records(slope_id)')
-        db.execute("""CREATE TABLE attribute_reviews(
-            id INTEGER PRIMARY KEY, record_id TEXT NOT NULL, record_revision INTEGER NOT NULL,
-            review_revision INTEGER NOT NULL, created_at TEXT NOT NULL, payload TEXT NOT NULL,
-            UNIQUE(record_id,record_revision,review_revision))""")
-        db.execute("""CREATE TABLE attribute_changes(
-            id INTEGER PRIMARY KEY, record_id TEXT NOT NULL, slope_id TEXT NOT NULL REFERENCES slopes(id),
-            revision INTEGER NOT NULL, payload TEXT NOT NULL, UNIQUE(record_id,revision))""")
-        db.execute('CREATE INDEX attribute_changes_slope ON attribute_changes(slope_id)')
-        if not old:
-            return
-        if db.execute('PRAGMA foreign_key_check(old_attribute_reviews)').fetchone():
-            raise ValueError('旧属性核对记录缺少对应属性，已取消迁移')
-        db.execute('INSERT INTO attribute_reviews SELECT * FROM old_attribute_reviews')
-        adopted, last_decision = set(), {}
-        for rid, rev, seq, data in db.execute(
-                'SELECT record_id,record_revision,review_revision,payload FROM attribute_reviews ORDER BY id'):
-            event = json.loads(data)
-            if (not isinstance(event, dict) or event.get('decision') not in ('adopt', 'reject')
-                    or type(event.get('record_revision')) is not int or type(event.get('review_revision')) is not int
-                    or (event.get('record_id'), event['record_revision'], event['review_revision']) != (rid, rev, seq)):
-                raise ValueError('旧属性核对信息与记录不一致，已取消迁移')
-            if event['decision'] == 'adopt':
-                adopted.add((rid, rev))
-            last_decision[rid, rev] = event['decision']
-        expected = set()
-        for rid, rev, sid, data in db.execute(
-                'SELECT record_id,revision,slope_id,payload FROM attribute_versions ORDER BY record_id,revision'):
-            row = json.loads(data)
-            if (row['record_id'], row['revision'], row['slope_id']) != (rid, rev, sid):
-                raise ValueError('旧属性编号与记录不一致，已取消迁移')
-            row.pop('previous_revision', None)
-            insert(db, row, migrating=True)
-            if (rid, rev) in adopted:
-                if last_decision[rid, rev] == 'adopt':
-                    promote(db, rid, rev)
-                else:
-                    # A withdrawn adoption retired its predecessor. Keep it only
-                    # as the proposal until a later observation replaces it.
-                    db.execute("DELETE FROM attribute_records WHERE record_id=? AND slot='current'", (rid,))
-            expected.add(rid)
-        if expected != {r[0] for r in db.execute('SELECT record_id FROM attribute_records')}:
-            raise ValueError('属性迁移数量不符，已回滚')
-        db.execute('DROP TABLE old_attribute_reviews')
-        db.execute('DROP TABLE attribute_versions')
+def schema(db, paths):
+    """One business row per value. Decimal strings remain exact for comparison.
+
+    The virtual numeric columns allow range filtering in SQL without coercing
+    a range, a limit or a ratio to a measured scalar. The form and recognition
+    use the same definitions as the foreign key here.
+    """
+    from .attribute_contract import contract
+    db.executescript("""
+      CREATE TABLE IF NOT EXISTS attribute_fields(
+        field_code TEXT PRIMARY KEY, ordinal INTEGER NOT NULL, label TEXT NOT NULL,
+        value_type TEXT NOT NULL, unit TEXT NOT NULL, is_identity INTEGER NOT NULL,
+        description TEXT NOT NULL CHECK(length(trim(description))>0));
+      CREATE TABLE IF NOT EXISTS field_descriptions(
+        field_code TEXT NOT NULL REFERENCES attribute_fields, revision INTEGER NOT NULL,
+        actor TEXT NOT NULL, at TEXT NOT NULL, before TEXT NOT NULL, after TEXT NOT NULL,
+        PRIMARY KEY(field_code,revision));
+      CREATE TABLE IF NOT EXISTS attribute_records(
+        record_id TEXT PRIMARY KEY, slope_id TEXT NOT NULL REFERENCES slopes(id),
+        field_code TEXT NOT NULL REFERENCES attribute_fields, cell_key TEXT,
+        revision INTEGER NOT NULL CHECK(revision>0), created_at TEXT NOT NULL,
+        raw_value TEXT NOT NULL CHECK(json_valid(raw_value) AND json_type(raw_value)<>'null'),
+        unit TEXT NOT NULL, normalized_value TEXT NOT NULL
+          CHECK(json_valid(normalized_value) AND json_type(normalized_value)<>'null'),
+        item_key TEXT NOT NULL, fact_scope TEXT NOT NULL CHECK(json_type(fact_scope)='object'),
+        source TEXT NOT NULL CHECK(json_type(source)='object'),
+        recorded_by TEXT NOT NULL, reason TEXT NOT NULL, entry_kind TEXT NOT NULL,
+        decision TEXT CHECK(json_extract(decision,'$.decision') IN ('adopt','reject')),
+        context TEXT NOT NULL CHECK(json_type(context)='object'),
+        status TEXT GENERATED ALWAYS AS (
+          CASE json_extract(decision,'$.decision')
+          WHEN 'adopt' THEN 'adopted' WHEN 'reject' THEN 'rejected' ELSE 'pending' END),
+        value_number REAL GENERATED ALWAYS AS (
+          CASE WHEN json_type(normalized_value)='integer' THEN json_extract(normalized_value,'$')
+               WHEN json_extract(normalized_value,'$.op') IS NULL THEN json_extract(normalized_value,'$.value') END),
+        lower_bound REAL GENERATED ALWAYS AS (
+          CASE WHEN json_extract(normalized_value,'$.op') IN ('>','>=') THEN json_extract(normalized_value,'$.value')
+               ELSE json_extract(normalized_value,'$.range[0]') END),
+        upper_bound REAL GENERATED ALWAYS AS (
+          CASE WHEN json_extract(normalized_value,'$.op') IN ('<','<=') THEN json_extract(normalized_value,'$.value')
+               ELSE json_extract(normalized_value,'$.range[1]') END),
+        comparison TEXT GENERATED ALWAYS AS (json_extract(normalized_value,'$.op')),
+        ratio TEXT GENERATED ALWAYS AS (json_extract(normalized_value,'$.ratio')),
+        is_approximate INTEGER GENERATED ALWAYS AS (coalesce(json_extract(normalized_value,'$.about'),0)),
+        statistic TEXT GENERATED ALWAYS AS (json_extract(normalized_value,'$.stat')),
+        standard_unit TEXT GENERATED ALWAYS AS (json_extract(normalized_value,'$.unit')),
+        CHECK((entry_kind='field_report' AND field_code='remarks') OR
+              (entry_kind='dossier' AND status='adopted')),
+        UNIQUE(slope_id,cell_key));
+      CREATE INDEX IF NOT EXISTS attribute_records_slope ON attribute_records(slope_id,field_code,status);
+      CREATE TABLE IF NOT EXISTS attribute_changes(
+        id INTEGER PRIMARY KEY, record_id TEXT NOT NULL REFERENCES attribute_records,
+        slope_id TEXT NOT NULL REFERENCES slopes, revision INTEGER NOT NULL,
+        payload TEXT NOT NULL CHECK(json_valid(payload)), UNIQUE(record_id,revision));
+      CREATE INDEX IF NOT EXISTS attribute_changes_slope ON attribute_changes(slope_id);
+    """)
+    # This is a read-only projection of the shipped definitions plus their edited
+    # instructions. Never manufacture empty records or silently orphan a field.
+    fields = contract(paths, db=db)['fields']
+    expected = {f['code']: (i, f['label_path'], f['data_type'], f['unit'], int(f['identity']), f['description'])
+                for i, f in enumerate(fields)}
+    current = {r[0]: tuple(r[1:]) for r in db.execute('SELECT * FROM attribute_fields')}
+    if current != expected:
+        with db:
+            db.executemany('DELETE FROM attribute_fields WHERE field_code=?',
+                           [(c,) for c in current.keys() - expected.keys()])
+            db.executemany("""INSERT INTO attribute_fields VALUES(?,?,?,?,?,?,?)
+                    ON CONFLICT(field_code) DO UPDATE SET ordinal=excluded.ordinal, label=excluded.label,
+                    value_type=excluded.value_type,unit=excluded.unit,is_identity=excluded.is_identity,
+                    description=excluded.description""",
+                    [(c, *v) for c, v in expected.items() if v != current.get(c)])

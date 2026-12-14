@@ -25,8 +25,7 @@ class SlopeAttributeHTTPTests(unittest.TestCase):
         class QuietHandler(SlopeKGHandler):
             def log_message(self, *args):
                 pass
-        with (patch('slopekg.server.PATHS', self.paths),
-              patch('slopekg.server.attribute_dictionary_payload', lambda: {'compiled_contract': contract(self.paths)})):
+        with patch('slopekg.server.PATHS', self.paths):
             server = ThreadingHTTPServer(('127.0.0.1', 0), QuietHandler)
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
@@ -55,7 +54,7 @@ class SlopeAttributeHTTPTests(unittest.TestCase):
             view = request('/api/slope-library/attributes?slope_id=' + slope_id)
             entry = {
                 'operation': 'save_adopted', 'confirmed': True, 'slope_id': slope_id, 'version': view['version'],
-                'field_code': 'height', 'raw_value': '现场约十二米', 'unit': 'm',
+                'field_code': 'height', 'raw_value': '约12', 'unit': 'm',
                 'source': {'kind': 'field_observation', 'observer': '观察人', 'observed_at': '2026-11-20',
                            'original_description': '坡顶现场约十二米'},
                 'fact_scope': {'subject': {'part_raw': '坡顶'}},
@@ -74,7 +73,9 @@ class SlopeAttributeHTTPTests(unittest.TestCase):
         # Reading starts in a newly constructed HTTP server, with no request or
         # handler state from the saving service. Only SQLite and source archives persist.
         run = self.run_data('native-survey-original.pdf')
-        library.ingest(self.paths, run)
+        run['documents'][0]['facts'][0].update(field_code='height',scope='原报告断面 A')
+        run['documents'][0]['document_date']='2025'
+        snapshot = library.ingest(self.paths, run)['snapshots'][0]['id']
         with self.service() as request:
             restored = request('/api/slope-library/attributes?slope_id=' + slope_id)
             self.assertEqual(restored['version'], first_version)
@@ -82,26 +83,27 @@ class SlopeAttributeHTTPTests(unittest.TestCase):
             self.assertEqual(restored['records'][0]['source']['recorded_by'], '录入人')
             self.assertEqual(restored['records'][0]['source']['kind'], 'field_observation')
             self.assertNotIn('physical_page', restored['records'][0]['source'])
-            catalog = request('/api/slope-library')
-            pending = catalog['unassigned'][0]
-            request('/api/slope-library', {'operation': 'bind', 'binding_id': pending['id'],
-                'revision': pending['revision'], 'slope_id': slope_id, 'target_revision': 1,
-                'actor': '归属核对人', 'reason': '核对同一处边坡原件', 'confirmed': True})
-            view = request('/api/slope-library/attributes?slope_id=' + slope_id)
-            candidate = view['candidates'][0]
-            source = candidate['source']
-            entry = {'operation': 'save_adopted', 'confirmed': True,
-                'slope_id': slope_id, 'version': view['version'], 'candidate_id': candidate['candidate_id'],
-                'field_code': 'height', 'raw_value': candidate['raw_value'], 'unit': 'm',
-                'source': source, 'fact_scope': {'subject': {'part_raw': '原报告断面 A'},
-                'report_time': {'raw': '2025 年调查报告', 'start': '2025', 'precision': 'year'}},
-                'actor': '原文录入人', 'reason': '核对连续原文及断面'}
-            adopted = request('/api/slope-library/attributes', entry)
-            self.assertEqual(adopted['summary']['adopted'], 2)
+            endpoint = '/api/slope-library/form'
+            scope = {'snapshot_id':snapshot,'slope_id':slope_id}
+            preview = request(endpoint, {'operation':'preview',**scope})
+            group = preview['groups'][0]
+            self.assertTrue(group['problem'])
+            scope['targets'] = {group['id']:{'slope_id':slope_id,'reason':'同一处原件'}}
+            matched = request(endpoint,{'operation':'preview',**scope})
+            group = matched['groups'][0]
+            row, = [r for r in group['rows'] if r['state']=='new']
+            entry = {**scope,'operation':'adopt','confirmed':True,'actor':'原文核对人',
+                     'groups':[{'id':group['id'],'accept':[row['id']]}],
+                     'version':matched['version'],'operation_id':'original'}
+            receipt = request(endpoint,entry)
+            self.assertEqual(receipt['slopes'][0]['added'],1)
+            self.assertEqual(request(endpoint,entry),receipt)
+            adopted = request('/api/slope-library/attributes?slope_id='+slope_id)
+            self.assertEqual(adopted['summary']['adopted'],2)
             final_version = adopted['version']
             with self.assertRaises(HTTPError) as caught:
-                request('/api/slope-library/attributes', entry)
-            self.assertEqual(caught.exception.code, 409)
+                request(endpoint,{**entry,'operation_id':'different'})
+            self.assertEqual(caught.exception.code,409)
             self.assertEqual(attributes.validate_frozen(self.paths, frozen), [])
 
         with self.service() as request:
@@ -116,6 +118,28 @@ class SlopeAttributeHTTPTests(unittest.TestCase):
             self.assertEqual(document_record['fact_scope']['observation_time']['precision'], 'unknown')
             self.assertEqual(document_record['fact_scope']['report_time']['precision'], 'year')
             self.assertEqual(len(attributes.adopted_evidence(self.paths, slope_id)), 2)
+
+    def test_settings_only_edits_description_as_audited_and_seen_by_next_recognition(self):
+        from slopekg.library.attribute_contract import recognition_prompt
+        dump(self.paths.attribute_dictionary_file, dictionary())
+        endpoint='/api/settings/attribute-descriptions'
+        with self.service() as request:
+            before=request('/api/attribute-dictionary')['compiled_contract']
+            body={'field_code':'height','description':'填写自然坡高，保留取值限定','revision':0,'actor':'测试员'}
+            edited=request(endpoint,body)['compiled_contract']
+            self.assertEqual(edited['structure_hash'],before['structure_hash'])
+            self.assertNotEqual(edited['fingerprint'],before['fingerprint'])
+            for patch,code in [({'revision':0},409),({'unit':'m'},400),({'description':' '},400)]:
+                with self.assertRaises(HTTPError) as err:
+                    request(endpoint,{**body,**patch})
+                self.assertEqual(err.exception.code,code)
+        with self.service() as request:
+            state=request('/api/attribute-dictionary')['compiled_contract']
+            self.assertEqual(state['description_changes'][0]['before'],'坡高')
+            self.assertEqual(state['fields'][0]['description'],body['description'])
+            prompt=recognition_prompt(paths=self.paths)
+            self.assertIn(body['description'],prompt)
+            self.assertNotIn(body['actor'],prompt)
 
     def test_only_real_pending_field_submissions_can_be_handled_once(self):
         catalog = dictionary()
@@ -145,7 +169,7 @@ class SlopeAttributeHTTPTests(unittest.TestCase):
                     self.assertEqual(caught.exception.code, status)
                 result = request(path, action)
                 self.assertEqual(result['record']['status'], 'adopted' if decision == 'adopt' else 'rejected')
-                self.assertFalse(result['record']['reviews'][0]['professional_acceptance'])
+                self.assertFalse(result['record']['review']['professional_acceptance'])
                 with self.assertRaises(HTTPError) as caught:
                     request(path, {**action, 'version': result['version']})
                 self.assertEqual(caught.exception.code, 409)

@@ -86,6 +86,8 @@ def zone_plan(answer,blocks):
         ids.add(g['id'])
         if g.get('kind') not in {'object','shared','unresolved'}:raise ContractError('Invalid group kind')
         if not isinstance(g.get('name'),str) or not g['name'].strip():raise ContractError('Missing group name')
+        if not isinstance(g.get('aliases',[]),list) or any(not isinstance(a,str) for a in g.get('aliases',[])):
+            raise ContractError('Group aliases must be a list of names')
         for field in ('block_ids','context_block_ids'):
             if not isinstance(g.get(field),list) or any(not isinstance(i,str) or i not in index for i in g[field]):
                 raise ContractError('Group cites unknown block')
@@ -130,42 +132,66 @@ def extract_claims(answer,blocks,groups,document_id):
     claims=[];invalid=[]
     for original in object_rows(answer,'claims'):
         raw=dict(original)
-        if raw.get('kind') in {'calculation','requirement'} and raw.get('kind')==raw.get('role') and not raw.get('target'):
+        if (raw.get('kind'),raw.get('role')) in (('calculation','computed'),('requirement','requirement')) and not raw.get('target'):
             raw.update(original_kind=raw['kind'],kind='fact')
-        try:claims.extend(_extract_claims({'claims':[raw]},blocks,groups,document_id)['claims'])
+        try:
+            if raw.keys() & {'classification_candidates','attribute_mapping_status','attribute_code',
+                             'quality_issues','model_review','reading_status','status','admission',
+                             'entity_id','object','subject_key','parent_object','document_id'}:
+                raise ContractError('对象标识、字段校验和复核状态由程序生成')
+            claims.extend(_extract_claims({'claims':[raw]},blocks,groups,document_id)['claims'])
         except (ContractError,TypeError,KeyError) as exc:
             invalid.append({'raw_claim':original,'reason':str(exc),'stage':'claim_validation'})
     return {'claims':claims,'unresolved':list(answer.get('unresolved',[]))+invalid,'invalid_claims':invalid}
 
 
+FORM_FIELDS = ('field_code','item_key','subject_type','owner_group_id','stage','scenario','mode',
+               'symbol','namespace','gap_reason','value_text')
+
+
+def _value_supported(row, evidence):
+    value = row['value']
+    if type(value) is bool:
+        word = row.get('value_text')
+        if word not in (('是','有') if value else ('否','无')):
+            return False
+        value = word
+    values = value if isinstance(value,list) else [value]
+    return all(any(literal_supported(str(v),e['quote']) for e in evidence) for v in values)
+
+
 def _extract_claims(answer,blocks,groups,document_id):
     index={b['id']:b for b in blocks}; group_ids={g['id'] for g in groups}; result=[]
     for raw in object_rows(answer,'claims'):
-        for key in ('subject','kind','field','value','unit','unit_basis','scope','time','condition','role','target'):
+        for key in ('subject','kind','field','unit','unit_basis','scope','time','condition','role','target'):
             if not isinstance(raw.get(key),str):raise ContractError('Invalid claim field: '+key)
-        for key in ('field_code', 'item_key'):
+        for key in FORM_FIELDS:
             if key in raw and not isinstance(raw[key], str):
                 raise ContractError('Invalid optional claim field: ' + key)
-        if raw['kind'] not in {'fact','relation'} or not raw['field'].strip() or not raw['value'].strip():
-            raise ContractError('Invalid statement')
-        if raw['role'] not in {'observation','calculation','requirement','design','forecast','history','reference','unknown'}:
+        if raw['role'] not in {'observed','computed','requirement','design','judgement','unknown','meta','method','citation'}:
             raise ContractError('Invalid statement role')
+        value = raw.get('value')
+        values = value if isinstance(value,list) else [value]
+        if (raw['kind'] not in {'fact','relation'} or not raw['field'].strip() or not values
+                or any(type(v) not in (str,int,float,bool) or not str(v).strip() for v in values)):
+            raise ContractError('Invalid statement')
         if not isinstance(raw.get('group_ids'),list) or any(i not in group_ids for i in raw['group_ids']):
             raise ContractError('Claim cites unknown group')
         evidence=[]; errors=[]
         for e in object_rows(raw,'evidence'):
             b=index.get(e.get('block_id')); quote=e.get('quote')
-            if (not b or not isinstance(quote,str) or not quote.strip()
+            if (not b or b.get('kind')=='figure' or not isinstance(quote,str) or not quote.strip()
                     or normalized(quote) not in normalized(b['text']) or not literal_supported(quote,b['text'])):
                 errors.append('quote_not_in_provided_block');continue
             evidence.append({'block_id':b['id'],'quote':quote,'page':b['page'],'bbox':b['bbox'],
                              'source_ids':b['source_ids'],'source_type':b['source_type']})
         if not evidence:errors.append('missing_source_evidence')
         cited='\n'.join(e['quote'] for e in evidence)
-        if not any(literal_supported(raw['value'],e['quote']) for e in evidence):errors.append('value_not_literal_in_evidence')
-        if raw['unit'] and (not raw['unit_basis'] or normalized(raw['unit_basis']) not in normalized(cited)):
+        if not _value_supported(raw,evidence):errors.append('value_not_literal_in_evidence')
+        dimensionless = raw['unit']=='1' and raw.get('field_code') in ('stability.factor','stability.requirement')
+        if raw['unit'] and not dimensionless and (not raw['unit_basis'] or normalized(raw['unit_basis']) not in normalized(cited)):
             errors.append('unit_basis_not_in_evidence')
-        if raw['unit'] and not unit_supported(raw['unit'],[raw['unit_basis']]):errors.append('unit_not_supported_by_basis')
+        if raw['unit'] and not dimensionless and not unit_supported(raw['unit'],[raw['unit_basis']]):errors.append('unit_not_supported_by_basis')
         if not raw['subject']:errors.append('unresolved_subject')
         parent=raw.get('parent_subject','')
         if not isinstance(parent,str):raise ContractError('Invalid parent subject')
@@ -174,15 +200,16 @@ def _extract_claims(answer,blocks,groups,document_id):
         parent_evidence=[]
         for e in object_rows({'parent_evidence':raw.get('parent_evidence',[])},'parent_evidence'):
             b=index.get(e.get('block_id'));quote=e.get('quote')
-            if not b or not isinstance(quote,str) or not quote.strip() or normalized(quote) not in normalized(b['text']) or not literal_supported(quote,b['text']):
+            if not b or b.get('kind')=='figure' or not isinstance(quote,str) or not quote.strip() or normalized(quote) not in normalized(b['text']) or not literal_supported(quote,b['text']):
                 errors.append('invalid_parent_evidence');continue
             parent_evidence.append({'block_id':b['id'],'quote':quote,'page':b['page'],'bbox':b['bbox'],
                 'source_ids':b['source_ids'],'source_type':b['source_type']})
         if parent and not any(normalized(parent) in normalized(e['quote']) for e in parent_evidence):errors.append('parent_not_in_evidence')
         owners=[g for g in groups if g['id'] in raw['group_ids'] and g['kind']=='object']
-        if raw['subject'] and owners and not parent and all(normalized(raw['subject'])!=normalized(g['name']) for g in owners):
+        if raw['subject'] and owners and not parent and all(
+                normalized(raw['subject']) not in {normalized(n) for n in [g['name'],*g.get('aliases',[])]} for g in owners):
             errors.append('parent_not_explicit')
-        identity_scope=parent or '|'.join(sorted(raw['group_ids']))
+        identity_scope=[raw.get('owner_group_id') or sorted(raw['group_ids']),parent]
         item={**raw,'document_id':document_id,'evidence':evidence,'quality_issues':errors,
               'parent_subject':parent,'parent_evidence':parent_evidence,
               'subject_key':content_hash([document_id,identity_scope,raw['subject']]),
@@ -210,7 +237,7 @@ def reconcile(answer,claims,blocks,groups,document_id):
             updated=_extract_claims({'claims':[{**old,'evidence':old['evidence']+additional}]},blocks,groups,document_id)['claims'][0]
             r['rechecked_evidence']={k:updated[k] for k in ('evidence','quote','quality_issues')}
         correction=r.get('correction',{})
-        allowed={'subject','parent_subject','parent_evidence','scope','role','condition','time','unit_basis','field_code','item_key'}
+        allowed={'subject','parent_subject','parent_evidence','scope','role','condition','time','unit_basis',*FORM_FIELDS}
         if not isinstance(correction,dict) or set(correction)-allowed:raise ContractError('Invalid review correction fields')
         if correction:
             old=original[r['claim_id']]
@@ -227,7 +254,7 @@ def reconcile(answer,claims,blocks,groups,document_id):
 def _value_sources(row):
     """Source positions carrying the value, excluding supplementary headers."""
     evidence = row.get('evidence', [])
-    matched = [e for e in evidence if literal_supported(str(row.get('value', '')), e.get('quote', ''))]
+    matched = [e for e in evidence if _value_supported(row,[e])]
     return matched or evidence
 
 
@@ -289,7 +316,8 @@ def _classification(row):
 def consolidate(claims, attribute_contract=None):
     result=[]; seen={}
     fields = {f['code']: f for f in (attribute_contract or {}).get('fields', [])}
-    dimensions = ('document_id','subject_key','subject','kind','field','unit','scope','time','condition','role','target')
+    dimensions = ('document_id','subject_key','subject','subject_type','kind','field','unit','scope','time',
+                  'condition','role','target','stage','mode','symbol','scenario')
     for raw in claims:
         key=(tuple(normalized(raw.get(k,'')) for k in dimensions), normalized(raw.get('value','')), _source_identity(raw))
         if key in seen:

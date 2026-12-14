@@ -40,18 +40,16 @@ def assessment_context(case):
 
 
 def slope_names(tables):
-    names = {r['id']: r['name'] for r in tables.get('slopes', [])}
-    for row in tables.get('slope_dossier', []): names[row['id']] = row['label']
-    return names
+    return {r['id']: r['name'] for r in tables.get('slopes', [])}
 
 
 def assessment_label(case, names=None):
     names = names or {}
     lineage = case.get('recognition_lineage') or {}
     subject = (case.get('scope') or case.get('packet', {}).get('scope') or {}).get('subject', {})
-    for value in (case.get('slope_name'), case.get('workspace_slope_label'), case.get('label'),
+    for value in (case.get('slope_name'), case.get('label'),
                   lineage.get('subject_label'), (case.get('agent_proposal') or {}).get('label'), subject.get('label'),
-                  names.get(case.get('slope_id')), names.get(case.get('workspace_slope_id')),
+                  names.get(case.get('slope_id')),
                   names.get(subject.get('canonical_object_id')), names.get(case.get('target_ref'))):
         if readable(value): return value
     return '边坡 ' + case['slope_id'] if readable(case.get('slope_id')) else '名称未记录的评估对象'
@@ -146,7 +144,7 @@ def assessment_items(dbs, *, checks=None):
                         'scenario': scenario.get('raw') or SCENARIOS.get(scenario.get('code'), '工况未明确'),
                         'source_names': sources, 'created_at': case.get('created_at', ''),
                         'version_label': (f"输入第 {case['resolution_version']} 版 · " if case.get('resolution_version') else '') + f'{len(by_case[rid])} 次结果',
-                        'view_label': '查看评估', 'slope_id': case.get('workspace_slope_id') or case.get('slope_id', '')}
+                        'view_label': '查看评估', 'slope_id': case.get('slope_id', '')}
                 item.update(assessment_state(case, by_case[rid], by_review[rid], table == 'hybrid_case',
                                             checks=checks if database == 'assessment-workspace/assessment.sqlite' else None))
                 items.append(item)
@@ -171,8 +169,6 @@ def independent_summary(item, names):
         result.update(label=filename(source.get('path') or source.get('file') or data.get('source_file') or '历史巡查资料') if isinstance(source, dict) else filename(source),
                       status='已保存巡查记录', period=f"{data.get('start') or '日期未记录'} 至 {data.get('end') or '日期未记录'}",
                       result_summary=f"{data.get('count', 0)} 条巡查记录", view_label='打开巡查页面')
-    elif kind == 'adopted':
-        result.update(label=names.get(item['target']['id']) or '历史人工采用记录', status='人工采用与资料关联', view_label='查看边坡')
     elif kind == 'assessment_run':
         packet = data.get('packet') or {}; scope = packet.get('scope') or {}
         sid = (scope.get('subject') or {}).get('canonical_object_id')

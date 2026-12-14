@@ -10,8 +10,6 @@ import unicodedata
 from difflib import SequenceMatcher
 from functools import lru_cache
 
-from .source_groups import slope_kind
-
 
 class IdentityConflict(ValueError):
     """A stale revision, duplicate business key, or unacknowledged conflict."""
@@ -28,9 +26,6 @@ def normalized(value):
 
 def schema(db):
     db.executescript('''
-      CREATE TABLE IF NOT EXISTS slope_identity_profiles(
-        slope_id TEXT PRIMARY KEY REFERENCES slopes(id), revision INTEGER NOT NULL DEFAULT 0,
-        payload TEXT NOT NULL, reviewed INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE IF NOT EXISTS slope_identity_keys(
         namespace TEXT NOT NULL, external_id TEXT NOT NULL, slope_id TEXT NOT NULL REFERENCES slopes(id),
         PRIMARY KEY(namespace,external_id));
@@ -94,32 +89,27 @@ def validate_attributes(value):
     return result
 
 
-def seed(db, slope):
-    props = slope.get('props', {})
-    attrs = from_label(slope.get('label', ''))
-    for key, original in (('route_code', 'route_code_cache'), ('side', 'side'),
-                          ('start_station_m', 'start_station_m'), ('end_station_m', 'end_station_m')):
-        if props.get(original) is not None:
-            attrs[key] = props[original]
-    # AUTO codes and survey control points are not confirmed external IDs or slope coordinates.
-    try:
-        attrs = validate_attributes(attrs)
-    except ValueError:
-        attrs = from_label(slope.get('label', ''))
-    db.execute('INSERT OR IGNORE INTO slope_identity_profiles VALUES(?,0,?,0)',
-               (slope['id'], json.dumps(attrs, ensure_ascii=False)))
+def _scope(attributes):
+    return tuple(normalized(attributes.get(k)) if k in {'namespace', 'external_id'}
+                 else attributes.get(k) for k in FIELDS)
+
+
+def same_scope_since(profile, revision):
+    """An edit token still changes on rename. Only changes of scope invalidate evidence."""
+    return (type(revision) is int and revision > 0
+            and profile['scope_revision'] <= revision <= profile['revision'])
 
 
 def profile(db, slope_id):
     slope = db.execute('SELECT * FROM slopes WHERE id=?', (slope_id,)).fetchone()
     if not slope:
         raise KeyError('边坡身份不存在')
-    row = db.execute('SELECT * FROM slope_identity_profiles WHERE slope_id=?', (slope_id,)).fetchone()
     keys = [dict(r) for r in db.execute('SELECT namespace,external_id FROM slope_identity_keys WHERE slope_id=?', (slope_id,))]
     events = [json.loads(r[0]) for r in db.execute('SELECT payload FROM slope_identity_events WHERE slope_id=? ORDER BY id DESC', (slope_id,))]
-    return {'slope_id': slope_id, 'name': slope['name'], 'revision': row['revision'] if row else 0,
-            'attributes': json.loads(row['payload']) if row else from_label(slope['name']),
-            'reviewed': bool(row and row['reviewed']), 'keys': keys, 'history': events}
+    return {'slope_id': slope_id, 'name': slope['name'], 'revision': slope['revision'],
+            'scope_revision': slope['scope_revision'],
+            'attributes': {k:slope[k] for k in FIELDS if slope[k] is not None},
+            'keys': keys, 'history': events}
 
 
 def reviewer(body):
@@ -137,7 +127,7 @@ def save_profile(db, slope_id, body):
     old = profile(db, slope_id)
     if type(body.get('revision')) is not int or body['revision'] != old['revision']:
         raise IdentityConflict('边坡身份已更新，请刷新后再核对')
-    attrs = validate_attributes(body.get('attributes', {}))
+    attrs = validate_attributes(body.get('attributes', old['attributes']))
     name = body.get('name', old['name'])
     if not isinstance(name, str) or not name.strip() or len(name) > 250:
         raise ValueError('请填写有效边坡名称')
@@ -148,17 +138,23 @@ def save_profile(db, slope_id, body):
             raise IdentityConflict('该所属范围内的边坡编号已登记给另一处边坡，请核对已有身份')
         # Keep previous keys as historical aliases; IDs are never silently reassigned.
         db.execute('INSERT OR IGNORE INTO slope_identity_keys VALUES(?,?,?)', (*key, slope_id))
-    db.execute('INSERT INTO slope_identity_profiles VALUES(?,?,?,1) ON CONFLICT(slope_id) DO UPDATE SET revision=excluded.revision,payload=excluded.payload,reviewed=1',
-               (slope_id, old['revision']+1, encoded(attrs)))
-    db.execute("UPDATE slopes SET name=?,identity_status='confirmed' WHERE id=?", (name.strip(), slope_id))
-    event = {'at': now(), 'action': 'confirm_master_identity', 'actor': actor, 'reason': reason,
-             'before': {k: old[k] for k in ('name','attributes','revision')},
-             'after': {'name': name.strip(), 'attributes': attrs, 'revision': old['revision']+1}}
+    new_revision = old['revision'] + 1
+    change_scope = not old['revision'] or _scope(old['attributes']) != _scope(attrs)
+    left = {'name': old['name'], **old['attributes']} if old['revision'] else {}
+    right = {'name': name.strip(), **attrs}
+    changes = {k: {'before': left.get(k), 'after': right.get(k)}
+               for k in ('name', *FIELDS) if left.get(k) != right.get(k)}
+    if not changes:
+        return old
+    db.execute("""UPDATE slopes SET name=?,revision=?,scope_revision=?,namespace=?,external_id=?,
+                  route_code=?,side=?,start_station_m=?,end_station_m=? WHERE id=?""",
+               (name.strip(), new_revision, new_revision if change_scope else old['scope_revision'],
+                *(attrs.get(k) for k in FIELDS), slope_id))
+    event = {'at': now(), 'actor': actor, 'reason': reason, 'changes': changes}
     db.execute('INSERT INTO slope_identity_events(slope_id,at,payload) VALUES(?,?,?)', (slope_id, event['at'], encoded(event)))
     return profile(db, slope_id)
 
 
-_SIDE_FIELDS = {'side', 'road_slope_relation', '左右侧', '左右侧别', '侧别', '位置及地形', '位置及坡度', '路坡关系'}
 _SIDE_RANGE = re.compile(r'([GSXYCZ]\d{2,5})?K\d+\+\d{1,3}(?:\.\d+)?[-~—–至]K\d+\+\d{1,3}(?:\.\d+)?[、,。()·:]*([左右]侧)')
 
 
@@ -173,7 +169,9 @@ def _side_references(obj, attrs):
     rows = set()
     for fact in obj.get('facts', []):
         raw = fact.get('raw', {})
-        direct = any(str(raw.get(k)) in _SIDE_FIELDS for k in ('field', 'field_code', 'attribute_code'))
+        if (raw.get('field_code') != 'side' or fact.get('issues')
+                or fact.get('attribute_mapping_status') == 'conflict'):
+            continue
         for ref in fact.get('evidence') or []:
             page, quote = ref.get('physical_page') or ref.get('page'), str(ref.get('quote') or '').strip()
             if type(page) is not int or page < 1 or not quote:
@@ -183,9 +181,9 @@ def _side_references(obj, attrs):
             if len(sides) != 1 or re.search('左右侧|两侧|双侧|对侧', text):
                 continue
             if re.search(r'K\d+\+', text):
-                if not _same_range(text, attrs) or (not direct and not _SIDE_RANGE.search(text)):
+                if not _same_range(text, attrs):
                     continue
-            elif not direct or any(road != normalized(attrs.get('route_code')) for road in re.findall(r'[GSXYCZ]\d{2,5}', text)):
+            elif any(road != normalized(attrs.get('route_code')) for road in re.findall(r'[GSXYCZ]\d{2,5}', text)):
                 continue
             rows.add((page, sides.pop(), quote))
     return rows
@@ -207,42 +205,31 @@ def _side_pages(verified_pdf, route, start, end):
 
 def source_identity(db, binding, cache=None):
     cache = cache if cache is not None else {}
-    root = db.execute('SELECT * FROM bindings WHERE id=?', (binding['group_id'],)).fetchone() or binding
+    root = db.execute('SELECT * FROM bindings WHERE id=?', (binding['group_id'],)).fetchone()
     if root['id'] in cache:
         return cache[root['id']]
-    row = db.execute('SELECT r.payload,s.id,s.payload AS snapshot FROM records r JOIN snapshots s ON s.id=r.snapshot_id WHERE r.binding_id=? ORDER BY s.created_at DESC,r.rowid DESC LIMIT 1', (root['id'],)).fetchone()
+    row = db.execute('''SELECT r.payload,r.snapshot_id AS id,s.route FROM records r
+                        JOIN snapshots s ON s.id=r.snapshot_id WHERE r.binding_id=?''', (root['id'],)).fetchone()
     obj = json.loads(row['payload']) if row else {}
     snapshot_key = ('snapshot', row['id']) if row else None
     if row and snapshot_key not in cache:
-        objects = json.loads(row['snapshot']).get('objects', [])
+        objects = [json.loads(r['payload']) for r in db.execute(
+            'SELECT payload FROM records WHERE snapshot_id=?', (row['id'],))]
         cache[snapshot_key] = (objects, {o['key']:o for o in objects})
-    objects, by_key = cache.get(snapshot_key, ([], {}))
+    _, by_key = cache.get(snapshot_key, ([], {}))
     # Read identity from this slope/hazard, never from siblings or a whole contract range.
     local = [obj] if obj else []
-    children = [o for o in objects if o.get('parent') in {obj.get('key'), obj.get('label')}
-                and slope_kind(o.get('kind'))]
-    if children:
-        # A route or contract may list many independent worksites. Its own
-        # identity must not inherit their stations or sides.
-        members = {json.loads(r[0])['key'] for r in db.execute(
-            '''SELECT r.payload FROM records r JOIN bindings b ON b.id=r.binding_id
-               WHERE r.snapshot_id=? AND b.group_id=?''', (row['id'], root['id']))}
-        local.extend(o for o in children if o['key'] in members)
     ancestors = []; cursor = obj; seen = set()
     while cursor and cursor.get('key') not in seen:
         seen.add(cursor.get('key'))
         parent = cursor.get('parent')
-        matches = [by_key[parent]] if parent in by_key else [o for o in objects if o.get('label') == parent]
-        cursor = matches[0] if len(matches) == 1 else None
+        cursor = by_key.get(parent)
         if cursor: ancestors.append(cursor)
     attrs = {}
-    field_map = {'路线编号':'route_code','道路编号':'route_code','route_code':'route_code',
-                 '边坡编号':'external_id','外部边坡编号':'external_id','external_id':'external_id',
-                 '编号所属范围':'namespace','namespace':'namespace','左右侧':'side','side':'side',
-                 '位置':'side','位置及坡度':'side','位置及地形':'side','路坡关系':'side','road_slope_relation':'side',
-                 '起点桩号':'start_station_m','start_station':'start_station_m',
-                 '终点桩号':'end_station_m','止点桩号':'end_station_m','end_station':'end_station_m',
-                 'start_station_m':'start_station_m','end_station_m':'end_station_m'}
+    field_map = {'route_code':'route_code', 'slope_code':'external_id', 'side':'side',
+                 'start_station':'start_station_m', 'end_station':'end_station_m'}
+    basic_fields = {'start_station_m':'start_station_m', 'end_station_m':'end_station_m',
+                    'route_code_cache':'route_code'}
     values, evidence, alternatives = {}, [], []
     def add(field, val, original, fact_id=''):
         values.setdefault(field, set()).add(str(val))
@@ -254,35 +241,42 @@ def source_identity(db, binding, cache=None):
                 add(field, val, [item.get('object',{}).get('source',{})])
         for fact in item.get('facts', []):
             if fact.get('issues') or not fact.get('evidence'): continue
-            raw = fact['raw']; name = raw.get('field') or raw.get('property_code')
-            field = next((field_map[key] for key in (name, raw.get('field_code'), raw.get('attribute_code'))
-                          if isinstance(key, str) and key in field_map), None)
-            val = raw.get('value'); original = fact['evidence']
-            if not isinstance(val, (str, int, float)) or isinstance(val, bool): continue
-            if inherited and field != 'route_code': continue
-            if not inherited and isinstance(name, str) and name in {'旧桩号','原设计桩号','旧起讫桩号'}:
-                alternatives.append({'label':name, 'value':val, 'evidence':original});continue
-            if not inherited and (isinstance(name, str) and name in {'起讫点桩号','起讫桩号','桩号范围','起止桩号'} or
-                                  field in {'start_station_m','end_station_m'}):
-                stations = re.findall(r'K(\d+)\+(\d+(?:\.\d+)?)', normalized(val))
-                numbers = [int(k)*1000+float(m) for k,m in stations if float(m)<1000]
-                if len(stations)==len(numbers)==2 and numbers[0]<=numbers[1]:
-                    for key, number in zip(('start_station_m','end_station_m'),numbers):add(key,number,original,raw.get('id'))
-                elif len(stations)==len(numbers)==1 and field in {'start_station_m','end_station_m'}:
-                    add(field,numbers[0],original,raw.get('id'))
-                elif not stations and field in {'start_station_m','end_station_m'}:
-                    try:
-                        number=float(val)
-                        if math.isfinite(number) and number>=0:add(field,number,original,raw.get('id'))
-                    except (TypeError,ValueError):pass
+            raw = fact['raw']
+            code = raw.get('field_code')
+            if fact.get('attribute_mapping_status') == 'conflict' or not isinstance(code, str):
                 continue
+            field = field_map.get(code)
+            if field is None and row['route'] == 'basic' and code == raw.get('property_code'):
+                field = basic_fields.get(code)
+            if not field or (inherited and field != 'route_code'):
+                continue
+            val = raw.get('value')
+            if type(val) not in (int, float, str) or not str(val).strip():
+                continue
+            val = str(val).strip()
+            original = fact['evidence']
+            if field == 'external_id':
+                scope = raw.get('namespace')
+                if not isinstance(scope, str) or not scope.strip():
+                    alternatives.append({'label': '外部边坡编号（缺少编号所属范围）', 'value': val,
+                                         'evidence': original, 'fact_id': raw.get('id', '')})
+                    continue
+                add('namespace', scope.strip(), original, raw.get('id'))
+            if field in {'start_station_m', 'end_station_m'}:
+                station = re.fullmatch(r'K(\d+)\+(\d{1,3}(?:\.\d+)?)', normalized(val))
+                if station:
+                    val = int(station[1])*1000 + float(station[2])
+                elif code in basic_fields and re.fullmatch(r'\d+(?:\.\d+)?', val):
+                    val = float(val)
+                else:
+                    # Do not strip a chain break or turn one raw endpoint into a pair.
+                    alternatives.append({'label': LABELS[field]+'原文', 'value': val, 'evidence': original})
+                    continue
             if field == 'side':
-                text = str(val).strip()
-                match = re.match(r'^(左侧|右侧|左|右)(?:$|[；;，,、\s])',text)
-                if match:val = match[1].rstrip('侧')+'侧'
-                elif text.lower() in {'left','right'}:val={'left':'左侧','right':'右侧'}[text.lower()]
-                else:continue
-            if field:add(field,val,original,raw.get('id'))
+                val = {'左':'左侧', '右':'右侧', '左侧':'左侧', '右侧':'右侧'}.get(val)
+                if not val:
+                    continue
+            add(field, val, original, raw.get('id'))
     conflicts = []
     for field, choices in values.items():
         if field in attrs:
@@ -303,6 +297,9 @@ def source_identity(db, binding, cache=None):
         else:
             attrs.pop(field, None)
             conflicts.append(LABELS[field]+'在本来源中有不同表述：'+' / '.join(sorted(choices)))
+    if bool(attrs.get('namespace')) != bool(attrs.get('external_id')):
+        attrs.pop('namespace', None)
+        attrs.pop('external_id', None)
     # Incomplete recognized identifiers remain hints, never registry keys.
     for key in ('start_station_m', 'end_station_m'):
         if key in attrs:
@@ -353,6 +350,10 @@ def compare(attrs, target):
                 reasons.append(LABELS[field]+'一致')
             else:
                 conflicts.append(LABELS[field]+'不同：'+str(attrs[field])+' / '+str(target[field]))
+    if (attrs.get('namespace') and normalized(attrs['namespace']) == normalized(target.get('namespace'))
+            and attrs.get('external_id') and target.get('external_id')
+            and normalized(attrs['external_id']) != normalized(target['external_id'])):
+        conflicts.append('同一编号所属范围内的外部边坡编号不同：'+str(attrs['external_id'])+' / '+str(target['external_id']))
     if all(k in a for a in (attrs, target) for k in ('start_station_m','end_station_m')):
         a, b, c, d = (float(attrs['start_station_m']), float(attrs['end_station_m']),
                        float(target['start_station_m']), float(target['end_station_m']))
@@ -398,7 +399,7 @@ def proposals(db, source, *, target_id=''):
             else:
                 status = '位置一致'
             rows.append({'slope_id': slope['id'], 'name': slope['name'], 'revision': target['revision'],
-                         'attributes': target['attributes'], 'reviewed': target['reviewed'],
+                         'attributes': target['attributes'],
                          'position_status': status,
                          'rank': score, 'reasons': reasons, 'conflicts': conflicts,
                          'requires_review': True})
@@ -408,7 +409,6 @@ def proposals(db, source, *, target_id=''):
 def preview(paths, *, binding_id='', slope_id='', namespace='', external_id=''):
     from . import slope_library as lib
     with lib.database(paths) as db:
-        lib._seed_legacy(db, paths)
         if namespace or external_id:
             if not namespace or not external_id:
                 raise ValueError('请同时提供编号所属范围和外部编号')
@@ -445,7 +445,6 @@ def update(paths, body):
     from . import slope_library as lib
     with lib.database(paths) as db:
         db.execute('BEGIN IMMEDIATE')
-        lib._seed_legacy(db, paths)
         return save_profile(db, body.get('slope_id'), body)
 
 
@@ -460,13 +459,12 @@ def create(paths, body):
         raise ValueError('请填写有效边坡名称')
     with lib.database(paths) as db:
         db.execute('BEGIN IMMEDIATE')
-        lib._seed_legacy(db, paths)
         candidates = proposals(db, {'label': name.strip(), 'attributes': attrs})
         if any(c['rank'] >= 70 and not c['conflicts'] for c in candidates):
             if body.get('distinct_confirmed') is not True or not str(body.get('distinct_reason', '')).strip():
                 raise IdentityConflict('可能已有同一边坡，请先查找已有身份；确为不同边坡时填写区分依据')
         slope_id = 'slope-' + uuid.uuid4().hex
-        db.execute('INSERT INTO slopes VALUES(?,?,?,?)', (slope_id, name.strip(), 'pending', lib.now()))
+        db.execute('INSERT INTO slopes(id,name,created_at) VALUES(?,?,?)', (slope_id, name.strip(), lib.now()))
         result = save_profile(db, slope_id, {**body, 'revision': 0, 'attributes': attrs,
                                            'actor': actor, 'reason': reason})
     return result

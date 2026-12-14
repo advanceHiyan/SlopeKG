@@ -97,32 +97,18 @@ class StandardAssessmentService(AssessmentWorkflow):
         usable = [f for f,c in zip(candidates,checks) if c["status"] != "incompatible" and f["value"] is not None
                   and f["normalization_status"] == "canonical" and c["dimensions"]["support"] != "unresolved"]
         chosen = case["selections"].get(variable)
-        workspace_case = bool(case.get('workspace_slope_id'))
-
-        def comparison_key(fact):
-            value = fact['value']
-            if workspace_case and value['kind'] == 'number' and value.get('qualifier') in (None, 'exact_as_reported'):
-                # An omitted precision label does not disagree with the same
-                # exact reading. Retain both original values and any explicit
-                # approximate/rounded qualifiers on their own assertions.
-                scalar = value['value']
-                if type(scalar) is float and scalar.is_integer():
-                    scalar = int(scalar)
-                return encoded({**value, 'value': scalar, 'qualifier': 'exact_as_reported'})
-            return encoded(value)
-
-        groups = {comparison_key(f) for f in usable}
+        groups = {encoded(f['value']) for f in usable}
         if chosen:
             selected = next((f for f in usable if f['fact_id'] == chosen), None)
         elif len(groups) == 1:
-            selected = next((f for f in usable if workspace_case and f['source_check']['content'] == 'literal_matched'), usable[0])
+            selected = usable[0]
         else:
             selected = None
         conflict = len(groups)>1
         state = "selected" if selected else "conflicted" if conflict else "candidates_only" if candidates else "missing"
         # Preserve conflicting, unchecked extraction alternatives for review;
         # their disagreement is not automatically a confirmed geology conflict.
-        raw_groups = {comparison_key(f) for f in candidates if f["value"] is not None}
+        raw_groups = {encoded(f['value']) for f in candidates if f["value"] is not None}
         potential = len(raw_groups)>1 and not conflict
         resolution = {"case_id": case["case_id"], "variable_code": variable, "candidate_fact_ids": [f["fact_id"] for f in candidates],
                       "selected_fact_id": selected["fact_id"] if selected else None, "status": state,
@@ -314,8 +300,6 @@ class StandardAssessmentService(AssessmentWorkflow):
                       'assessment_scope':case['scope'], 'review_decision_id':accepted['review_id'] if accepted else None,
                       'environment_and_triggers':self.context_assessment(case,facts),
                       'review_attention':[r for r in self.store.rows('review_decision',db) if r['case_id']==case['case_id'] and r['decision']=='note']}
-            if case.get('workspace_slope_id'):
-                result['workspace_comparison'] = 'exact-number-equivalence-1'
             result['result_id'] = identity('result_',result)
             self.store.put('assessment_result',result,db)
             return result
@@ -414,8 +398,6 @@ class StandardAssessmentService(AssessmentWorkflow):
             case = self.store.get('assessment_case',case_id,db)
             results = [r for r in self.store.rows('assessment_result',db) if r['case_id']==case_id]
             current=[r for r in results if r['resolution_version']==case['resolution_version'] and r['rule_snapshot_hash']==self.rules_hash]
-            if case.get('workspace_slope_id'):
-                current = current[-1:]
             current_ids = {r['result_id'] for r in current}
             derived_ids={fid for r in current for did in r['trace_derivation_ids'] for fid in self.store.get('derivation_run',did,db)['output_fact_ids']}
             return {'case':case,'facts':self._facts(case,db),'derived_facts':[self.store.get('fact_assertion',fid,db) for fid in sorted(derived_ids)],

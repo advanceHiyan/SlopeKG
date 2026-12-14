@@ -5,7 +5,7 @@ const path = require('node:path');
 const {JSDOM} = require('jsdom');
 const read = file => readFileSync(path.resolve(__dirname,'../../web',file),'utf8');
 const tick = () => new Promise(resolve => setImmediate(resolve));
-const slope = (id,route) => ({id,name:'测试边坡 '+id,identity_status:'confirmed',
+const slope = (id,route) => ({id,name:'测试边坡 '+id,
   identity:{revision:2,attributes:{route_code:route,start_station_m:2000,end_station_m:2100}}});
 const start = {kind:'start',lng:110,lat:31,crs:'GCJ02'};
 const end = {kind:'end',lng:111,lat:32,crs:'WGS84'};
@@ -24,7 +24,7 @@ async function page(t, open=true) {
   w.SlopeKGApi.requestJson = async url => {
     calls.push(url);
     if (url === '/api/slope-library') return {slopes:[slope('a','G209'),slope('b','G347'),
-      slope('c','G347'),slope('d','G347'),{...slope('e','G209'),identity_status:'pending'}]};
+      slope('c','G347'),slope('d','G347')]};
     if (url === '/api/slope-library/map') return {slopes:rows};
     if (url === '/api/amap/config') return config;
     throw Error(url);
@@ -78,6 +78,10 @@ test('no SDK or map requests before opt-in, missing credentials leave the list u
   assert.equal(script(),null);
   assert.match($('mapMessage').textContent,/尚未配置/);
   assert.equal($('mapCount').textContent,'有坐标 2 处 · 待定位 2 处');
+  const guide=$('slopeMap').querySelector('.map-help').textContent;
+  assert.match(guide,/全部字段.*填写/);
+  assert.match(guide,/录入人.*依据/);
+  assert.doesNotMatch(guide,/手动添加属性|记录标识/);
   assert.match($('places').textContent,/档案已变化/);
   assert.match($('places').textContent,/同一来源缺少/);
   await filter('G209');

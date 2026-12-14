@@ -34,22 +34,12 @@ def route(handler, parsed, paths):
             else:
                 handler.write_json(slope_map.catalog(paths))
             return True
-        if parsed.path == '/api/slope-library/merge':
-            from . import library_merge
+        if parsed.path == '/api/slope-library/form':
+            from .slope_form import handle
             if handler.command != 'POST':
-                handler.write_json({'error':'请提交归属核对范围'},status=405)
-                return True
-            body = handler.read_json_body()
-            if not isinstance(body,dict) or body.get('operation') not in ('preview','merge'):
-                raise ValueError('请选择对照资料或确认合并')
-            fn = library_merge.preview if body['operation']=='preview' else library_merge.commit
-            handler.write_json(fn(paths,body))
-            return True
-        if parsed.path == '/api/slope-library/batch':
-            from . import library_batch
-            result = (library_batch.preview(paths, snapshot=get('snapshot_id'), slope_id=get('slope_id'))
-                      if handler.command == 'GET' else library_batch.commit(paths, handler.read_json_body()))
-            handler.write_json(result)
+                handler.write_json({'error':'请提交核对范围'},status=405)
+            else:
+                handler.write_json(handle(paths,handler.read_json_body()))
             return True
         if parsed.path == '/api/slope-library/field-notes':
             body = None if handler.command == 'GET' else handler.read_json_body()
@@ -105,9 +95,9 @@ def route(handler, parsed, paths):
                       library.catalog(paths, snapshot=get('snapshot'), run_id=get('run'), route=get('route')))
         else:
             body = handler.read_json_body()
-            if not isinstance(body, dict) or body.get('operation') not in {'ingest', 'bind'}:
-                raise ValueError('请选择保存识别来源或核对归属')
-            result = library.ingest_saved(paths, body) if body['operation'] == 'ingest' else library.bind(paths, body)
+            if not isinstance(body, dict) or body.get('operation') != 'ingest':
+                raise ValueError('请从核对表采用实际填写的值')
+            result = library.ingest_saved(paths, body)
         handler.write_json(result)
     except CleanupPending as exc:
         handler.write_json(error_response(exc), status=409)

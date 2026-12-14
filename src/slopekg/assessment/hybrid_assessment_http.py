@@ -10,7 +10,7 @@ GET = {"/api/rules/entries", "/api/rules/entry", "/api/slope-assessment/methods"
        "/api/slope-assessment/library-sources", "/api/slope-assessment/hybrid-case",
        "/api/slope-assessment/hybrid-history", "/api/slope-assessment/hybrid-job"}
 POST = {"/api/rules/entries", "/api/slope-assessment/hybrid-create", "/api/slope-assessment/hybrid-run",
-        "/api/slope-assessment/hybrid-review", "/api/slope-assessment/hybrid-supplement", "/api/slope-assessment/calculate"}
+        "/api/slope-assessment/hybrid-review", "/api/slope-assessment/calculate"}
 
 
 def _trial(paths, body):
@@ -33,6 +33,15 @@ def _trial(paths, body):
     return {**result, "rule_id": rid, "rule_revision": revision}
 
 
+def _with_archive_guide(paths, entries):
+    # Presentation-only. Edited descriptions must not enter a rule's frozen hash.
+    from ..library.attribute_contract import contract
+    from .evidence_binding import archive_guide
+    fields = contract(paths)["fields"]
+    for rule in entries:
+        rule["archive_guide"] = archive_guide(rule, fields)
+
+
 def route(handler, parsed, paths):
     allowed = GET if handler.command == "GET" else POST if handler.command == "POST" else set()
     if parsed.path not in allowed:
@@ -45,8 +54,10 @@ def route(handler, parsed, paths):
         if handler.command == "GET":
             if parsed.path == "/api/rules/entries":
                 result = catalog(paths)
+                _with_archive_guide(paths, result["entries"])
             elif parsed.path == "/api/rules/entry":
                 result = get_entry(paths, q("id"), int(q("revision")) if q("revision") else None)
+                _with_archive_guide(paths, [result])
             elif parsed.path.endswith("/methods"):
                 result = {"methods": methods()}
             elif parsed.path.endswith("/library-sources"):
@@ -65,14 +76,13 @@ def route(handler, parsed, paths):
                 raise ValueError("请求必须为对象")
             if parsed.path == "/api/rules/entries":
                 result = save_entry(paths, body)
+                _with_archive_guide(paths, [result])
             elif parsed.path.endswith("/calculate"):
                 result = _trial(paths, body)
             elif parsed.path.endswith("/hybrid-create"):
                 result = HybridAssessment(paths).create(body)
             elif parsed.path.endswith("/hybrid-review"):
                 result = HybridAssessment(paths).review(body)
-            elif parsed.path.endswith("/hybrid-supplement"):
-                result = HybridAssessment(paths).supplement(body)
             else:
                 result = start_job(paths, body)
         handler.write_json(result)

@@ -4,10 +4,9 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 import unittest
-from slopekg.library import slope_library as lib, slope_attributes as attrs, deletion, library_batch, slope_identity
+from slopekg.library import slope_library as lib, slope_attributes as attrs, deletion, slope_identity
 from slopekg.core.storage import write_json
 from tests import test_deletion
-from tests.test_attribute_contract import dictionary
 
 
 class LibraryWorkflowTests(unittest.TestCase):
@@ -16,8 +15,8 @@ class LibraryWorkflowTests(unittest.TestCase):
     remove = test_deletion.DeletionTests.remove
 
     def test_partial_draft_assignment_then_adoption_is_the_only_confirmed_attribute(self):
-        write_json(self.paths.attribute_dictionary_file, dictionary())
         run=self.run_data();run['processing_status']='partial';run['errors']=['第二页读取失败']
+        run['documents'][0]['facts'][0].update(field_code='slope_height_m', unit='m')
         receipt=lib.ingest(self.paths,run,explicit=True);sid=receipt['snapshots'][0]['id']
         state=lib.catalog(self.paths)['snapshots'][0]
         self.assertEqual((state['stage'],state['recognition_status'],state['adopted_fields']),('draft','partial',0))
@@ -30,7 +29,8 @@ class LibraryWorkflowTests(unittest.TestCase):
         self.assertFalse(view['adopted_records'])
         self.assertEqual(lib.catalog(self.paths)['snapshots'][0]['adopted_fields'],0)
         adopted=attrs.save_adopted(self.paths,{'slope_id':slope,'version':view['version'],'confirmed':True,
-            'candidate_id':view['candidates'][0]['candidate_id'],'field_code':'height',
+            'source':{**view['sources'][0], 'kind':'document_excerpt', 'physical_page':1, 'quote':'Height 10 m'},
+            'raw_value':10,'unit':'m','field_code':'slope_height_m',
             'actor':'reviewer','reason':'原页核对','fact_scope':{'subject':{'part_raw':'整坡'}}})
         row=adopted['record']
         self.assertEqual(adopted['record']['status'],'adopted')
@@ -91,8 +91,8 @@ class LibraryWorkflowTests(unittest.TestCase):
         run['run_id']='second';run['documents'][0]['facts'][0]['value']=99
         lib.ingest(self.paths,run)
         detail=lib.detail(self.paths,snapshot_id=a)
-        self.assertEqual(detail['sources'][0]['versions'][0]['object']['facts'][0]['raw']['value'],10)
-        self.assertEqual(len(detail['sources'][0]['versions']),1)
+        self.assertEqual(detail['sources'][0]['snapshot']['object']['facts'][0]['raw']['value'],10)
+        self.assertEqual(detail['sources'][0]['snapshot']['id'], detail['sources'][0]['snapshot_id'])
 
     def test_delete_slope_releases_its_sources_then_task_collects_everything(self):
         run=self.run_data();lib.ingest(self.paths,run,explicit=True)
@@ -125,7 +125,6 @@ class SlopeGroupsTests(unittest.TestCase):
     run_data = test_deletion.DeletionTests.run_data
 
     def test_design_worksites_reach_review_with_parts_but_no_automatic_binding(self):
-        write_json(self.paths.attribute_dictionary_file, dictionary())
         run = self.run_data()
         doc = run['documents'][0]
         doc['objects'] = [
@@ -145,9 +144,9 @@ class SlopeGroupsTests(unittest.TestCase):
         self.assertEqual([len(c['member_ids']) for c in cases], [5,1])
         self.assertEqual((saved['recognized_slopes'], saved['linked_slopes']), (2,0))
         self.assertEqual(lib.receipt_for_run(self.paths, run['run_id'])['counts']['recognized_slopes'], 2)
-        rows = library_batch.preview(self.paths, snapshot=saved['id'])['rows']
-        self.assertEqual([r['identity']['start_station_m'] for r in rows], [2010,3040])
-        self.assertTrue(all(r['identity']['route_code']=='G101' and not r['slope_id'] for r in rows))
+        proposals = [slope_identity.preview(self.paths, binding_id=c['id']) for c in cases]
+        self.assertEqual([p['source']['attributes']['start_station_m'] for p in proposals], [2010,3040])
+        self.assertTrue(all(p['source']['attributes']['route_code']=='G101' and not p['auto_linked'] for p in proposals))
         route = next(r for r in detail['sources'] if r['label']=='G101 K1+000-K9+000')
         info = slope_identity.preview(self.paths, binding_id=route['id'])['source']
         self.assertFalse(info['conflicts'])
@@ -155,7 +154,6 @@ class SlopeGroupsTests(unittest.TestCase):
         self.assertFalse(lib.catalog(self.paths)['slopes'])
 
     def test_saved_design_can_match_survey_without_creating_duplicate(self):
-        write_json(self.paths.attribute_dictionary_file, dictionary())
         run = self.run_data()
         obj = run['documents'][0]['objects'][0]
         obj.update(type='slope', name='G101 K5+010-K5+090右侧边坡')
@@ -164,7 +162,8 @@ class SlopeGroupsTests(unittest.TestCase):
         identity = slope_identity.preview(self.paths, binding_id=case['id'])['source']['attributes']
         existing = lib.bind(self.paths, {'binding_id':case['id'], 'revision':0, 'name':obj['name'],
             'identity':identity, 'actor':'tester', 'reason':'verified synthetic source', 'confirmed':True})['slope']
-        reopened = lib.ingest(self.paths, run)['snapshots'][0]
+        self.assertEqual(lib.ingest(self.paths, run)['snapshots'][0], saved)
+        reopened = lib.receipt_for_run(self.paths, run['run_id'])['snapshots'][0]
         self.assertEqual((reopened['recognized_slopes'], reopened['linked_slopes']), (1,1))
         design = self.run_data(rid='second-source')
         doc = design['documents'][0]
@@ -177,12 +176,10 @@ class SlopeGroupsTests(unittest.TestCase):
         doc['objects'][0].update(type='hazard_slope', name='G101 K5+010-K5+090右侧危岩体')
         saved = lib.ingest(self.paths, design)['snapshots'][0]
         self.assertEqual((saved['recognized_slopes'], saved['linked_slopes']), (1,0))
-        rows = library_batch.preview(self.paths, snapshot=saved['id'])['rows']
-        self.assertEqual(len(rows), 1)
-        self.assertFalse(rows[0]['slope_id'])
-        self.assertIn('已有相似档案', ' '.join(rows[0]['issues']))
-        self.assertEqual(rows[0]['matches'][0]['position_status'], '位置一致')
-        match = slope_identity.preview(self.paths, binding_id=rows[0]['id'])
+        row, = lib.detail(self.paths, snapshot_id=saved['id'])['document']['slope_groups']
+        self.assertFalse(row['slope_id'])
+        match = slope_identity.preview(self.paths, binding_id=row['id'])
+        self.assertEqual(match['candidates'][0]['position_status'], '位置一致')
         self.assertEqual(match['candidates'][0]['slope_id'], existing['id'])
         self.assertFalse(match['auto_linked'])
         self.assertEqual(len(lib.catalog(self.paths)['slopes']), 1)
@@ -197,7 +194,8 @@ class SlopeGroupsTests(unittest.TestCase):
         saved = lib.ingest(self.paths, run)['snapshots'][0]
         cases = lib.detail(self.paths, snapshot_id=saved['id'])['document']['slope_groups']
         self.assertEqual({c['label'] for c in cases}, {'第一段','第二段'})
-        self.assertEqual(len({c['group_id'] for c in cases}), 1)
+        self.assertEqual(len({c['group_id'] for c in cases}), 2)
+        self.assertTrue(all(c['member_ids']==[c['id']] for c in cases))
 
     def test_first_save_of_non_slope_facts_reports_no_worksites(self):
         run = self.run_data()
@@ -217,7 +215,8 @@ class SlopeGroupsTests(unittest.TestCase):
         before=lib.detail(self.paths,snapshot_id=sid)
         self.assertEqual(before['document']['recognized_slopes'],2)
         first=before['document']['slope_groups'][0]
-        self.assertEqual(len(first['member_ids']),3)
+        # The shared hazard and its rock are not explicit children of this slope.
+        self.assertEqual(first['member_ids'], [first['id']])
         binding=next(b for b in before['sources'] if b['id']==first['id'])
         lib.bind(self.paths,{'binding_id':binding['id'],'revision':binding['revision'],
             'name':'第一处','actor':'reviewer','reason':'test original','confirmed':True})

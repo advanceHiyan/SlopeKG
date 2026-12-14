@@ -19,7 +19,6 @@ import threading
 import time
 import uuid
 from collections import Counter
-from copy import deepcopy
 
 from .gateway import AgentGateway, dump, utc_now
 from .prompts import DELIVERY_REPAIR, SYSTEM, TASK
@@ -77,7 +76,39 @@ def selection_matches(doc, entry):
             and entry.get('selected_physical_pages') == [p for p in pages if p not in archived_set])
 
 
-def validate_outputs(workspace, manifest, tool_calls=(), *, facts_override=None):
+def _check_cell(f, spec, objects, evidence, auxiliary):
+    """Produce actionable diagnostics while the model can still check the original."""
+    from ..library.recognition_cells import cell
+    from ..library.source_groups import slope_kind
+    for key in ('field_code','scope','time','item_key'):
+        if not isinstance(f.get(key),str):
+            raise ValueError(key+' 必须为字符串')
+    status = f['attribute_mapping_status']
+    if status == 'source':
+        return
+    if status == 'gap':
+        if not isinstance(f.get('gap_reason'),str) or not f['gap_reason'].strip():
+            raise ValueError('表中确无相应属性或选项时须附 gap_reason，已有字段请直接填表')
+        return
+    if not spec or status != 'mapped':
+        raise ValueError('缺少有效 field_code，按属性表填写完整编码，纯资料用 @source，确实缺栏用 @gap 并附原因')
+    source = obj = objects[f['object']]
+    while obj and not slope_kind(obj.get('type')):
+        obj = objects.get(obj.get('parent_object'))
+    if not obj:
+        raise ValueError('属性必须归到 type=slope 的实际工程边坡或它的子对象，检查 parent_object 链')
+    if f['status'] != 'ok':
+        return  # An actual uncertainty remains explicit and cannot be offered for adoption.
+    cell(f,spec,slope_id=obj['id'],kind=source.get('type'),quotes=[r['quote'] for r in evidence])
+    for e in evidence:
+        page = e['physical_page']
+        text = auxiliary(f['document_id'],page)
+        if text and len(text.text)>=20 and not text.matches(e['quote']):
+            raise ValueError(f'第{page}页引文未在原页文字定位，quote 只放逐字原文，表名、行列说明放 locator，'
+                             '分散的表格单元格可用多段 evidence，转写确有差异时保留原值和不确定原因')
+
+
+def validate_outputs(workspace, manifest, tool_calls=()):
     """Retain readable records, while independently checking structural admission.
 
     A missing report must not erase facts. ``usable_facts`` only means that the
@@ -117,12 +148,6 @@ def validate_outputs(workspace, manifest, tool_calls=(), *, facts_override=None)
             facts.append({**fact, 'validation_errors': [], 'source_line': number})
     except OSError as exc:
         issue('Missing or malformed deliverable: facts.jsonl: '+str(exc), 'facts.jsonl', code='unreadable_artifact')
-    if facts_override is not None:
-        if not isinstance(facts_override, list) or any(not isinstance(f, dict) for f in facts_override):
-            raise ValueError('Host fact overrides must be an array of objects')
-        facts = [{**deepcopy(f), 'validation_errors': [], 'source_line': f.get('source_line')}
-                 for f in facts_override]
-
     obj = read_json('objects.json', [])
     objects = obj.get('objects') if isinstance(obj, dict) else obj
     if not isinstance(objects, list):
@@ -174,6 +199,23 @@ def validate_outputs(workspace, manifest, tool_calls=(), *, facts_override=None)
                 raise ValueError('Attribute dictionary prompt fingerprint mismatch')
         except (OSError, ValueError) as exc:
             issue('Invalid attribute dictionary prompt: '+str(exc), '../attribute-dictionary.txt')
+    if library_workflow and not attribute_contract:
+        issue('本次任务缺少完整的边坡属性表', '../attribute-contract.json')
+    specs = {f['code']:f for f in (attribute_contract or {}).get('fields',[])}
+    native = {(d['document_id'],f['physical_page']):f['path'] for d in manifest['documents']
+              for f in d['files'] if f['kind']=='native_text_auxiliary_not_ground_truth'}
+    texts = {}
+    def auxiliary(doc,page):
+        from ..library.recognition_cells import NativePage
+        key = doc,page
+        if key not in native:
+            return ''
+        if key not in texts:
+            path = (workspace/native[key]).resolve()
+            if not path.is_relative_to((workspace/'inputs').resolve()):
+                raise ValueError('原页辅助文字必须在本任务输入目录中')
+            texts[key] = NativePage(path.read_text(encoding='utf-8-sig'))
+        return texts[key]
     if not objects and not library_workflow: issue('Missing or duplicate object IDs', 'objects.json')
     if not facts and not library_workflow: issue('Missing or duplicate fact IDs', 'facts.jsonl')
     known = {key for key, count in ids.items() if count == 1}
@@ -187,6 +229,8 @@ def validate_outputs(workspace, manifest, tool_calls=(), *, facts_override=None)
                   code='invalid_object_id', row=obj)
         if not isinstance(obj.get('document_id'),str) or obj['document_id'] not in docs or (obj.get('parent_object') and not valid_ref(obj['parent_object'])):
             issue('Invalid object document/parent: '+str(obj.get('id')), 'objects.json', row=obj)
+        elif valid_ref(obj.get('parent_object')) and by_id[obj['parent_object']].get('document_id') != obj['document_id']:
+            issue('Parent belongs to another document: '+str(obj.get('id')), 'objects.json', row=obj)
         chain, current = set(), obj.get('id')
         while valid_ref(current):
             if current in chain:
@@ -215,6 +259,8 @@ def validate_outputs(workspace, manifest, tool_calls=(), *, facts_override=None)
             fact_issue('Unknown fact object: '+str(f.get('id')), 'unknown_fact_object')
         elif by_id[f['object']].get('document_id') != f.get('document_id'):
             fact_issue('Fact/object document mismatch: '+str(f.get('id')), 'fact_object_document_mismatch')
+        elif attribute_contract and (f.get('parent_object') or '') != (by_id[f['object']].get('parent_object') or ''):
+            fact_issue('parent_object 必须与所属对象在 objects.json 中的父对象一致: '+str(f.get('id')), 'fact_parent_mismatch')
         if valid_ref(f.get('object')) and by_id[f['object']]['validation_errors']:
             fact_issue('Invalid referenced object: '+str(f.get('id')), 'invalid_referenced_object')
         if f.get('parent_object') and f.get('parent_object') == f.get('object'):
@@ -223,16 +269,21 @@ def validate_outputs(workspace, manifest, tool_calls=(), *, facts_override=None)
         evidence = evidence if isinstance(evidence, list) else [evidence]
         if not evidence or any(not isinstance(e, dict) or not isinstance(f.get('document_id'),str)
                 or type(e.get('physical_page')) is not int or (f.get('document_id'), e.get('physical_page')) not in expected
-                or not e.get('quote') or not e.get('locator') for e in evidence):
+                or any(not isinstance(e.get(k),str) or not e[k].strip() for k in ('quote','locator')) for e in evidence):
             fact_issue('Invalid evidence: '+str(f.get('id')), 'invalid_evidence')
         elif any(e.get('document_id', f['document_id']) != f['document_id'] for e in evidence):
             fact_issue('Fact/evidence document mismatch: '+str(f.get('id')), 'fact_evidence_document_mismatch')
         if f.get('status') not in ('ok','conflict','unclear','partial','inferred'):
             fact_issue('Unknown model status: '+str(f.get('id')))
-        if f.get('role') not in ('observed','design','computed','judgement','citation','method','figure','meta'):
+        if f.get('role') not in ('observed','design','computed','requirement','judgement','citation','method','figure','meta'):
             fact_issue('Unknown fact role: '+str(f.get('id')))
         elif library_workflow and f.get('role') == 'figure':
             fact_issue('Figure content must be archived, not extracted as facts: '+str(f.get('id')))
+        if attribute_contract and not f['validation_errors']:
+            try:
+                _check_cell(f,specs.get(f.get('attribute_code')),by_id,evidence,auxiliary)
+            except (KeyError,ValueError,TypeError,OSError) as exc:
+                fact_issue('填表校验，'+str(exc)+': '+str(f['id']), 'form_cell')
         f['validation_status'] = 'quarantined' if f['validation_errors'] else 'valid'
     valid_pages = []
     for index, page in enumerate(pages):
@@ -289,10 +340,7 @@ def validate_outputs(workspace, manifest, tool_calls=(), *, facts_override=None)
             'actual_ocr_pages': len(current) if text_mode else 0, 'report': report}
     carried = {}
     if strict and expected-current:
-        # Human review edits are validated above. Reading history belongs to
-        # the original model artifacts and must not depend on review metadata.
-        original = checked if facts_override is None else validate_outputs(workspace,manifest,tool_calls)
-        carried,_ = checkpoints.verified_pages(workspace,manifest,original,tool_calls)
+        carried,_ = checkpoints.verified_pages(workspace,manifest,checked,tool_calls)
     checked['inherited_pages'] = len(set(carried)-current)
     missing_images = expected-current-set(carried)
     if missing_images: issue(('Original pages not transcribed by OCR: ' if text_mode else 'Original page images not actually viewed: ')+str(sorted(missing_images)), 'tool_calls.jsonl')
@@ -455,21 +503,25 @@ class AgentPipeline:
                         result['summary']['checkpoint_pages'] = len(record['pages'])
                 except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
                     result['errors'].append('阶段核验失败，保留草稿供复查：' + type(exc).__name__)
-            pending = [{**f, 'model_status': f.get('status'), 'status': 'pending'} for f in checked['facts']]
+            facts = checked['facts']
+            mapped = [f for f in checked['usable_facts'] if f.get('attribute_mapping_status')=='mapped'
+                      and f['status']=='ok']
             document_ids = {d['id'] for d in result['documents']}
             for doc in result['documents']:
-                doc['facts'] = [f for f in pending if f.get('document_id') == doc['id']]
+                doc['facts'] = [f for f in facts if f.get('document_id') == doc['id']]
                 doc['objects'] = [o for o in checked['objects'] if o.get('document_id') == doc['id']]
                 doc['archived_figures'] = ([f for f in checked.get('figures', []) if f['document_id'] == doc['id']]
                                            + list(local_sheets.get(doc['id'], {}).values()))
-            result['unassigned_facts'] = [f for f in pending if not isinstance(f.get('document_id'), str)
+            result['unassigned_facts'] = [f for f in facts if not isinstance(f.get('document_id'), str)
                                          or f['document_id'] not in document_ids]
             result['unassigned_objects'] = [o for o in checked['objects'] if not isinstance(o.get('document_id'), str)
                                            or o['document_id'] not in document_ids]
             result['validation_diagnostics'] = checked['diagnostics']
             result['coverage'] = include_sheets(checked['coverage'], result['documents'])
-            result['summary'].update(facts=len(pending), objects=len(checked['objects']), pending=len(pending),
-                valid_facts=len(checked['usable_facts']), quarantined_facts=len(pending)-len(checked['usable_facts']),
+            result['summary'].update(facts=len(facts), objects=len(checked['objects']),
+                filled=len(mapped), source_notes=sum(f.get('field_code')=='@source' for f in facts),
+                field_gaps=sum(f.get('field_code')=='@gap' for f in facts),
+                valid_facts=len(checked['usable_facts']), quarantined_facts=len(facts)-len(checked['usable_facts']),
                 actual_image_pages=checked.get('actual_image_pages', 0), actual_ocr_pages=checked.get('actual_ocr_pages',0),
                 inherited_pages=checked.get('inherited_pages',0))
             result['workflow'] = manifest.get('workflow')
@@ -555,7 +607,8 @@ class AgentPipeline:
                 result['attribute_contract'] = manifest['attribute_contract']
             result['summary']={'documents':len(full['documents']),'pages':sum(len(d['selected_physical_pages']) for d in full['documents']),
                                'archived_sheet_pages':sheet_count,
-                               'facts':0,'objects':0,'calls':0,'pending':0}
+                               'facts':0,'objects':0,'calls':0,'filled':0,'source_notes':0,'field_gaps':0}
+            source_root = Path(__file__).resolve().parents[3]
             dump(control/'protocol.json',{'version':VERSION,'system_prompt':system_prompt,'task_prompt':task_prompt,
                 'checkpoint_contract':checkpoint_contract,
                 'inherited_sha256':checkpoints.digest(inherited) if inherited else None,
@@ -563,16 +616,19 @@ class AgentPipeline:
                 'resumed_from':resume_from,'initial_draft_sha256':drafts,
                 'model':self.profile.identity(),'settings':result['settings'],'manifest_sha256':sha(workspace/'manifest.json'),
                 'selection':{d['id']:d['selection'] for d in result['documents']},
-                'code_sha256':{str(p.relative_to(self.paths.root)):sha(p) for p in
-                    [*sorted((self.paths.root/'src/slopekg/DSHscan').glob('*.py')),
-                     *sorted((self.paths.root/'src/slopekg/models').glob('*.py')),
-                     *sorted((self.paths.root/'src/slopekg/recognition').glob('sheet_archive.py')),
-                     *sorted((self.paths.root/'scripts/agent_sdk').glob('*.mjs')),
-                     *sorted((self.paths.root/'scripts/agent_sdk').glob('*.py'))]}})
+                'code_sha256':{str(p.relative_to(source_root)):sha(p) for p in
+                    [*sorted((source_root/'src/slopekg/DSHscan').glob('*.py')),
+                     *sorted((source_root/'src/slopekg/models').glob('*.py')),
+                     *sorted((source_root/'src/slopekg/recognition').glob('sheet_archive.py')),
+                     *[source_root/'src/slopekg/library'/f for f in
+                       ('attribute_contract.py','quantities.py','recognition_cells.py','source_groups.py','slope_identity.py')],
+                     source_root/'src/slopekg/assessment/evidence_contract.py',
+                     *sorted((source_root/'scripts/agent_sdk').glob('*.mjs')),
+                     *sorted((source_root/'scripts/agent_sdk').glob('*.py'))]}})
             for relative in load(control/'protocol.json')['code_sha256']:
                 frozen=control/'source'/relative
                 frozen.parent.mkdir(parents=True,exist_ok=True)
-                shutil.copyfile(self.paths.root/relative,frozen)
+                shutil.copyfile(source_root/relative,frozen)
             if (control/'stop.request.json').exists():
                 result['processing_status']='cancelled';return result
             if prepare_only:

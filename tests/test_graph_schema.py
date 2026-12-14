@@ -9,10 +9,13 @@ from slopekg.graph.schema import attribute_dictionary_payload, interface_payload
 class GraphSchemaTests(unittest.TestCase):
     def test_attribute_writes_are_listed_under_the_library(self) -> None:
         endpoints = {row["path"]: row for row in interface_payload()["interfaces"]}
-        self.assertEqual(endpoints["/api/manual/slopes/{slope_id}"]["method"], "GET")
-        self.assertIn("关联", endpoints["/api/dossier-recognition"]["description"])
-        self.assertNotIn("写入所选静态字段", endpoints["/api/dossier-recognition"]["description"])
-        for name in ("attributes", "batch", "field-notes"):
+        self.assertEqual(endpoints["/api/manual/rules"]["method"], "POST")
+        self.assertEqual(endpoints["/api/slope-library/form"]["method"], "POST")
+        self.assertEqual(endpoints["/api/slope-library/map"]["method"], "GET")
+        for path in ("/api/manual/slopes/{slope_id}", "/api/dossier-recognition",
+                     "/api/slope-library/batch", "/api/slope-library/merge"):
+            self.assertNotIn(path, endpoints)
+        for name in ("attributes", "identity", "field-notes"):
             endpoint = endpoints["/api/slope-library/" + name]
             self.assertEqual(endpoint["method"], "GET/POST")
             self.assertEqual(endpoint["status"], "implemented")
@@ -35,14 +38,18 @@ class GraphSchemaTests(unittest.TestCase):
         self.assertIn("DERIVED_FROM", payload["relation_types"])
         self.assertEqual(payload["multimodal"]["contract_path"], "/api/multimodal/schema")
 
-    def test_feedback_dictionary_is_exposed_without_flattening_deferred_fields(self) -> None:
-        payload = attribute_dictionary_payload()
-        fields = {str(field["source_no"]): field for section in payload["sections"] for field in section["fields"]}
-        self.assertEqual(fields["20"]["code"], "river_relation")
-        self.assertEqual(fields["23c"]["item_fields"][0]["enum"], ["坡面防护", "沿河防护", "支挡设施"])
-        self.assertEqual(fields["34"]["fields"][1]["item_fields"][1]["code"], "damaged_protection_facility_type")
-        self.assertEqual(fields["35"]["code"], "overall_slope_deformation_severity")
-        self.assertEqual(fields["38"]["status"], "DEFERRED_INTEGRATION")
+    def test_dictionary_exposes_only_the_shared_compiled_contract(self) -> None:
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from slopekg.library.attribute_contract import contract
+        from tests.support import workspace_paths
+        with TemporaryDirectory() as directory:
+            paths = workspace_paths(Path(directory))
+            payload = attribute_dictionary_payload(paths)
+            current = contract(paths)
+        self.assertEqual(payload, {"schema_version": current["dictionary_version"], "compiled_contract": current})
+        self.assertIn("slope_height_m", {field["code"] for field in current["fields"]})
+        self.assertTrue(all(isinstance(field["selectable"], bool) for field in current["fields"]))
 
     def test_stability_scenario_keys_merge_equivalent_condition_names(self) -> None:
         deterministic = {

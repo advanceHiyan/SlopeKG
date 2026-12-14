@@ -28,13 +28,13 @@ from slopekg.visual_scan.visual_sources import (
 )
 
 
-def source_fixture(root):
+def source_fixture(root, *, page_type='scanned'):
     pdf=root/'anonymous.pdf';doc=fitz.open()
     for _ in range(2):doc.new_page(width=400,height=300)
     doc.save(pdf);doc.close()
     digest=hashlib.sha256(pdf.read_bytes()).hexdigest()
     pages=[{'id':f'p{p}','page':p,'width':400,'height':300,'image_count':1,
-            'drawing_count':0,'page_type':'drawing'} for p in (1,2)]
+            'drawing_count':0,'page_type':page_type} for p in (1,2)]
     tasks=[{'id':f'p{p}_ocr_title_block','page_id':f'p{p}','document_id':'d','page':p,
             'source_sha256':digest,'region':'title_block','status':'done','items':1,
             'file_name':pdf.name,'path':str(pdf)} for p in (1,2)]
@@ -45,6 +45,15 @@ def source_fixture(root):
 
 
 class KnowledgeFlowTests(unittest.TestCase):
+    def test_archived_drawing_stays_out_of_ocr_queue(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pdf, parsed = source_fixture(root, page_type='drawing')
+            with patch('slopekg.knowledge_scan.knowledge_document.basic_sources', return_value=(parsed, 'test')):
+                doc = prepare_document(pdf, KnowledgeSettings(), root=root, selected_pages=[1])
+            self.assertEqual(doc['source_inventory']['ocr_tasks_pending'], 0)
+            self.assertEqual(len(doc['archived_figures']), 1)
+
     def test_completed_title_crop_keeps_a_full_page_gap_and_preserves_wire_geometry(self):
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp);pdf,parsed=source_fixture(root)

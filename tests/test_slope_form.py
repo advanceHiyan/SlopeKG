@@ -1,0 +1,360 @@
+"""Exercise real form transactions and PDF evidence with synthetic local data."""
+from concurrent.futures import ThreadPoolExecutor
+import copy
+import unittest
+from unittest.mock import patch
+import uuid
+
+import fitz
+
+from slopekg.library import slope_attributes as attrs, slope_form as form, slope_library as lib
+from slopekg.library import slope_identity as identity
+from tests import test_slope_library as fixtures
+
+
+SITE = 'G313 K10+000-K10+120右侧'
+NEXT = 'G313 K15+000-K15+070左侧'
+
+
+def fact(code, value, unit='', **kwargs):
+    return {'field_code':code,'value':value,'unit':unit,'field':code,'role':'observed','scope':'',
+            'condition':'','time':'','item_key':'','status':'ok',**kwargs}
+
+
+class FormTests(unittest.TestCase):
+    setUp = fixtures.SlopeLibraryTests.setUp
+
+    def make(self, filename='source', sites=None):
+        sites = sites or {SITE:[fact('slope_height_m','约28','m',quote='about 28 m')]}
+        path = self.paths.raw_dir / (filename+'.pdf')
+        d = {'id':filename, 'name':path.name, 'path':str(path), 'selection':{'selected_pages':[1,2]},
+             'objects':[], 'facts':[]}
+        text = {1:[],2:[]}
+        for i,(label,rows) in enumerate(sites.items()):
+            oid = f'{filename}_slope{i}'
+            d['objects'].append({'id':oid, 'type':'slope','name':label,'document_id':filename})
+            linked = {}
+            for original in rows:
+                r = copy.deepcopy(original)
+                child = r.pop('child','')
+                if child and child not in linked:
+                    key = oid+'_'+child
+                    linked[child]=key
+                    d['objects'].append({'id':key,'type':r.pop('kind','rock'),'name':child,
+                                         'parent_object':oid,'document_id':filename})
+                page = r.pop('page',1)
+                quote = r.pop('quote',str(r['value'])+' '+r['unit']).strip()
+                text[page].append(r.pop('printed',quote))
+                r.setdefault('evidence',[{'physical_page':page,'quote':quote,'locator':'table'}])
+                r.update(id='f'+str(len(d['facts'])), object=linked.get(child,oid),
+                         parent_object=oid if child else '',document_id=filename)
+                d['facts'].append(r)
+        with fitz.open() as pdf:
+            for page in text.values():
+                p=pdf.new_page()
+                p.insert_text((30,40),'Synthetic test file | '+filename+'\n'+'\n'.join(page))
+            pdf.save(path)
+        d['source_sha256'] = lib.file_hash(path)
+        return d
+
+    def save(self,*docs,run_id=None):
+        run = {'recognizer':'agent','run_id':run_id or str(uuid.uuid4()),
+               'documents':list(docs),'processing_status':'completed'}
+        return lib.ingest(self.paths,run)
+
+    def show(self,*docs,**params):
+        if docs:
+            saved = self.save(*docs)
+            self.assertEqual(saved['status'],'stored',saved)
+            params = {**params,'run_id':saved['run_id'],'route':'agent'}
+        self.scope = params
+        return form.handle(self.paths,{'operation':'preview',**params})
+
+    def body(self,view,selected=None):
+        if selected is None:
+            selected = [{'id':g['id'],'accept':[r['id'] for r in g['rows'] if r['state'] in ('new','same')]}
+                        for g in view['groups'] if not g['problem']]
+            selected = [s for s in selected if s['accept']]
+        return {'operation':'adopt','confirmed':True,'version':view['version'],'actor':'记录员',
+                'operation_id':str(uuid.uuid4()),**self.scope,'groups':selected}
+
+    def commit(self,view,selected=None):
+        return form.handle(self.paths,self.body(view,selected))
+
+    def start(self):
+        view=self.show(self.make())
+        return self.commit(view)['slopes'][0]['id']
+
+    def test_preview_does_not_adopt_and_repeated_submit_and_reopen_are_idempotent(self):
+        view=self.show(self.make())
+        self.assertFalse(lib.catalog(self.paths)['slopes'])
+        self.assertEqual(view['groups'][0]['rows'][0]['value'],'约28 m')
+        body=self.body(view)
+        first=form.handle(self.paths,body)
+        self.assertEqual(form.handle(self.paths,body),first)
+        self.assertEqual(len(lib.catalog(self.paths)['slopes']),1)
+        s=first['slopes'][0]['id']
+        self.assertEqual(attrs.view(self.paths,s)['identity_values']['side'],'右侧')
+        self.assertEqual(attrs.view(self.paths,s)['identity_values']['end_station'],'K10+120')
+        again=self.show(**self.scope)
+        self.assertEqual(again['groups'][0]['rows'][0]['state'],'attached')
+        with self.assertRaises(ValueError):
+            form.handle(self.paths,{**body,'actor':'另一个人'})
+        with self.assertRaises(ValueError):
+            form.handle(self.paths,{**body,'operation_id':'other'})
+        self.assertEqual(len(attrs.adopted_evidence(self.paths,s)),1)
+
+    def test_second_source_identical_changed_new_kept_and_invalidated_assessment(self):
+        s=self.start()
+        original,=attrs.adopted_evidence(self.paths,s)
+        view=self.show(self.make('two',{SITE:[fact('slope_height_m','约2800','cm',quote='about 2800 cm'),
+                                             fact('slope_length_m',120,'m',page=2)]}))
+        group,=view['groups']
+        self.assertEqual(group['slope_id'],s)
+        self.assertEqual([r['state'] for r in group['rows']],['same','new'])
+        self.assertEqual(group['rows'][0]['old_source'][0]['page'],1)
+        receipt=self.commit(view)['slopes'][0]
+        self.assertEqual((receipt['added'],receipt['supported'],receipt['replaced']),(1,1,0))
+        self.assertEqual(attrs.validate_frozen(self.paths,original),[])
+        rows=attrs.view(self.paths,s)['adopted_records']
+        old=next(r for r in rows if r['field_code']=='slope_height_m')
+        self.assertEqual(old['raw_value'],'约28')
+        self.assertEqual(len(old['supporting_sources']),1)
+        self.assertEqual(old['supporting_sources'][0]['document'],'two.pdf')
+        self.assertEqual(len(attrs.adopted_evidence(self.paths,s)),2)
+        view=self.show(self.make('three',{SITE:[fact('slope_height_m','28','m',page=2)]}))
+        group,=view['groups']
+        changed,kept=group['rows']
+        self.assertEqual((changed['state'],kept['state']),('conflict','kept'))
+        self.assertEqual(len(changed['old_source']),2)
+        self.assertFalse(self.body(view)['groups'])
+        self.commit(view,[{'id':group['id'],'accept':[changed['id']]}])
+        self.assertTrue(attrs.validate_frozen(self.paths,original))
+        rows=attrs.view(self.paths,s)['adopted_records']
+        new=next(r for r in rows if r['field_code']=='slope_height_m')
+        self.assertEqual(len(rows),2)
+        self.assertEqual((old['record_id'],new['source']['document']),(new['record_id'],'three.pdf'))
+        self.assertEqual(new['source']['physical_page'],2)
+        self.assertEqual(new['changes'][0]['changes']['raw_value'],{'before':'约28','after':'28'})
+        self.assertNotIn('supporting_sources',new)
+        self.assertEqual(new['changes'][0]['changes']['source']['before']['document'],'source.pdf')
+        self.assertTrue(all(not r['issues'] for r in rows))
+
+    def test_multiple_documents_for_same_location_create_one_slope_with_exact_citations(self):
+        d1=self.make('a')
+        d2=self.make('b',{SITE:[fact('slope_height_m','约28.000','m',quote='28.000 m',page=2)]})
+        view=self.show(d1,d2)
+        self.assertEqual(len(view['groups']),1)
+        self.assertEqual(len(view['groups'][0]['rows'][0]['source']),2)
+        s=self.commit(view)['slopes'][0]['id']
+        self.assertEqual(len(lib.catalog(self.paths)['slopes']),1)
+        row,=attrs.view(self.paths,s)['records']
+        self.assertEqual(row['supporting_sources'][0]['physical_page'],2)
+        self.assertNotEqual(row['supporting_sources'][0]['source_record_id'],row['source']['source_record_id'])
+        self.assertEqual(len(attrs.adopted_evidence(self.paths,s)),1)
+        viewed=self.show(**self.scope,document_id='b')
+        self.assertEqual([d['name'] for d in viewed['documents']],['b.pdf'])
+
+    def test_symbol_and_duration_change_meaning_even_in_the_same_scenario(self):
+        rows=[fact('stability.factor',val,'1',role='computed',item_key='one',
+                   condition=condition, scenario='storm',symbol=symbol)
+              for val,condition,symbol in [('1.09','storm','Fs'),('1.19','storm','K'),('1.07','storm 24h','Fs')]]
+        view=self.show(self.make('storm',{SITE:rows}))
+        self.assertEqual([r['state'] for r in view['groups'][0]['rows']],['new']*3)
+        result=self.commit(view)
+        self.assertEqual(len(attrs.adopted_evidence(self.paths,result['slopes'][0]['id'])),3)
+        self.assertEqual(lib.catalog(self.paths)['snapshots'][0]['adopted_fields'],3)
+
+    def test_scope_children_and_multiple_values(self):
+        rows=[fact('body.height_m',8,'m',child='W1',item_key='W1'),
+              fact('body.height_m',10,'m',child='W2',item_key='W2'),
+              fact('slope_height_m',24,'m'),fact('slope_height_m',26,'m'),
+              fact('stability.factor','1.18','1',child='W1',item_key='W1',role='computed',
+                   scenario='natural',condition='natural',symbol='Fs'),
+              fact('stability.factor','1.05','1',child='W1',item_key='W1',role='computed',
+                   scenario='saturated',condition='saturated',symbol='Fs'),
+              fact('stability.requirement','1.15','1',child='W1',item_key='W1',role='requirement',
+                   scenario='natural',condition='natural',symbol='Fst')]
+        view=self.show(self.make('survey',{SITE:rows}))
+        g,=view['groups']
+        self.assertEqual(len(g['rows']),6,g['gaps'])
+        conflict,=[r for r in g['rows'] if r['state']=='conflict']
+        a,b=conflict['choices']
+        with self.assertRaises(ValueError):
+            self.commit(view,[{'id':g['id'],'accept':[a['id'],b['id']]}])
+        self.assertEqual(lib.catalog(self.paths)['slopes'],[])
+        body=self.body(view)
+        body['groups'][0]['accept'].append(b['id'])
+        s=form.handle(self.paths,body)['slopes'][0]['id']
+        entries=attrs.adopted_evidence(self.paths,s)
+        self.assertEqual([v['value'] for v in entries if v['field_code']=='slope_height_m'],[26])
+        self.assertEqual({v['item_key'] for v in entries if v['field_code']=='body.height_m'},{'W1','W2'})
+        self.assertEqual({(v['fact_scope']['scenario']['code'],v['fact_scope']['role'],v['value'])
+                          for v in entries if v['field_code'].startswith('stability.')},
+                         {('natural','computed','1.18'),('saturated','computed','1.05'),('natural','requirement','1.15')})
+
+    def test_explicit_parent_path_preserves_local_plane_numbers_and_calculation_owners(self):
+        def dossier(filename, north):
+            rows = [fact('slope_height_m',28,'m')]
+            for name, height, degree, result in [('north',north,35,'1.12'),('south',19,44,'1.26')]:
+                rows.extend([fact('slope_height_m',height,'m',child=name,kind='segment'),
+                             fact('plane.direction_deg',degree,'°',child='face-'+name,kind='plane',
+                                  item_key='L1',quote=str(degree)),
+                             fact('stability.factor',result,'1',child='table-'+name,kind='calculation',
+                                  item_key='natural',role='computed',condition='natural',scenario='natural')])
+            doc = self.make(filename,{SITE:rows})
+            for obj in doc['objects']:
+                if obj['type'] not in ('plane','calculation'):
+                    continue
+                side = obj['name'].split('-')[-1]
+                parent = obj['parent_object']+'_'+side
+                obj.update(parent_object=parent,name='L1' if obj['type']=='plane' else 'calculation')
+                for f in doc['facts']:
+                    if f['object']==obj['id']:
+                        f['parent_object']=parent
+            return doc
+
+        preview = self.show(dossier('first',14))
+        g, = preview['groups']
+        self.assertEqual(len(g['rows']),7,g['gaps'])
+        self.assertTrue(all(r['state']=='new' for r in g['rows']))
+        sid = self.commit(preview)['slopes'][0]['id']
+        adopted = attrs.view(self.paths,sid)['adopted_records']
+        factors = [r for r in adopted if r['field_code']=='stability.factor']
+        self.assertEqual({r['fact_scope']['subject']['part_raw'] for r in factors},{'north','south'})
+        self.assertEqual(len({r['position_key'] for r in factors}),2)
+        view = self.show(dossier('second',15))
+        rows = view['groups'][0]['rows']
+        self.assertEqual(sum(r['state']=='same' for r in rows),6)
+        changed, = [r for r in rows if r['state']=='conflict']
+        self.assertEqual((changed['part'],changed['old'],changed['value']),('north','14 m','15 m'))
+        self.commit(view)
+        again = attrs.view(self.paths,sid)['adopted_records']
+        self.assertEqual(sum(bool(r.get('supporting_sources')) for r in again),6)
+        self.assertEqual(len(again),7)
+
+    def test_bad_original_or_forged_input_never_partially_adopts(self):
+        d=self.make('bad',{SITE:[fact('slope_height_m',12,'m',quote='Height 12 m')],
+                           NEXT:[fact('slope_length_m',50,'m',quote='80 m'),
+                                 fact('not.a.field','X'), fact('@gap','gap',gap_reason='not defined'),
+                                 fact('body.height_m',3,'m'),fact('slope_height_m',6,'m',unit_bad=True,printed='none'),
+                                 fact('@source','method')]})
+        view=self.show(d)
+        byname={g['name']:g for g in view['groups']}
+        self.assertEqual(view['source_count'],1)
+        self.assertEqual(len(byname[NEXT]['gaps']),5)
+        self.assertFalse(byname[NEXT]['rows'])
+        original=self.body(view)
+        for change in ({'confirmed':1},{'actor':''},{'operation_id':''},{'source':{}},
+                       {'groups':[{**original['groups'][0],'value':11}]},
+                       {'groups':[{'id':byname[NEXT]['id'],'accept':original['groups'][0]['accept']}]}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                form.handle(self.paths,{**original,**change})
+        self.assertFalse(lib.catalog(self.paths)['slopes'])
+        filename=lib.source_file(self.paths,d['source_sha256'])
+        filename.write_bytes(b'corrupt synthetic archive')
+        with self.assertRaises(ValueError):
+            form.handle(self.paths,original)
+        self.assertFalse(lib.catalog(self.paths)['slopes'])
+        self.assertEqual(lib.file_hash(self.paths.raw_dir/'bad.pdf'),d['source_sha256'])
+
+    def test_failed_write_unwinds_all_slope_identities_receipts_and_adoptions(self):
+        view=self.show(self.make('multi',{SITE:[fact('slope_length_m',3,'m')],NEXT:[fact('slope_height_m',7,'m')]}))
+        original=self.body(view)
+        prior=attrs.attribute_journal.save
+        count=[]
+        def fail(*a,**opts):
+            count.append(1)
+            if len(count)==2:
+                raise OSError('disk full')
+            return prior(*a,**opts)
+        with patch.object(attrs.attribute_journal,'save',side_effect=fail), self.assertRaisesRegex(OSError,'disk full'):
+            form.handle(self.paths,original)
+        with lib.database(self.paths) as db:
+            for name in ('slopes','attribute_records','attribute_changes','history','confirmations'):
+                self.assertEqual(db.execute('SELECT count(*) FROM '+name).fetchone()[0],0)
+        self.assertEqual(len(form.handle(self.paths,original)['slopes']),2)
+
+    def test_scope_recheck_and_no_field_inference_from_labels(self):
+        s=self.start()
+        identity.update(self.paths,{'slope_id':s,'revision':1,'name':'重新核实的边坡',
+            'attributes':{'route_code':'G313','side':'左侧','start_station_m':10000,'end_station_m':10120},
+            'actor':'复查员','reason':'位置变化','confirmed':True})
+        self.assertFalse(attrs.adopted_evidence(self.paths,s))
+        g=self.show(**self.scope)['groups'][0]
+        self.assertTrue(g['problem'])
+        target={g['id']:{'slope_id':s,'reason':'按原件和实际工点再次明确范围'}}
+        ready=self.show(**self.scope,targets=target)
+        g=ready['groups'][0]
+        self.assertFalse(g['problem'])
+        row=g['rows'][0]
+        self.assertEqual(row['state'],'conflict')
+        self.commit(ready,[{'id':g['id'],'accept':[row['id']]}])
+        self.assertEqual(len(attrs.adopted_evidence(self.paths,s)),1)
+        unknown=self.make('no-code',{NEXT:[fact('',5,'m',field='坡高')]})
+        gap=self.show(unknown)['groups'][0]
+        self.assertFalse(gap['rows'])
+        self.assertEqual(len(gap['gaps']),1)
+
+    def test_inconsistent_parent_and_children_stop_together_different_stages_are_independent(self):
+        values=[fact('cracks.exists',False,quote='no cracks',stage='current'),
+                fact('cracks.items.offset_mm',2,'mm',item_key='A',child='a',stage='current')]
+        data=self.show(self.make('contradiction',{SITE:values}))
+        with self.assertRaisesRegex(ValueError,'矛盾'):
+            self.commit(data)
+        self.assertFalse(lib.catalog(self.paths)['slopes'])
+        values[1]['stage']='historical'
+        other=self.show(self.make('historical',{SITE:values}))
+        self.assertEqual(self.commit(other)['slopes'][0]['added'],2)
+
+    def test_matching_uses_side_and_interval_not_name_and_explicit_selection_is_versioned(self):
+        s=self.start()
+        second=self.show(self.make('near',{SITE.replace('120','130'):[fact('slope_length_m',130,'m')]}))
+        g,=second['groups']
+        self.assertTrue(g['problem'])
+        self.assertEqual({o['id'] for o in g['targets']},{s,'@new'})
+        with self.assertRaises(ValueError):
+            self.commit(second,[{'id':g['id'],'accept':[g['rows'][0]['id']]}])
+        confirmed=self.show(**self.scope,targets={g['id']:{'slope_id':s,'reason':'实际核对范围一致'}})
+        self.assertEqual(self.commit(confirmed)['slopes'][0]['id'],s)
+        opposite=self.show(self.make('opposite',{SITE.replace('右侧','左侧'):[fact('slope_length_m',120,'m')]}))
+        self.assertFalse(opposite['groups'][0]['slope_id'])
+        self.assertNotEqual(self.commit(opposite)['slopes'][0]['id'],s)
+
+    def test_concurrent_reviewers_and_stale_manual_change(self):
+        v=self.show(self.make())
+        def concurrent(i):
+            try:
+                return self.commit(v)['slopes'][0]['id']
+            except (attrs.AttributeConflict,identity.IdentityConflict):
+                return 'stale'
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            result=list(pool.map(concurrent,range(2)))
+        self.assertEqual(result.count('stale'),1)
+        s=next(s for s in result if s!='stale')
+        second=self.show(self.make('second',{SITE:[fact('slope_length_m',120,'m')]}))
+        current=attrs.view(self.paths,s)
+        old=current['adopted_records'][0]
+        attrs.save_adopted(self.paths,{'confirmed':True,'actor':'编辑员','reason':'复查','version':current['version'],
+            'slope_id':s,'field_code':'slope_height_m','raw_value':'26','unit':'m',
+            'fact_scope':old['fact_scope'],'record_id':old['record_id'],'record_revision':1,
+            'source':{'kind':'manual','basis':'核对现场备注'}})
+        with self.assertRaises(attrs.AttributeConflict):
+            self.commit(second)
+        current=attrs.view(self.paths,s)
+        row,=current['records']
+        self.assertEqual(row['source']['kind'],'manual')
+        self.assertNotIn('source_hash',row['source'])
+        self.assertEqual(row['changes'][0]['changes']['source']['before']['document'],'source.pdf')
+
+    def test_unowned_guide_and_control_point_cannot_become_a_slope_location(self):
+        d=self.make('control',{SITE:[fact('start_coordinate.x_or_longitude',110,'°',
+                            child='pt',kind='control_point',quote='110')]})
+        view=self.show(d)
+        self.assertFalse(view['groups'][0]['rows'])
+        self.assertIn('控制点',view['groups'][0]['gaps'][0]['reason'])
+        guide=self.make('guide',{SITE:[fact('@source','method'),fact('slope_height_m',15,'m')]})
+        guide['objects'][0]['type']='guide'
+        data=self.show(guide)
+        self.assertEqual((len(data['groups']),len(data['gaps']),data['source_count']),(0,1,1))
+        self.assertFalse(lib.catalog(self.paths)['slopes'])

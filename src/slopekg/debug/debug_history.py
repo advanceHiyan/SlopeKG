@@ -243,14 +243,11 @@ def seal_record(paths, record_id, *, run, extra=None):
         source_sha256=run['documents'][0]['source_sha256'], processing_status=run.get('processing_status'), **(extra or {}))
 
 
-def save_snapshot(paths, *, route, run_id, document, label, expected_candidate_revision=None):
+def save_snapshot(paths, *, route, run_id, document, label):
     meta = create_record(paths, label=label, route=route, mode='snapshot')
     record_id = meta['id']
     try:
         run, _ = capture_snapshot(paths, record_id, route=route, run_id=run_id, document=document)
-        if (expected_candidate_revision is not None
-                and run.get('candidate_review', {}).get('revision', 0) != expected_candidate_revision):
-            raise ValueError('候选核对版本在交接期间变化，未发布混合版本快照；请刷新后重试')
         seal_record(paths, record_id, run=run)
         return update_record(paths, record_id, status='completed', progress=100, finished_at=now(), message='完整快照已保存')
     except Exception as exc:

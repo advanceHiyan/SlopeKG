@@ -1,4 +1,4 @@
-"""Manual record persistence, overlays and audit history; schema and validation are separate."""
+"""Manual screening rules and their audit history."""
 from __future__ import annotations
 
 from copy import deepcopy
@@ -8,107 +8,12 @@ import uuid
 from typing import Any
 
 from ..config import PATHS, DemoPaths
-from .dossier_recognition import overlay as apply_recognition_values, records as recognition_records
 from ..core.storage import read_json, read_jsonl, write_json, write_jsonl
-from .manual_contract import (
-    MANUAL_FIELD_SPECS,
-    FIELD_SPECS,
-    DYNAMIC_FIELDS,
-    RULE_FIELD_SPECS,
-    RULE_FIELDS,
-    RULE_OPERATORS,
-    manual_schema,
-)
-from .manual_validation import (
-    normalize_field_value,
-    normalize_rule_value,
-    clean_text,
-    human_condition_text,
-    normalize_observation_date,
-    normalize_manual_rule,
-    normalize_slope_input,
-)
+from .manual_contract import manual_schema
+from .manual_validation import normalize_manual_rule
 
 
 _WRITE_LOCK = threading.Lock()
-
-
-def slope_override_record(slope_id: str, paths: DemoPaths = PATHS) -> dict[str, Any]:
-    payload = read_json(paths.slope_overrides_json, {"records": {}})
-    return deepcopy(payload.get("records", {}).get(slope_id, {"slope_id": slope_id, "fields": {}}))
-
-
-def save_slope_override(slope_id: str, body: dict[str, Any], paths: DemoPaths = PATHS) -> dict[str, Any]:
-    normalized, observed_at, note = normalize_slope_input(body)
-    now = datetime.now().isoformat(timespec="seconds")
-    record = {
-        "slope_id": slope_id,
-        "fields": normalized,
-        "observed_at": observed_at or None,
-        "note": note or None,
-        "source_type": "manual_verified_input",
-        "updated_at": now,
-    }
-    with _WRITE_LOCK:
-        payload = read_json(paths.slope_overrides_json, {"schema_version": "1.0", "records": {}})
-        payload.setdefault("records", {})[slope_id] = record
-        payload["updated_at"] = now
-        write_json(paths.slope_overrides_json, payload)
-        append_audit(paths, "slope_override_saved", slope_id, {"fields": sorted(normalized), "observed_at": observed_at or None})
-    return record
-
-
-def delete_slope_override(slope_id: str, paths: DemoPaths = PATHS) -> bool:
-    with _WRITE_LOCK:
-        payload = read_json(paths.slope_overrides_json, {"schema_version": "1.0", "records": {}})
-        existed = slope_id in payload.get("records", {})
-        payload.setdefault("records", {}).pop(slope_id, None)
-        payload["updated_at"] = datetime.now().isoformat(timespec="seconds")
-        write_json(paths.slope_overrides_json, payload)
-        if existed:
-            append_audit(paths, "slope_override_deleted", slope_id, {})
-    return existed
-
-
-def exclude_deleted_slopes(graph, paths):
-    from .deletion import blocked_ids, _references
-    deleted=blocked_ids(paths,'slope')
-    if not deleted:return graph
-    return {k:[r for r in v if not _references(r,deleted)] if isinstance(v,list) else v for k,v in graph.items()}
-
-
-def apply_slope_overrides(graph: dict[str, Any], paths: DemoPaths = PATHS) -> dict[str, Any]:
-    result = deepcopy(exclude_deleted_slopes(graph,paths))
-    records = read_json(paths.slope_overrides_json, {"records": {}}).get("records", {})
-    reviewed = recognition_records(paths)
-    applied = 0
-    for node in result.get("nodes", []):
-        if node.get("type") != "Slope":
-            continue
-        slope_id = node["id"]
-        if slope_id in reviewed:
-            apply_recognition_values(node.setdefault("props", {}), reviewed[slope_id])
-        record = records.get(slope_id)
-        if record is None:
-            continue
-        applied += 1
-        values = deepcopy(record.get("fields", {}))
-        props = node.setdefault("props", {})
-        props.update(values)
-        if "slope_height_m" in values:
-            props["slope_height_min_m"] = values["slope_height_m"]
-            props["slope_height_max_m"] = values["slope_height_m"]
-            props["slope_height_raw"] = f"{values['slope_height_m']:g}m"
-        if "slope_gradient_deg" in values:
-            props["slope_gradient_min_deg"] = values["slope_gradient_deg"]
-            props["slope_gradient_max_deg"] = values["slope_gradient_deg"]
-            props["slope_gradient_raw"] = f"{values['slope_gradient_deg']:g}°"
-        props["manual_override"] = {
-            "fields": sorted(values), "observed_at": record.get("observed_at"),
-            "updated_at": record.get("updated_at"), "source_type": record.get("source_type"),
-        }
-    result.setdefault("meta", {})["manual_override_count"] = applied
-    return result
 
 
 def merged_rule_library(base: dict[str, Any], paths: DemoPaths = PATHS) -> dict[str, Any]:

@@ -61,9 +61,10 @@ test('failed zero-result task puts truthful recovery before collapsed technical 
   retry.click();await tick();assert.equal(p.requests.length,0);
 });
 
-test('failed task reports retained facts as pending review',async t=>{
+test('failed task reports retained content without offering unverified values',async t=>{
   const p=await page(t,{facts:7});
-  assert.match(p.doc.querySelector('[data-task-recovery]').textContent,/7 条.*待.*核对/);
+  assert.match(p.doc.querySelector('[data-task-recovery]').textContent,/7 条.*完整性.*核对/);
+  assert.equal(p.doc.querySelector('#nextLibrary').hidden,true);
   assert.match(p.doc.querySelector('[data-task-recovery]').textContent,/重新读取全部/);
 });
 

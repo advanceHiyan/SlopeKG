@@ -7,6 +7,7 @@ from unittest.mock import patch
 import fitz
 
 from slopekg.library import slope_library as lib
+from slopekg.library.attribute_contract import contract
 from slopekg.DSHscan.gateway import dump
 from slopekg.DSHscan.pipeline import validate_outputs
 from slopekg.pipeline import DemoPipeline
@@ -26,7 +27,7 @@ class SlopeLibraryTests(unittest.TestCase):
         return {'recognizer': route, 'run_id': run_id, 'processing_status': 'completed', 'documents': [{
             'id': 'd1', 'path': str(path), 'source_sha256': lib.file_hash(path),
             'objects': [{'id': 'o1', 'document_id': 'd1', 'name': '测试边坡', 'type': '边坡'}],
-            'facts': [{'id': 'f1', 'document_id': 'd1', 'object': 'o1', 'field': '坡高', 'value': 10,
+            'facts': [{'id': 'f1', 'document_id': 'd1', 'object': 'o1', 'field': '坡高', 'field_code': 'slope_height_m', 'value': 10,
                        'unit': 'm', 'role': 'observed', 'status': 'ok',
                        'evidence': {'physical_page': 1, 'quote': 'height 10 m', 'locator': 'body'}}]}]}
 
@@ -44,11 +45,13 @@ class SlopeLibraryTests(unittest.TestCase):
         self.assertEqual(len(catalog['snapshots']), 1)
         slope=self.confirm_first()
         d=lib.detail(self.paths,slope_id=slope['id'])
-        self.assertEqual(d['sources'][0]['versions'][0]['object']['facts'][0]['admission'], 'candidate')
+        self.assertEqual(d['sources'][0]['snapshot']['object']['facts'][0]['admission'], 'candidate')
         run['run_id']='run-2';run['documents'][0]['facts'][0]['value']=11
         lib.ingest(self.paths,run)
         self.assertEqual(len(lib.catalog(self.paths)['slopes']),1)
-        self.assertEqual(len(lib.detail(self.paths,slope_id=slope['id'])['sources'][0]['versions']),2)
+        current = lib.detail(self.paths,slope_id=slope['id'])['sources'][0]
+        self.assertEqual(current['snapshot'], d['sources'][0]['snapshot'])
+        self.assertEqual(len(lib.catalog(self.paths)['unassigned']), 1)
 
     def test_cross_document_identity_requires_confirmation_and_keeps_history(self):
         lib.ingest(self.paths,self.run_data())
@@ -76,7 +79,7 @@ class SlopeLibraryTests(unittest.TestCase):
         doc['facts'][0]['evidence']['document_id']='foreign'
         doc['facts'][0]['evidence']['physical_page']=2
         lib.ingest(self.paths,run);source=lib.catalog(self.paths)['unassigned'][0]
-        fact=lib.detail(self.paths,binding_id=source['id'])['sources'][0]['versions'][0]['object']['facts'][0]
+        fact=lib.detail(self.paths,binding_id=source['id'])['sources'][0]['snapshot']['object']['facts'][0]
         self.assertEqual(fact['admission'],'withheld');self.assertEqual(len(fact['issues']),2)
 
     def test_document_visual_and_knowledge_objects_are_adapted(self):
@@ -128,7 +131,7 @@ class SlopeLibraryTests(unittest.TestCase):
         pipeline=DemoPipeline(self.paths)
         with patch.object(pipeline,'_recognize',side_effect=lambda *a, **k: deepcopy(run)):
             self.assertEqual(pipeline.run(recognizer='agent')['slope_library']['status'],'not_stored')
-            self.assertFalse((self.paths.output_dir/'slope-library/library.sqlite3').exists())
+            self.assertFalse(lib.database_path(self.paths).exists())
             self.assertNotIn('slope_library',pipeline.run(recognizer='agent',prepare_only=True))
 
     def test_basic_recognition_does_not_execute_or_overwrite_risk_assessment(self):
@@ -140,12 +143,18 @@ class SlopeLibraryTests(unittest.TestCase):
             result=DemoPipeline(self.paths).run(ocr_pages=0)
         self.assertEqual(result['assessment_status'],'not_requested')
         self.assertEqual(result['slope_library']['status'],'not_stored')
+        receipt = lib.ingest_saved(self.paths, {'route':'basic','run':'live'})
+        self.assertEqual(receipt['status'], 'stored', receipt.get('errors'))
+        self.assertEqual(len(receipt['snapshots']), 1)
+        self.assertEqual(lib.ingest_saved(self.paths, {'route':'basic','run':'live'}), receipt)
         self.assertIn('keep',risk.read_text(encoding='utf-8'))
 
     def test_new_agent_delivery_needs_no_assessment_and_accepts_archived_only_page(self):
         workspace=Path(self.temp.name)/'workspace'
         manifest={'workflow':'recognition_to_library','documents':[{'document_id':'d','selected_physical_pages':[1],
             'files':[{'path':'inputs/p1.png','kind':'source_page_image','physical_page':1}]}]}
+        dump(workspace/'attribute-contract.json', contract(self.paths))
+        manifest['attribute_contract_sha256'] = lib.file_hash(workspace/'attribute-contract.json')
         dump(workspace/'outputs/objects.json',{'objects':[]})
         (workspace/'outputs/facts.jsonl').write_text('',encoding='utf-8')
         (workspace/'outputs/report.md').write_text('Images archived',encoding='utf-8')

@@ -3,69 +3,32 @@
 <head>
   <meta charset="utf-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
-  <title>边坡评估工作台 · SlopeKG</title>
+  <title>专业研判 · SlopeKG</title>
   <link rel="stylesheet" href="./pages.css?v=20261102-nav3"/>
   <link rel="stylesheet" href="./navigation.css?v=20261109-workbench"/>
-  <link rel="stylesheet" href="./slope-assessment.css?v=20261110-history"/>
-  <link rel="stylesheet" href="./assessment-hybrid.css?v=20261213-evidence"/>
+  <link rel="stylesheet" href="./assessment-hybrid.css?v=20261214-adopted"/>
   <link rel="stylesheet" href="./slope-attributes.css?v=20261202"/>
 </head>
 <body class="portal-body">
   <header class="site-header"></header>
-  <main class="page-main slope-workbench">
+  <main class="page-main assessment-page">
     <div class="page-heading">
       <div>
         <h1>专业研判</h1>
 
       </div>
-      <div class="workbench-actions">
-        <details class="workbench-more"><summary class="button secondary">相关操作</summary><div class="workbench-actions"><a class="button ghost" id="wsIngest" href="./pdf-ingestion.html">上传或识别 PDF</a>
-        <a class="button ghost" href="./risk.html?legacy=1">历次评估与 P1—P4 筛查</a>
-        <small id="wsRuleVersion"></small><a class="button ghost" href="./overview.html#export">导出离线成果</a></div></details>
-      </div>
-    </div><details class="local-records" data-record-kinds="assessment,assessment_run"><summary>管理评估记录</summary><div data-record-list role="region" aria-label="评估记录">正在读取…</div></details>
-    <section id="hybridAssessment" class="assessment-app" aria-label="资料与规则研判"><p role="status">正在读取规则与资料… <a href="">重新加载</a></p></section>
-    <details id="wsLegacy" class="assessment-legacy"><summary>既有国标评估与历史</summary>
-    <div id="wsTestBanner" class="notice" hidden>模拟验收工作区。本页的资料、评估和人工复核仅用于本次测试。</div>
-    <div id="wsNotice" class="notice workbench-notice" role="status" aria-live="polite" hidden></div>
-    <div id="wsSourceHint" class="notice info" hidden></div>
-    <div class="workbench-layout">
-      <aside class="card workbench-sidebar" aria-label="查找边坡">
-        <div class="workbench-bar">
-          <h2>边坡档案</h2>
-          <button type="button" id="wsNewSlope" class="button small secondary" data-action="new-slope">新建边坡</button>
-        </div>
-        <label for="wsSlopeSearch">搜索边坡</label>
-        <input id="wsSlopeSearch" type="search" placeholder="输入名称、编号或位置"/>
-        <label for="wsSlopeSelect">评估对象</label>
-        <select id="wsSlopeSelect" disabled><option value="">正在读取档案…</option></select>
-        <p id="wsSlopeCount" class="workbench-muted"></p>
-      </aside>
-      <div id="wsDossier" class="workbench-stack">
-        <section class="card detail-empty">正在读取边坡和资料…</section>
+      <div class="assessment-links">
+        <details class="assessment-more"><summary class="button secondary">相关操作</summary><div class="assessment-links"><a class="button ghost" href="./pdf-ingestion.html">上传或识别 PDF</a>
+        <a class="button ghost" href="./risk.html?legacy=1">独立国标试验与 P1—P4 筛查</a>
+        <a class="button ghost" href="./overview.html#export">导出离线成果</a></div></details>
       </div>
     </div>
-    </details>
-  </main>
-  <dialog id="wsDialog" class="workbench-dialog" aria-labelledby="wsDialogTitle">
-    <form id="wsActionForm">
-      <header class="workbench-bar">
-        <h2 id="wsDialogTitle"></h2>
-        <button type="button" class="button small ghost" data-action="close-dialog">取消</button>
-      </header>
-      <div id="wsDialogBody" class="workbench-form"></div>
-      <p id="wsDialogError" class="notice error" role="alert" hidden></p>
-      <footer class="workbench-actions">
-        <button type="button" class="button ghost" data-action="refresh-case" id="wsDialogRefresh" hidden>刷新当前案例</button>
-        <button type="submit" class="button" id="wsDialogSubmit">保存</button>
-      </footer>
-    </form>
-  </dialog>
+    <details class="local-records" data-record-kinds="assessment,assessment_run"><summary>管理评估记录</summary><div data-record-list role="region" aria-label="评估记录">正在读取…</div></details>
+    <section id="hybridAssessment" class="assessment-app" aria-label="资料与规则研判"><p role="status">正在读取规则与资料… <a href="">重新加载</a></p></section>
   <script src="./navigation.js?v=20261212-field"></script>
   <script src="./api.js?v=20261028"></script>
-  <script src="./slope-assessment.js?v=20261110-history"></script>
   <script src="./rule-reading.js?v=20261203-rules"></script>
   <script src="./evidence-scope.js?v=20261202"></script>
-<script src="./assessment-hybrid.js?v=20261213-evidence"></script>
+<script src="./assessment-hybrid.js?v=20261214-adopted"></script>
 <script src="./deletion.js?v=20261213"></script><script src="./record-actions.js?v=20261213"></script></body>
 </html>

@@ -7,7 +7,7 @@ const {locationOf, matches, answer, excerpts, reviewState} = require('../../web/
 const read = file => readFileSync(path.resolve(__dirname,'../../web',file),'utf8');
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
-const slope = {id:'s1',name:'左侧边坡',identity_status:'confirmed',identity:{revision:2,attributes:{
+const slope = {id:'s1',name:'左侧边坡',identity:{revision:2,attributes:{
   route_code:'G209',start_station_m:2388976,end_station_m:2389036,side:'左侧'}}};
 const row = {source_hash:'abc',page:7,quote:'雨季期间有崩塌',field:'变形破坏现象',label:'边坡',
   source_kind:'document_excerpt',identity_ready:true,admissible:true};
@@ -62,7 +62,7 @@ async function page(t, query, request, cases=[], options={}) {
   w.eval(read('navigation.js'));
   w.eval(read('api.js'));
   w.SlopeKGApi.requestJson=async (u, opts) => {
-    if (u==='/api/slope-library') return {slopes:options.slopes || [slope,{id:'s2',name:'未确认',identity_status:'pending'}]};
+    if (u==='/api/slope-library') return {slopes:options.slopes || [slope,{id:'s2',name:'无桩号边坡'}]};
     if (u.includes('hybrid-history')) return {cases};
     return request(u,opts);
   };
@@ -83,11 +83,14 @@ test('field header keeps feedback and settings available outside the professiona
   assert.ok(header.querySelector('.app-tools .app-settings[aria-label="设置"][title="设置"][href="./settings.html"] svg[aria-hidden=true]'));
 });
 
-test('home lists only confirmed slopes, preserves the query and refuses stale deep links',async t=>{
+test('home lists unlocated archives, preserves the query and refuses stale deep links',async t=>{
+  const home=await page(t,'');
+  assert.equal(home('count').textContent,'2 处');
+  assert.match(home('places').textContent,/无桩号边坡/);
   const $=await page(t,'?q=G209');
   assert.equal($('count').textContent,'1 处');
   assert.match($('places').querySelector('a').href,/q=G209&slope_id=s1/);
-  const old=await page(t,'?slope_id=s2');
+  const old=await page(t,'?slope_id=deleted');
   assert.match(old('lookup').textContent,/找不到/);
   assert.ok(old('detail').hidden);
 });

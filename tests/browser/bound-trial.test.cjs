@@ -26,7 +26,7 @@ function page(t, path, {custom = () => undefined, draft} = {}) {
     {runScripts: 'outside-only', url:'http://demo.test/web/' + path, virtualConsole: vc});
   t.after(() => { window.close(); assert.deepEqual(errors, []); });
   window.HTMLElement.prototype.scrollIntoView = () => {};
-  if (draft) window.sessionStorage.setItem('slopekg.assessment.draft.v1:s:new', JSON.stringify(draft));
+  if (draft) window.sessionStorage.setItem('slopekg.assessment.draft.v2:s:new', JSON.stringify(draft));
   window.fetch = async (url, options = {}) => {
     const target = new URL(url,window.location.href);
     const op = target.pathname.split('/').at(-1);
@@ -135,7 +135,7 @@ test('过期回执或错误版本均不能展示为试算结果', async t => {
   assert.equal(find('#haTrialResult').textContent,'');
 });
 
-test('专家页仅针对指定边坡预选可用建议，允许撤销，核对状态不得自动确认', async t => {
+test('专家页按当前边坡预选可用建议，允许撤销，核对状态不得自动确认', async t => {
   const {find,set,requests,window} = page(t,'slope-assessment.html?slope_id=s&suggest=1');
   await until(()=>find('.ha-suggestions') && !find('#haSlope').disabled);
   assert.equal(find('[value=e1]').checked,true);
@@ -158,8 +158,8 @@ test('专家页仅针对指定边坡预选可用建议，允许撤销，核对�
   await until(()=>find('[data-slope-id=t]'));
   assert.ok(find('.ha-guided'));
   assert.ok(find('.ha-suggestions'));
-  assert.equal(find('[name=haEvidence]:checked'),null);
-  assert.equal(find('[name=haRule]:checked'),null);
+  assert.equal(find('[name=haEvidence]:checked')?.value,'e1');
+  assert.equal(find('[name=haRule]:checked')?.value,'r1');
   assert.ok(requests.every(r=>!r.body));
 });
 

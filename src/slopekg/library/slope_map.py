@@ -1,8 +1,11 @@
 """Read only confirmed, adopted endpoint coordinates for the slope map."""
 from collections import defaultdict
+from decimal import Decimal
 import re
 
 from . import slope_attributes as attrs, slope_library as lib
+from .quantities import number
+from .source_groups import slope_kind
 
 
 _PARTS = ('x_or_longitude', 'y_or_latitude', 'crs')
@@ -18,16 +21,41 @@ def _coordinate(part, raw, unit):
         if not unit and re.fullmatch(r'GCJ[ -]?02', code):
             return 'GCJ02'
         return None
-    if unit.lower() not in ('', '度', '°', 'deg', 'degree', 'degrees', '十进制度'):
+    try:
+        value = number({'units': ['°']}, raw, unit)
+    except ValueError:
         return None
-    # The dictionary allows projected X/Y too. Never infer a CRS, parse a
-    # prefix of a range, or silently swap axes to make an invalid value fit.
-    if isinstance(raw, str) and re.fullmatch(r'[+-]?[0-9]+(?:\.[0-9]+)?', raw.strip()):
-        raw = float(raw)
+    if set(value) != {'value', 'unit'} or value['unit'] != '°':
+        return None
+    coordinate = Decimal(value['value'])
     limit = 180 if part == 'x_or_longitude' else 90
-    if type(raw) in (int, float) and -limit <= raw <= limit:
-        return raw
-    return None
+    return float(coordinate) if coordinate.is_finite() and -limit <= coordinate <= limit else None
+
+
+_CONTROL = re.compile(r'控制点|水准点|导线点|监测点|测量基点|测站|(?:control|survey|monitoring)[ _-]?point', re.I)
+
+
+def _is_endpoint(record, objects):
+    """A source binding can describe a child such as a survey monument."""
+    source = record['source']
+    subject = record['fact_scope'].get('subject') or {}
+    candidate = record.get('candidate_reference') or {}
+    scope = [subject.get('part_raw'), record.get('item_key'), candidate.get('raw_field')]
+    if any(_CONTROL.search(str(value or '')) for value in scope):
+        return False
+    if source['kind'] in {'manual','field_observation'}:
+        basis = source.get('basis') if source['kind']=='manual' else source.get('original_description')
+        return bool(basis) and not _CONTROL.search(basis)
+    if source['kind'] != 'document_excerpt' or not source.get('source_record_id'):
+        return False
+    obj = (objects or {}).get(source['binding_id'])
+    if not obj or _CONTROL.search(obj['label']) or _CONTROL.search(str(obj['kind'])):
+        return False
+    if slope_kind(obj['kind']) and not obj.get('context_only'):
+        return True
+    kind = _FIELDS[record['field_code']][0]
+    return obj['kind'] in ({'起点', '边坡起点', 'start_point', 'slope_start'} if kind == 'start'
+                           else {'终点', '止点', '边坡终点', 'end_point', 'slope_end'})
 
 
 def _origin(record):
@@ -36,11 +64,11 @@ def _origin(record):
         # Quotes for the individual cells may differ on the same table page.
         pages = sorted({r['physical_page'] for r in source['references']})
         source = [source['source_hash'], source['binding_id'], source['binding_revision'],
-                  source['snapshot_id'], pages]
+                  source['snapshot_id'], source['source_record_id'], pages]
     return lib.digest([source, record['item_key'], record['fact_scope']])
 
 
-def _endpoint(kind, records):
+def _endpoint(kind, records, objects):
     if not records:
         return None, 'missing'
     if any(not r['admissible'] for r in records):
@@ -48,6 +76,8 @@ def _endpoint(kind, records):
     groups = defaultdict(set)
     values = {}
     for record in records:
+        if not _is_endpoint(record, objects):
+            return None, 'unsupported'
         part = _FIELDS[record['field_code']][1]
         value = _coordinate(part, record['raw_value'], record['unit'].strip())
         if value is None:
@@ -65,10 +95,10 @@ def _endpoint(kind, records):
     return {'kind': kind, 'lng': lng, 'lat': lat, 'crs': crs}, ''
 
 
-def _points(records):
+def _points(records, *, objects=None):
     points, reasons = [], set()
     for kind in ('start', 'end'):
-        point, reason = _endpoint(kind, [r for r in records if _FIELDS[r['field_code']][0] == kind])
+        point, reason = _endpoint(kind, [r for r in records if _FIELDS[r['field_code']][0] == kind], objects)
         if point:
             points.append(point)
         reasons.add(reason)
@@ -83,22 +113,20 @@ def catalog(paths):
         db.execute('BEGIN')
         inputs = None
         rows = db.execute('''
-            SELECT s.id, COALESCE(p.revision, 0) AS revision, EXISTS (
+            SELECT s.id, s.revision, EXISTS (
                 SELECT 1 FROM attribute_records v WHERE v.slope_id=s.id
-                AND json_extract(v.payload, '$.field_code') IN (?,?,?,?,?,?)
+                AND v.status='adopted' AND v.field_code IN (?,?,?,?,?,?)
             ) AS has_coordinates
-            FROM slopes s LEFT JOIN slope_identity_profiles p ON p.slope_id=s.id
-            WHERE s.identity_status='confirmed' ORDER BY s.id''', tuple(_FIELDS)).fetchall()
+            FROM slopes s ORDER BY s.id''', tuple(_FIELDS)).fetchall()
         for row in rows:
             points, reason = [], 'missing'
             if row['has_coordinates']:
                 inputs = inputs or lib.DetailInputs(db, paths)
                 detail = lib.detail(paths, slope_id=row['id'], db=db, inputs=inputs, compact=True)
-                versions, reviews = attrs._stored(db, row['id'])
-                coordinates = [v for v in versions if v['field_code'] in _FIELDS]
-                view = attrs._view(paths, detail, coordinates, reviews, inputs.compiled, checks)
-                points, reason = _points(view['adopted_records'])
+                records = attrs._stored(db, row['id'])
+                coordinates = [v for v in records if v['field_code'] in _FIELDS]
+                view = attrs._view(paths, detail, coordinates, inputs.compiled, checks)
+                objects = {s['id']: s['snapshot']['object'] for s in detail['sources']}
+                points, reason = _points(view['adopted_records'], objects=objects)
             slopes.append({'id': row['id'], 'revision': row['revision'], 'points': points, 'reason': reason})
-        # DetailInputs may seed legacy graph entries. Map reads must never persist them.
-        db.rollback()
     return {'slopes': slopes}

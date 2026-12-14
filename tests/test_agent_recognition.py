@@ -248,8 +248,11 @@ class AgentContracts(unittest.TestCase):
     def fixture(self,root):
         manifest={'documents':[{'document_id':'d','selected_physical_pages':[2],
             'files':[{'path':'inputs/p2.png','kind':'source_page_image','physical_page':2}]}]}
-        objects={'objects':[{'id':'o','document_id':'d','parent_object':'','relations':[]}]}
+        from tests.support import write_form_contract
+        write_form_contract(root,manifest)
+        objects={'objects':[{'id':'o','type':'slope','document_id':'d','parent_object':'','relations':[]}]}
         fact={'id':'f','document_id':'d','object':'o','parent_object':'','field':'height','value':2,'unit':'m',
+            'field_code':'slope_height_m','item_key':'','scope':'','time':'',
             'condition':'','role':'design','evidence':{'physical_page':2,'quote':'2m','locator':'table'},'status':'ok','uncertainty':''}
         dump(root/'outputs/objects.json',objects)
         (root/'outputs/facts.jsonl').write_text(json.dumps(fact)+'\n',encoding='utf-8')

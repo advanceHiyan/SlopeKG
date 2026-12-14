@@ -67,148 +67,6 @@ function setupStandaloneExport() {
   });
 }
 
-const slopeState = { slopes: [], reports: new Map(), manualSchema: null, selected: null, detailRequest: 0 };
-const operationalSlopeFields = new Set([
-  "overall_slope_deformation_severity", "deformation_observation", "groundwater", "rainfall",
-  "protection_condition", "maintenance", "exposure",
-]);
-const dossierGroups = [
-  ["static", "静态资料", "位置、几何、地质和已有稳定性分析。"],
-  ["operational", "近期与业务数据", "含近期巡检、地下水、降雨、设施现状、养护及暴露后果。资料时效按实际记录核对。"],
-];
-
-function slopeFieldGroups(report) {
-  const groups = { static: [], operational: [], other: [] };
-  for (const item of report?.fields || []) {
-    if (item.code === "risk_rules") continue;
-    if (["risk_required", "scenario_required"].includes(item.requirement)) {
-      groups[operationalSlopeFields.has(item.code) ? "operational" : "static"].push(item);
-    } else groups.other.push(item);
-  }
-  return groups;
-}
-
-function slopeFieldCount(items) {
-  return items.length ? `${items.filter(item => item.status === "available").length}/${items.length}` : "—";
-}
-
-function slopeDisplayName(slope) {
-  return slope.label || slope.props?.source_alias || slope.props?.slope_id || "未命名边坡";
-}
-
-async function slopesPage() {
-  const [slopes, completeness, manualSchema] = await Promise.all([
-    api.getJson("/api/slopes", { rows: [] }),
-    api.getJson("/api/completeness", { reports: [] }),
-    api.getJson("/api/manual/schema").catch(() => null),
-  ]);
-  slopeState.slopes = slopes.rows || [];
-  slopeState.reports = new Map((completeness.reports || []).map(report => [report.slope_id, report]));
-  slopeState.manualSchema = manualSchema;
-  document.querySelector("#slopeSearch").addEventListener("input", renderSlopeRows);
-  document.querySelector("#slopeDataFilter").addEventListener("change", renderSlopeRows);
-  renderSlopeRows();
-  const query = new URLSearchParams(window.location.search);
-  document.querySelector("#dossierRecognitionHint").hidden = !query.get("recognition_run");
-  const slopeId = query.get("slope_id");
-  if (slopeState.slopes.some(slope => slope.id === slopeId)) await loadSlopeDetail(slopeId);
-}
-
-function renderSlopeRows() {
-  const q = document.querySelector("#slopeSearch").value.trim().toLowerCase();
-  const filter = document.querySelector("#slopeDataFilter").value;
-  const body = document.querySelector("#slopeRows");
-  body.innerHTML = slopeState.slopes.map((slope) => {
-    const props = slope.props || {};
-    const groups = slopeFieldGroups(slopeState.reports.get(slope.id));
-    const matches = `${slope.label} ${JSON.stringify(props)}`.toLowerCase().includes(q);
-    if (!matches || (filter !== "all" && !groups[filter]?.some(item => item.status !== "available"))) return "";
-    return `<tr data-slope-id="${api.escapeHtml(slope.id)}" class="${slopeState.selected === slope.id ? "selected" : ""}">
-      <td><button class="slope-name" type="button">${api.escapeHtml(slopeDisplayName(slope))}</button>
-        ${props.slope_id ? `<small>系统编号 ${api.escapeHtml(props.slope_id)}</small>` : ""}</td>
-      <td>${props.slope_length_m == null ? "缺失" : `${api.escapeHtml(props.slope_length_m)} m`}</td><td>${slopeFieldCount(groups.static)}</td><td>${slopeFieldCount(groups.operational)}</td></tr>`;
-  }).join("") || `<tr><td colspan="4">没有匹配的边坡。</td></tr>`;
-  body.querySelectorAll("tr[data-slope-id]").forEach((row) => row.addEventListener("click", () => loadSlopeDetail(row.dataset.slopeId)));
-}
-
-async function loadSlopeDetail(slopeId) {
-  slopeState.selected = slopeId;
-  const request = ++slopeState.detailRequest;
-  document.querySelectorAll("tr[data-slope-id]").forEach((row) => row.classList.toggle("selected", row.dataset.slopeId === slopeId));
-  const detail = document.querySelector("#slopeDetail");
-  detail.textContent = "加载中…";
-  try {
-    const payload = await api.getJson(`/api/slopes/${encodeURIComponent(slopeId)}`);
-    if (request === slopeState.detailRequest) renderSlopeDetail(detail, payload);
-  } catch (error) {
-    if (request === slopeState.detailRequest) detail.textContent = `档案读取失败。重新选择该边坡可重试。${error.message}`;
-  }
-}
-
-function renderSlopeDetail(detail, payload, savedMessage = "") {
-  const slope = payload.slope;
-  const props = slope.props || {};
-  const groups = slopeFieldGroups(payload.completeness);
-  const manualFields = new Set(slopeState.manualSchema?.slope_fields?.map(spec => spec.code));
-  const manualCode = { stability: "stability_factor", exposure: "consequence_level" };
-  const fieldGrid = items => `<div class="field-grid">${items.map(item => {
-    const action = item.status === "available" ? "" : manualFields.has(manualCode[item.code] || item.code)
-      ? "可在上方人工录入" : "需从来源资料或业务数据补齐";
-    const label = item.status === "interface_reserved" ? "暂无可用记录" : api.statusLabel(item.status);
-    const value = ({ slope_height_m: props.slope_height_raw, slope_gradient_deg: props.slope_gradient_raw })[item.code] || item.value;
-    return `<div class="field-item"><strong>${api.escapeHtml(item.label_zh)}</strong>${badge(item.status, label)}
-      ${action ? `<br/><small>${action}</small>` : value != null ? `<br/><small>${api.escapeHtml(typeof value === "object" ? JSON.stringify(value) : value)}</small>` : ""}</div>`;
-  }).join("")}</div>`;
-  const relatedCounts = (payload.related_nodes || []).reduce((acc, node) => { acc[node.type] = (acc[node.type] || 0) + 1; return acc; }, {});
-  const parameterNames = {unit_weight: "重度", cohesion: "黏聚力", friction_angle: "内摩擦角"};
-  const parameterTables = (payload.related_nodes || []).filter(node => node.type === "MaterialParameterSet").map(node => {
-    const p = node.props || {};
-    return `<details class="detail-block"><summary>${api.escapeHtml(p.source_file || "计算参数")} · 第${api.escapeHtml(p.source_page)}页</summary><p>历史报告取值，非实时测量；适用断面与工况需核验。</p><div class="table-wrap"><table class="data-table"><thead><tr><th>材料</th><th>状态</th><th>参数</th><th>数值</th></tr></thead><tbody>${(p.parameters || []).map(v => `<tr><td>${api.escapeHtml(v.material)}</td><td>${api.escapeHtml(v.condition)}</td><td>${api.escapeHtml(parameterNames[v.parameter] || v.parameter)}</td><td>${api.escapeHtml(v.value)} ${api.escapeHtml(v.unit)}</td></tr>`).join("")}</tbody></table></div></details>`;
-  }).join("");
-  detail.className = "";
-  detail.innerHTML = `<h3>${api.escapeHtml(slopeDisplayName(slope))}</h3>
-    ${props.slope_id ? `<p><small>系统编号 ${api.escapeHtml(props.slope_id)}</small></p>` : ""}
-    <p>${badge(props.entity_resolution_status)} ${badge(props.review_status)}</p>
-    <div class="action-row"><button type="button" class="button secondary manual-edit-toggle">人工录入</button>
-      <a class="button ghost" href="./slope-assessment.html?slope_id=${encodeURIComponent(slope.id)}">本边坡的资料、评估与历史</a></div>
-    <p>可录入表单支持的字段。近期观测须填写日期。坐标、岩性、地层需从来源资料入库。</p>
-    ${savedMessage ? `<p role="status">${api.escapeHtml(savedMessage)}</p>` : ""}
-    <div class="manual-editor" hidden></div>
-    <section class="detail-block" data-dossier-recognition>
-      <h3>已关联的识别资料</h3>
-      <button type="button" class="button secondary small" disabled>关联识别资料</button>
-      <p role="status" aria-live="polite"></p><div class="dossier-linked-sources"></div>
-    </section>
-    <div class="detail-list">
-      <div class="detail-row"><small>原资料名称</small>${api.escapeHtml(props.source_alias || "缺失")}</div>
-      <div class="detail-row"><small>边坡端点坐标</small>${api.escapeHtml(JSON.stringify(props.start_coordinate || "未确定"))}<br/>${api.escapeHtml(JSON.stringify(props.end_coordinate || "未确定"))}</div>
-      ${props.control_points?.length ? `<div class="detail-row"><small>测量控制点（非边坡端点）</small>${api.escapeHtml(JSON.stringify(props.control_points.map(p => ({point_no:p.point_no,x:p.x,y:p.y,z:p.z}))))}</div>` : ""}
-      <div class="detail-row"><small>几何</small>坡高：${api.escapeHtml(props.slope_height_raw || "缺失")}；坡度：${api.escapeHtml(props.slope_gradient_raw || "缺失")}；长度：${api.escapeHtml(props.slope_length_m ?? "缺失")} m</div>
-      <div class="detail-row"><small>关联节点</small>${api.escapeHtml(Object.entries(relatedCounts).map(([k,v]) => `${k}:${v}`).join(" / ") || "无")}</div>
-    </div>
-    ${parameterTables ? `<h3 style="margin-top:18px">已提取的材料计算参数</h3>${parameterTables}` : ""}
-    ${(props.source_disagreements || []).length ? `<h3>来源分歧待核</h3><p>保留不同取值及出处。当前字段值尚未据此裁决；须先核对是否同一对象、范围和工况。</p>${props.source_disagreements.map(issue => `<details class="detail-block"><summary>${api.escapeHtml(issue.field)}</summary>${issue.alternatives.map(option => `<p>原文候选：${api.escapeHtml(JSON.stringify(option.value))}；来源：${api.escapeHtml(option.sources.map(source => `第${source.page ?? "?"}页（${source.source_file || "来源待核"}）`).join("；"))}</p>`).join("")}</details>`).join("")}` : ""}
-    ${dossierGroups.map(([key, title, description]) => `<details class="detail-block" open><summary>${title} · 已有 ${slopeFieldCount(groups[key])}</summary>
-      <p>${description}</p>${groups[key].length ? fieldGrid(groups[key]) : "<p>检查项暂不可读。</p>"}</details>`).join("")}
-    ${groups.other.length ? `<details class="detail-block"><summary>其他档案字段</summary>${fieldGrid(groups.other)}</details>` : ""}
-    <p style="margin-top:16px"><a href="./graph.html?slope_id=${encodeURIComponent(slope.id)}">在关系图谱中查看</a></p>`;
-  const editor = detail.querySelector(".manual-editor");
-  async function refresh(message, anchor) {
-    const refreshed = await api.getJson(`/api/slopes/${encodeURIComponent(slope.id)}`);
-    slopeState.slopes = slopeState.slopes.map(row => row.id === slope.id ? refreshed.slope : row);
-    slopeState.reports.set(slope.id, refreshed.completeness);
-    renderSlopeRows();
-    if (detail.contains(editor)) {
-      renderSlopeDetail(detail, refreshed, message);
-      detail.querySelector(anchor)?.focus({ preventScroll: true });
-    }
-  }
-  window.SlopeKGManual.mountSlopeEditor(detail, { slope_id: slope.id }, slopeState.manualSchema, result =>
-    refresh(result.status === "saved" ? "已保存人工记录，档案已更新。" : "已撤销人工值，档案已更新。", ".manual-edit-toggle"));
-  window.SlopeKGDossierRecognition.mount(detail.querySelector("[data-dossier-recognition]"), slope, slopeDisplayName(slope),
-    message => refresh(message, "[data-dossier-recognition] button"));
-}
-
 async function dataStatusPage() {
   const [completeness, interfaces, evaluation, status] = await Promise.all([
     api.getJson("/api/completeness", { summary: {}, reports: [] }),
@@ -275,9 +133,8 @@ function evaluationLabel(code) {
 
 async function riskPage() {
   setupRiskExport();
-  const [payload, manualSchema, validation] = await Promise.all([
+  const [payload, validation] = await Promise.all([
     api.getJson("/api/risk/screening", { summary: {}, assessments: [], boundary: {} }),
-    api.getJson("/api/manual/schema").catch(() => null),
     api.getJson("/api/risk/evaluation", { status: "requires_independent_expert_gold_set", evaluated: 0, metrics: null }),
   ]);
   const rows = payload.assessments || [];
@@ -370,8 +227,7 @@ async function riskPage() {
     const calculation = row.stability_calculation_readiness || {};
     target.className = "card risk-detail";
     target.innerHTML = `
-      <div class="card-title-row manual-detail-heading"><div><h2>${api.escapeHtml(row.slope_label)}</h2><p class="section-subtitle">${api.escapeHtml(row.business_id || "")}</p><span class="priority-badge ${row.screening_priority_code.toLowerCase()}">${api.escapeHtml(row.screening_priority_code)} ${api.escapeHtml(row.screening_priority)}</span></div><div class="detail-actions"><button class="button secondary small manual-edit-toggle" type="button" aria-expanded="false">人工录入</button></div></div>
-      <div class="manual-editor" hidden><div class="loading">正在读取人工补录数据…</div></div>
+      <div class="card-title-row screening-heading"><div><h2>${api.escapeHtml(row.slope_label)}</h2><p class="section-subtitle">${api.escapeHtml(row.business_id || "")}</p><span class="priority-badge ${row.screening_priority_code.toLowerCase()}">${api.escapeHtml(row.screening_priority_code)} ${api.escapeHtml(row.screening_priority)}</span></div></div>
       <div class="notice">${row.formal_risk_level ? `正式风险等级：${api.escapeHtml(row.formal_risk_level)}` : `正式风险等级：暂无法确定。${row.provisional_risk_matrix_level ? `参考矩阵为“${api.escapeHtml(row.provisional_risk_matrix_level)}”，但尚未通过发布门槛。` : "当前只给出分项关注和人工复核优先级。"}`}</div>
       ${basisWarning}
       ${conflicts}
@@ -398,16 +254,8 @@ async function riskPage() {
       <div class="detail-block"><h3>建议动作</h3><ol class="action-list">${(row.recommended_action || []).map((item) => `<li>${api.escapeHtml(item)}</li>`).join("")}</ol></div>
       <details class="detail-block risk-gap-details"><summary>查看全部${allGaps.length}项缺失数据及采集方法</summary><p class="section-subtitle">已按预计作用排序；制度项不替代现场数据。</p><div class="risk-gap-list">${gaps || "<p>未列出。</p>"}</div></details>
       <div class="detail-block"><h3>结论边界</h3><ul class="boundary-list">${(row.limitations || []).map((item) => `<li>${api.escapeHtml(item)}</li>`).join("")}</ul></div>`;
-    window.SlopeKGManual.mountSlopeEditor(target, row, manualSchema, () => refreshRisk(row.slope_id));
   }
 
-  async function refreshRisk(editedId) {
-    const next = await api.getJson("/api/risk/screening");
-    rows.splice(0, rows.length, ...(next.assessments || []));
-    renderRiskMetrics(next);
-    renderRows();
-    if (selectedId === editedId) renderDetail(rows.find(row => row.slope_id === selectedId));
-  }
 
   const canDo = (payload.boundary?.can_do || []).map((item) => `<li>${api.escapeHtml(item)}</li>`).join("");
   const cannotDo = (payload.boundary?.cannot_do || []).map((item) => `<li>${api.escapeHtml(item)}</li>`).join("");
@@ -454,14 +302,23 @@ function setupRiskExport() {
 (async () => {
   try {
     if (page === "dashboard") await dashboard();
-    if (page === "slopes") await slopesPage();
+    if (page === "slopes") {
+      const archive = new URL("./slope-library.html", location.href);
+      const query = new URLSearchParams(location.search);
+      const id = query.get("slope_id");
+      if (id) archive.searchParams.set("slope_id", id);
+      if (id && query.get("hybrid_case")) archive.searchParams.set("hybrid_case", query.get("hybrid_case"));
+      if (window.SlopeKGNav?.returnTo) archive.searchParams.set("return_to", window.SlopeKGNav.returnTo);
+      if (["#attributes", "#identity"].includes(location.hash)) archive.hash = location.hash;
+      location.replace(archive.href);
+      return;
+    }
     if (page === "data-status") await dataStatusPage();
     if (page === "risk") await riskPage();
     const initialStatus = await api.getJson("/api/status", {});
     let version = `${initialStatus.updated_at || ""}|${initialStatus.publication_stage || ""}|${initialStatus.graph?.nodes || ""}`;
     setInterval(async () => {
       if (document.hidden) return;
-      if (document.querySelector('.manual-editor:not([hidden]) .manual-slope-form')) return;
       const latest = await api.getJson("/api/status", {});
       const next = `${latest.updated_at || ""}|${latest.publication_stage || ""}|${latest.graph?.nodes || ""}`;
       if (version && next !== version) window.location.reload();

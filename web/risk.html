@@ -13,7 +13,7 @@
       <a class="site-brand" href="./index.html">SlopeKG<small>公路边坡风险知识图谱</small></a>
       <nav class="site-nav"><a class="nav-debug" href="./recognition-debug.html">识别调试</a>
         <a href="./index.html">总览</a><a href="./pdf-ingestion.html">智能识别</a>
-        <a href="./slopes.html">边坡档案</a><a href="./graph.html">关系图谱</a>
+        <a href="./slope-library.html">边坡档案</a><a href="./graph.html">关系图谱</a>
         <a href="./rules.html">规则库</a><a href="./data-status.html">数据与接口</a>
         <a class="active" href="./risk.html">风险研判</a>
       </nav>
@@ -40,7 +40,7 @@
     </section>
     <section id="assessmentWorkspace" hidden></section>
     <details class="legacy-screening" style="margin-top:24px">
-      <summary>查看辅助筛查与人工复核排序（P1—P4）</summary>
+      <summary>历史图谱 · 辅助筛查与人工复核排序（P1—P4）</summary>
     <section class="card export-card" style="margin-bottom:16px">
       <div>
         <h2>导出风险研判离线版</h2>
@@ -53,7 +53,7 @@
         <a id="riskExportDownloadLink" class="export-download" hidden>下载已生成文件</a>
       </div>
     </section>
-    <div class="notice">P1–P4 表示人工复核顺序，不是高、中、低风险。选择边坡后可直接补录缺失数据，保存后会重新计算完整度和复核顺序；人工值独立保存，不会被下一次PDF解析覆盖。</div>
+    <div class="notice">以下结果来自历史图谱，仅供查阅。P1–P4 表示人工复核顺序。当前档案请在<a href="./slope-library.html">边坡资料库</a>查看和修改。</div>
     <section id="riskMetrics" class="grid metrics-grid risk-metrics"><div class="loading">加载中…</div></section>
     <section id="riskValidation" class="notice">正在读取独立验证状态…</section>
     <section class="risk-layout">
@@ -82,8 +82,7 @@
     </details>
   </main>
   <script src="./navigation.js?v=20261109-ui1"></script><script src="./api.js?v=20261020-1"></script>
-  <script src="./manual-entry.js?v=20261020-1"></script>
-  <script src="./portal.js?v=20261020-1"></script>
+  <script src="./portal.js?v=20261214-library"></script>
   <script src="./standard-assessment.js?v=20261213-targets"></script>
 </body>
 </html>

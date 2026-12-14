@@ -14,6 +14,7 @@ import json
 
 from . import document_prompts as prompts
 from .document_settings import DocumentSettings, VERSION
+from .document_cells import project
 from .document_contract import reconstruct, zone_plan, extract_claims, reconcile, consolidate
 from ..models.model_client import ModelError, content_hash
 from ..core.pipeline_lock import pipeline_run_guard
@@ -87,12 +88,13 @@ def extraction_batches(groups,blocks,settings,links=(),attribute_dictionary=None
 
 
 class DocumentPipeline:
-    def __init__(self,model,output_dir,*,settings=None,review_model=None,progress_callback=None,project_root=None):
-        self.project_root=project_root
+    def __init__(self,model,output_dir,*,settings=None,review_model=None,progress_callback=None,paths=None):
+        self.project_root=paths.root if paths else None
         self.model=model;self.review_model=review_model or model;self.output_dir=Path(output_dir).resolve()
         self.settings=settings or DocumentSettings();self.progress_callback=progress_callback
         from ..library.attribute_contract import recognition_contract, recognition_prompt
-        self.attribute_contract = recognition_contract()
+        from ..config import DemoPaths
+        self.attribute_contract = recognition_contract(paths or DemoPaths(output_dir=self.output_dir.parent))
         self.attribute_dictionary = {k: self.attribute_contract[k] for k in ('version', 'dictionary_version', 'fingerprint')}
         self.attribute_dictionary['instructions'] = recognition_prompt(self.attribute_contract)
         self.runtime=VisualRuntime(model,self.review_model,self.output_dir,self.settings,version=VERSION,
@@ -103,12 +105,8 @@ class DocumentPipeline:
 
     def _save(self,result):
         from ..recognition.recognition_scope import IMAGE_POLICY
-        from ..library.attribute_contract import recognition_metadata
         result['image_policy'] = IMAGE_POLICY
         result['attribute_contract'] = {k: self.attribute_contract[k] for k in ('version', 'dictionary_version', 'fingerprint')}
-        for document in result['documents']:
-            for fact in document['claims'] + document['facts']:
-                fact.update(recognition_metadata(fact, self.attribute_contract))
         result['receipts']=list(self.runtime.receipts)
         result['environment_variables_used']=sorted({v for r in result['receipts'] for v in r.get('environment_variables_used',[])})
         docs=result['documents'];facts=[f for d in docs for f in d['facts']]
@@ -116,8 +114,11 @@ class DocumentPipeline:
             'archived_sheet_pages':sum(len(d['coverage']['archived_sheet_pages']) for d in docs),
             'blocks':sum(len(d['blocks']) for d in docs),'groups':sum(len(d['groups']) for d in docs),
             'claims':sum(len(d['claims']) for d in docs),'facts':len(facts),
-            'source_aligned':sum(f['status']=='source_aligned' for f in facts),
-            'model_supported':sum(f['status']=='model_supported' for f in facts),
+            'source_aligned':sum(f.get('reading_status',f['status'])=='source_aligned' for f in facts),
+            'model_supported':sum(f.get('reading_status',f['status'])=='model_supported' for f in facts),
+            'form_candidates':sum(f['status']=='ok' for f in facts),
+            'source_only':sum(f['status']=='source' for f in facts),
+            'form_gaps':sum(f['status']=='gap' for f in facts),
             'pending':sum(f['status']=='pending' for f in facts),'rejected':sum(f['status']=='rejected' for f in facts),
             'calls':self.runtime.calls,'cache_hits':self.runtime.cache_hits,'peak_concurrency':self.runtime.peak_concurrency}
         write_json(self.output_dir/'run.json',result)
@@ -203,7 +204,7 @@ class DocumentPipeline:
                     numbers=sorted(set(numbers))
                     doc={'id':document.id,'path':str(source),'source_sha256':document.sha256,'source_page_count':len(document.pdf),
                         'selection':{'scope':'whole_document' if page_selections is None else 'selected_pages','selected_pages':numbers},
-                        'pages':[],'blocks':[],'groups':[],'claims':[],'facts':[],'relations':[],'stages':[],
+                        'pages':[],'blocks':[],'groups':[],'claims':[],'facts':[],'objects':[],'relations':[],'stages':[],
                         'errors':[],'unresolved':[],'status':'prepared' if prepare_only else 'running'}
                     if self.project_root is not None:
                         from ..library.source_catalog import register
@@ -222,7 +223,8 @@ class DocumentPipeline:
                         doc['archived_figures'].sort(key=lambda item: item['page'])
                         doc['coverage']['archived_figures'] = len(doc['archived_figures'])
                         # Retain all successfully emitted candidates even if a later stage failed.
-                        if doc['claims'] and not doc['facts']:doc['facts']=consolidate(doc['claims'], self.attribute_contract)
+                        doc['facts']=consolidate(doc['claims'], self.attribute_contract)
+                        project(doc,self.attribute_contract)
                     if document._hash()!=document.sha256:raise ValueError('Source changed during run')
                 finally:document.close()
                 self._save(result)
@@ -280,7 +282,12 @@ class DocumentPipeline:
         doc['zone_review_mode']='integrated_with_dossier_source_review'
         doc['groups']=proposed['groups'];doc['structure_links']=proposed['links'];doc['coverage'].update(proposed['coverage'])
         self._save(result)
-        planning=replace(self.settings,max_prompt_chars=max(12000,min(self.settings.dossier_chars,self.settings.max_prompt_chars)))
+        # Keep the source budget independent from the frozen form's size.
+        # Both the extraction and review still obey the full request ceiling.
+        overhead = len(prompts.SYSTEM)+len(prompts.EXTRACT)+len('\n输入：')+len(json.dumps(
+            {'attribute_dictionary':self.attribute_dictionary},ensure_ascii=False,separators=(',',':')))
+        planning=replace(self.settings,max_prompt_chars=min(self.settings.max_prompt_chars,
+                                                            self.settings.dossier_chars+overhead))
         batches=list(extraction_batches(doc['groups'],blocks,planning,doc['structure_links'],self.attribute_dictionary))
         doc['dossier_plan']={'batches':len(batches),'minimum_remaining_calls':2*len(batches)+1,
             'note':'Each extraction is followed by source review; actual review overflow is split with full context.'}
@@ -304,6 +311,7 @@ class DocumentPipeline:
         try:
             audit=self._ask(result,doc,'document_cross_audit',prompts.CROSS_AUDIT,ctx,[],lambda a:validate_audit(a,doc['facts']))
             doc['cross_group_audit']=audit
+            doc['unresolved'].extend({'stage':'cross_group_audit','reason':r} for r in audit['issues'])
             for flag in audit['flags']:
                 for c in doc['claims']:
                     if c['id'] in flag['claim_ids'] and c['status']!='rejected':
@@ -333,5 +341,6 @@ class DocumentPipeline:
         apply_review(claims,review)
         doc['claims'].extend(review['additions']);doc['dossier_reviews'].append(review)
         doc['unresolved'].extend(review.get('invalid_additions',[]))
+        doc['unresolved'].extend({'stage':'document_reconcile','reason':r} for r in review['issues'])
         doc['repair_queue'].extend({'stage':'reconstruction','request':r} for r in review['repair_requests'])
         doc['facts']=consolidate(doc['claims'], self.attribute_contract);self._save(result)

@@ -108,7 +108,7 @@ class DocumentFactIdentityTests(unittest.TestCase):
         self.assertEqual(row['value'], 'inspection pending')
 
     def collection_contract(self):
-        return compile_dictionary({'sections': [{'code': 'synthetic', 'fields': [
+        return compile_dictionary({'schema_version':'test','sections': [{'code': 'synthetic', 'fields': [
             {'code': 'height', 'data_type': 'number'},
             {'code': 'members', 'data_type': 'array<object>', 'item_fields': [
                 {'code': 'observation', 'data_type': 'string'}]},

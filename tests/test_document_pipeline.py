@@ -18,7 +18,7 @@ from slopekg.document_scan.document_settings import DocumentSettings
 from slopekg.visual_scan.visual_contract import ContractError
 from slopekg.pipeline import DemoPipeline
 from slopekg.server import SlopeKGHandler
-from slopekg.document_scan.document_workflow import repair_source_links, wire_claim
+from slopekg.document_scan.document_workflow import repair_source_links, wire_claim, audit_index, audit_rows
 from slopekg.models.model_client import ModelError
 from tests.support import workspace_paths
 
@@ -35,13 +35,35 @@ def group(key='g1',ids=None):
 
 def claim(**changes):
     return {'subject':'Pump A','kind':'fact','field':'flow','value':'12','unit':'L','unit_basis':'L',
-            'scope':'Pump A','time':'','condition':'','role':'observation','target':'','group_ids':['g1'],
+            'scope':'Pump A','time':'','condition':'','role':'observed','target':'','group_ids':['g1'],
             'evidence':[{'block_id':'p1_b1','quote':'Pump A flow 12 L'}],**changes}
 
 
 class DocumentContracts(unittest.TestCase):
+    def test_audit_columns_preserve_every_claim_and_its_distinct_typed_fields(self):
+        data = [claim(id=f'd_{i}',subject='编号 A1',subject_type='body',owner_group_id='g1',
+                      parent_subject='边坡 A',scope='剖面 一',field_code='stability.factor',item_key='A1',
+                      stage='current',symbol='Fs',mode='顺层',scenario='natural',condition='天然',
+                      value=value,parent_evidence=[{'block_id':'p1_title','quote':'边坡 A'}])
+                for i,value in enumerate([False,0,'0','1.020',1.02,'约 3～5 m',['甲','乙'],True])]
+        data.append(claim(id='other',value='不同对象',group_ids=['g2','g3']))
+        index = json.loads(json.dumps(audit_index(data,[group()],[]),ensure_ascii=False))
+        rows = audit_rows(index)
+        self.assertEqual(len(rows),len(data))
+        for row, original in zip(rows,data):
+            for key, value in original.items():
+                if key not in {'evidence','parent_evidence','unit_basis'}:
+                    self.assertIs(type(row[key]),type(value))
+                    self.assertEqual(row[key],value)
+            self.assertEqual(row['source_blocks'],['p1_b1'])
+            self.assertEqual(row['parent_blocks'],['p1_title'] if original.get('parent_subject') else [])
+        self.assertLess(len(json.dumps(index)),len(json.dumps(rows)))
+        index['claim_index'][-1].pop()
+        with self.assertRaisesRegex(ValueError,'列数不一致'):
+            audit_rows(index)
+
     def test_malformed_item_is_quarantined_without_losing_other_claims(self):
-        good=claim(kind='calculation',role='calculation')
+        good=claim(kind='calculation',role='computed')
         result=extract_claims({'claims':[good,claim(value='')]},[block()],[group()],'doc')
         self.assertEqual(len(result['claims']),1);self.assertEqual(len(result['invalid_claims']),1)
         self.assertEqual(result['claims'][0]['original_kind'],'calculation')
@@ -72,8 +94,8 @@ class DocumentContracts(unittest.TestCase):
         self.assertEqual(len(page['blocks']),3)
 
     def test_same_child_name_in_different_dossiers_does_not_merge(self):
-        a=extract_claims({'claims':[claim(subject='Section A',role='calculation')]},[block()],[group()],'doc')['claims'][0]
-        b=extract_claims({'claims':[claim(subject='Section A',role='calculation',group_ids=['g2'])]},[block()],[group('g2')],'doc')['claims'][0]
+        a=extract_claims({'claims':[claim(subject='Section A',role='computed')]},[block()],[group()],'doc')['claims'][0]
+        b=extract_claims({'claims':[claim(subject='Section A',role='computed',group_ids=['g2'])]},[block()],[group('g2')],'doc')['claims'][0]
         self.assertIn('parent_not_explicit',a['quality_issues'])
         self.assertEqual(len(consolidate([a,b])),2)
         self.assertNotIn('source_ids',wire_claim(a)['evidence'][0])
@@ -190,8 +212,8 @@ class DocumentContracts(unittest.TestCase):
                     answer={'reviews':[{'claim_id':c['id'],'verdict':self.verdict,'reason':'source check'} for c in ctx['claims']],
                             'additions':[],'issues':[]}
                 elif 'claim_index' in ctx:
-                    answer={'flags':[{'claim_ids':[c['id'] for c in ctx['claim_index']],'reason':'ownership issue'}] if self.flags else [],'issues':[]}
-                elif 'groups' in ctx:answer={'claims':[claim()],'unresolved':[]}
+                    answer={'flags':[{'claim_ids':[c['id'] for c in audit_rows(ctx)],'reason':'ownership issue'}] if self.flags else [],'issues':[]}
+                elif 'groups' in ctx:answer={'claims':[claim(field_code='@source',subject_type='document')],'unresolved':[]}
                 else:answer={'groups':[group()],'links':[],'issues':[]}
                 return answer,{'finish_reason':'stop','usage':{},'environment_variables_used':[]}
         with TemporaryDirectory() as tmp:

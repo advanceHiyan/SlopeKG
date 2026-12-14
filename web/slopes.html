@@ -1,13 +1,13 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1"/><title>边坡档案 - SlopeKG</title><link rel="stylesheet" href="./pages.css?v=20261110-dossier-review"/><link rel="stylesheet" href="./navigation.css?v=20261109-ui1"></head>
-<body class="portal-body" data-page="slopes"><header class="site-header"><div class="site-header-inner"><a class="site-brand" href="./index.html">SlopeKG<small>公路边坡风险知识图谱</small></a><nav class="site-nav"><a class="nav-debug" href="./recognition-debug.html">识别调试</a><a href="./index.html">总览</a><a href="./pdf-ingestion.html">智能识别</a><a class="active" href="./slopes.html">边坡档案</a><a href="./graph.html">关系图谱</a><a href="./rules.html">规则库</a><a href="./data-status.html">数据与接口</a><a href="./risk.html">风险研判</a></nav></div></header>
-<main class="page-main"><div class="page-heading"><div><h1>既有边坡字段档案</h1><p><a class="button secondary" href="./slope-library.html">打开边坡资料库</a></p></div></div>
-
-<p class="notice info" id="dossierRecognitionHint" hidden>请选择同一处边坡，再点「关联识别资料」。识别任务会预先选中。</p>
-<div class="filters"><input id="slopeSearch" type="search" placeholder="搜索桩号、编号、来源名称"/><select id="slopeDataFilter" aria-label="按资料缺项筛选"><option value="all">全部档案</option><option value="static">静态资料有缺项</option><option value="operational">近期与业务数据有缺项</option></select></div>
-<section class="grid two-col"><div class="card table-wrap"><table class="data-table"><thead><tr><th>边坡</th><th>长度</th><th>静态资料</th><th>近期与业务数据</th></tr></thead><tbody id="slopeRows"><tr><td colspan="4">加载中…</td></tr></tbody></table></div><aside class="card"><h2>档案详情</h2><div id="slopeDetail" class="detail-empty">选择一条边坡查看属性、关联数据和缺失项。</div></aside></section></main>
-<dialog class="dossier-review-dialog" id="dossierReviewDialog" aria-labelledby="dossierReviewTitle">
-  <form><h2 id="dossierReviewTitle"></h2><div class="dossier-review-content"></div><p role="alert"></p>
-    <div class="action-row"><button type="button" class="button ghost">取消</button><button type="submit" class="button"></button></div>
-  </form>
-</dialog>
-<script src="./navigation.js?v=20261109-ui1"></script><script src="./api.js?v=20260711-1"></script><script src="./manual-entry.js?v=20261212-archive"></script><script src="./dossier-recognition.js?v=20261212-archive"></script><script src="./portal.js?v=20261110-dossier"></script></body></html>
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>打开边坡资料库 · SlopeKG</title>
+</head>
+<body data-page="slopes">
+  <p><a href="./slope-library.html">打开边坡资料库</a></p>
+  <script src="./navigation.js"></script>
+  <script src="./portal.js?v=20261214-library"></script>
+</body>
+</html>

@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 from ..config import PATHS, DemoPaths
-from ..library.manual import apply_slope_overrides, merged_rule_library
+from ..library.manual import merged_rule_library
 from ..engineering.risk import build_risk_screening
 from ..engineering.risk_evaluation import evaluate_risk_screening
 from .schema import build_completeness
@@ -99,8 +99,8 @@ def empty_rule_library() -> dict[str, Any]:
 
 
 def current_graph(paths: DemoPaths = PATHS) -> dict[str, Any]:
-    base = read_json(paths.graph_json, {"nodes": [], "edges": [], "evidence": []})
-    return apply_slope_overrides(base, paths=paths)
+    """Return the independent generated graph without consulting the dossier store."""
+    return read_json(paths.graph_json, {"nodes": [], "edges": [], "evidence": []})
 
 
 def current_rule_library(paths: DemoPaths = PATHS) -> dict[str, Any]:
@@ -115,13 +115,6 @@ def current_rule_library(paths: DemoPaths = PATHS) -> dict[str, Any]:
 
 def current_completeness(paths: DemoPaths = PATHS) -> dict[str, Any]:
     return build_completeness(current_graph(paths))
-
-
-def find_slope(slope_id: str, paths: DemoPaths = PATHS) -> dict[str, Any] | None:
-    return next(
-        (row for row in current_graph(paths).get("nodes", []) if row.get("id") == slope_id and row.get("type") == "Slope"),
-        None,
-    )
 
 
 def current_risk_screening(paths: DemoPaths = PATHS) -> dict[str, Any]:

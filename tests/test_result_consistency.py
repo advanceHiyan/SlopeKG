@@ -10,7 +10,6 @@ import unittest
 from unittest.mock import patch
 
 from slopekg.graph.exporter import export_standalone_html, export_risk_standalone_html
-from slopekg.library.manual import save_slope_override
 from slopekg.pipeline import (
     DemoPipeline,
     graph_matches_documents,
@@ -40,13 +39,14 @@ class ResultConsistencyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             export_standalone_html(self.paths.output_dir / "deep.html", paths=self.paths, graph_mode="deep")
 
-    def test_basic_export_uses_basic_metadata_and_latest_manual_values(self):
-        write_json(self.paths.basic_graph_json, sample_graph())
+    def test_basic_export_uses_basic_metadata_and_generated_values(self):
+        graph = sample_graph()
+        graph['nodes'][0]['props']['slope_height_m'] = 42
+        write_json(self.paths.basic_graph_json, graph)
         write_json(self.paths.basic_state_json, {"parse_mode": "basic"})
         write_json(self.paths.state_json, {"parse_mode": "deep"})
         write_json(self.paths.output_dir / "evaluation.basic.json", {"mode": "basic"})
         write_json(self.paths.evaluation_json, {"mode": "deep"})
-        save_slope_override("s1", {"fields": {"slope_height_m": 42}}, self.paths)
         file = self.paths.output_dir / "basic.html"
         export_standalone_html(file, paths=self.paths, graph_mode="basic")
         payload = self.payload(file)
@@ -55,11 +55,10 @@ class ResultConsistencyTests(unittest.TestCase):
         self.assertEqual(payload["graph"]["nodes"][0]["props"]["slope_height_m"], 42)
         self.assertTrue(payload["completeness"].get("reports"))
 
-    def test_risk_export_reflects_manual_edits_and_does_not_reuse_stale_scores(self):
+    def test_risk_export_uses_graph_and_does_not_reuse_stale_scores(self):
         write_json(self.paths.graph_json, sample_graph())
         write_json(self.paths.output_dir / "risk" / "screening.json", {"assessments": [], "summary": {}})
         write_json(self.paths.output_dir / "risk" / "evaluation.json", {"metrics": {"accuracy": 1.0}})
-        save_slope_override("s1", {"fields": {"slope_height_m": 42}}, self.paths)
         file = self.paths.output_dir / "risk.html"
         export_risk_standalone_html(file, paths=self.paths)
         payload = self.payload(file, risk=True)

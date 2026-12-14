@@ -70,14 +70,6 @@ a { color: inherit; }
   cursor: pointer;
 }
 .slope-name:hover { text-decoration: underline; }
-.dossier-review-dialog { width: min(900px, calc(100% - 24px)); max-height: 90vh; overflow: auto; border: 1px solid var(--line); border-radius: 12px; padding: 20px; color: var(--ink); }
-.dossier-review-dialog::backdrop { background: #13242d70; }
-.dossier-review-content { display: grid; gap: 10px; }
-.dossier-review-content > label { display: block; }
-.dossier-review-content > label > :is(select, textarea, input:not([type=checkbox])) { display: block; width: 100%; }
-.dossier-review-dialog [role=alert] { color: var(--danger); }
-.dossier-review-dialog td { min-width: 80px; }
-.dossier-review-dialog td:last-child { min-width: 180px; }
 .badge { display: inline-flex; border: 1px solid var(--line); padding: 2px 7px; border-radius: 999px; background: #fff; color: var(--muted); font-size: 11px; white-space: nowrap; }
 .badge.available, .badge.implemented, .badge.approved, .badge.ready_for_rule_engine { color: var(--accent); border-color: #9dd0c8; background: #edf9f6; }
 .badge.missing, .badge.not_ready, .badge.reserved_blocked { color: var(--danger); border-color: #e5aeb6; background: var(--danger-soft); }
@@ -203,7 +195,6 @@ a { color: inherit; }
 .risk-metric.p4 { border-top-color: #87939a; }
 .risk-detail .card-title-row { margin-bottom: 14px; }
 .detail-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
-.manual-editor { margin: 18px 0; border: 1px solid #b8d7d1; border-radius: 12px; padding: 18px; background: #f8fbfa; }
 .manual-editor-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
 .manual-editor-head h3 { margin: 0 0 5px; }
 .manual-editor-head p { margin: 0 0 12px; color: var(--muted); font-size: 12px; line-height: 1.5; }
@@ -235,9 +226,8 @@ a { color: inherit; }
 .manual-condition-row label { display: grid; gap: 5px; color: var(--muted); font-size: 12px; min-width: 0; }
 .manual-condition-row .remove-condition { align-self: end; }
 .manual-error { color: var(--danger); font-size: 13px; line-height: 1.6; }
-.manual-detail-heading { align-items: flex-start; }
-.manual-detail-heading .detail-actions { flex-shrink: 0; }
-.manual-detail-heading .priority-badge { display: inline-flex; margin-top: 10px; }
+.screening-heading { align-items: flex-start; }
+.screening-heading .priority-badge { display: inline-flex; margin-top: 10px; }
 .risk-detail .card-title-row h2 { margin-bottom: 4px; }
 .risk-basis-list { display: grid; gap: 10px; }
 .risk-basis { border: 1px solid var(--line); border-radius: 8px; padding: 11px; }
@@ -283,10 +273,9 @@ a { color: inherit; }
   .export-controls { align-items: stretch; justify-content: flex-start; }
   .export-controls input { width: min(100%, 360px); }
   .rule-run-card .action-row { justify-content: flex-start; }
-  .manual-editor { padding: 14px; }
   .manual-editor-head { flex-wrap: wrap; }
   .manual-intro { gap: 10px; }
-  .manual-detail-heading { flex-wrap: wrap; }
+  .screening-heading { flex-wrap: wrap; }
   .manual-form-footer .button { flex-grow: 1; }
   .grid.metrics-grid, .grid.risk-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

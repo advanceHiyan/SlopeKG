@@ -214,11 +214,11 @@ class RiskScreeningTests(unittest.TestCase):
         self.assertFalse(row["formal_risk_gate"]["checks"]["approved_dynamic_rule_result"])
         self.assertIsNone(row["formal_risk_level"])
 
-    def test_stale_manual_alarm_is_historical_not_current_trigger(self) -> None:
+    def test_stale_dated_observation_is_historical_not_current_trigger(self) -> None:
         old_date = (date.today() - timedelta(days=120)).isoformat()
         row = build_risk_screening(graph_with(props={
             "deformation_observation": "发现新裂缝",
-            "manual_override": {"fields": ["deformation_observation"], "observed_at": old_date},
+            "temporal_scope": "recent_inspection", "observed_at": old_date,
         }), {"execution_enabled": False})["assessments"][0]
 
         self.assertEqual(row["temporal_validity"]["status"], "stale")
@@ -226,10 +226,10 @@ class RiskScreeningTests(unittest.TestCase):
         self.assertNotEqual(row["screening_priority_code"], "P1")
         self.assertIn("新裂缝", row["historical_deformation_terms"])
 
-    def test_recent_manual_alarm_can_trigger_conservative_review(self) -> None:
+    def test_recent_dated_observation_can_trigger_conservative_review(self) -> None:
         row = build_risk_screening(graph_with(props={
             "deformation_observation": "发现新裂缝",
-            "manual_override": {"fields": ["deformation_observation"], "observed_at": date.today().isoformat()},
+            "temporal_scope": "recent_inspection", "observed_at": date.today().isoformat(),
         }), {"execution_enabled": False})["assessments"][0]
 
         self.assertEqual(row["temporal_validity"]["status"], "current")

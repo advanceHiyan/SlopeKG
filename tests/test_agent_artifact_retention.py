@@ -46,7 +46,7 @@ class ArtifactRetention(unittest.TestCase):
         self.assertEqual(checked['usable_facts'], [])
 
     def test_bad_json_and_bad_utf8_lines_do_not_erase_valid_neighbors(self):
-        second = {**self.fact, 'id': 'f2', 'value': 3}
+        second = {**self.fact, 'id': 'f2', 'value': 3, 'evidence': {**self.fact['evidence'], 'quote': '3m'}}
         (self.root/'outputs/facts.jsonl').write_bytes(json.dumps(self.fact).encode()+
             b'\n{unfinished\n\xff\n[]\n'+json.dumps(second).encode()+b'\n')
         checked = self.check()
@@ -111,23 +111,23 @@ class ArtifactRetention(unittest.TestCase):
         self.facts([{**self.fact, 'parent_object': 'o'}])
         self.assertEqual(self.check()['usable_facts'], [])
 
-    def test_host_override_uses_same_validation_without_mutating_source_or_argument(self):
+    def test_host_cannot_substitute_a_reclassified_row_for_saved_facts(self):
         self.facts([{**self.fact, 'object': 'missing'}])
         raw = (self.root/'outputs/facts.jsonl').read_bytes()
         overrides = [deepcopy(self.fact)]
         before = deepcopy(overrides)
-        checked = self.check(facts_override=overrides)
-        self.assertFalse(checked['errors'])
-        self.assertEqual(len(checked['usable_facts']), 1)
+        with self.assertRaises(TypeError):
+            self.check(facts_override=overrides)
+        self.assertEqual(self.check()['usable_facts'], [])
         self.assertEqual(overrides, before)
         self.assertEqual((self.root/'outputs/facts.jsonl').read_bytes(), raw)
         self.assertTrue(self.check()['errors'])
 
-    def test_override_cannot_conceal_unreadable_original_rows_or_other_deliverables(self):
+    def test_unreadable_original_and_missing_report_are_both_diagnosed(self):
         (self.root/'outputs/facts.jsonl').write_text('{bad-json', encoding='utf-8')
         (self.root/'outputs/report.md').unlink()
-        checked = self.check(facts_override=[self.fact])
-        self.assertEqual(len(checked['facts']), 1)
+        checked = self.check()
+        self.assertEqual(checked['facts'], [])
         self.assertEqual({d['artifact'] for d in checked['diagnostics']}, {'facts.jsonl', 'report.md'})
         self.assertTrue(checked['errors'])
 

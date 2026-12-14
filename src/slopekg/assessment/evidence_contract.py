@@ -13,7 +13,10 @@ import re
 
 PROTOCOL_VERSION = "slopekg.hybrid-evidence/2"
 BASIS_KINDS = {"direct_source", "calculation", "interpretation", "missing_evidence"}
-SOURCE_KINDS = {"document_excerpt", "field_observation"}
+SOURCE_KINDS = {"document_excerpt", "field_observation", "manual"}
+SCENARIOS = {"natural", "normal", "rainfall", "saturated", "storm", "seismic", "unknown", "other"}
+STAGES = {"current", "design", "as_built", "historical", "unknown"}
+ROLES = {"observed", "computed", "requirement", "design", "judgement", "unknown"}
 
 
 def is_v2(packet):
@@ -110,8 +113,15 @@ def normalize_fact_scope(value=None, *, object_id=None):
         "report_time": _time(value.get("report_time"), "报告时间"),
         "scenario": {"raw": raw, "status": status, "code": code},
     }
-    if value.get("note"):
-        result["note"] = _string(value["note"], "范围说明")
+    for key, label, options in (("stage", "阶段", STAGES), ("role", "取值用途", ROLES),
+                                ("symbol", "原文符号", None), ("mode", "模式或方法", None),
+                                ("note", "范围说明", None)):
+        if key in value:
+            text = _string(value[key], label)
+            if text and options is not None and text not in options:
+                raise ValueError(label + "无效")
+            if text:
+                result[key] = text
     return result
 
 
@@ -146,7 +156,13 @@ def check_reference_scope(row, packet):
     wanted_scenario = packet["scope"].get("scenario", {})
     wanted_code = wanted_scenario.get("code") if isinstance(wanted_scenario, dict) else wanted_scenario
     actual_code = actual["scenario"]["code"]
-    if actual_code and wanted_code and actual_code != wanted_code:
+    wanted_part = packet["scope"].get("subject", {}).get("part_raw")
+    wanted_stage = packet["scope"].get("stage")
+    if wanted_part and actual["subject"]["part_raw"] != wanted_part:
+        raise ValueError("原文部位与本次评价不同，请按部位分别核查")
+    if wanted_stage and actual.get("stage") != wanted_stage:
+        raise ValueError("原文阶段与本次评价不同，设计与现状不能混用")
+    if actual_code and wanted_code and wanted_code != "unknown" and actual_code != wanted_code:
         raise ValueError("原文已知工况与本次评价不同，不能作为同工况依据")
     actual_time = _bounds(actual["observation_time"])
     wanted_time = packet["scope"].get("time", {})

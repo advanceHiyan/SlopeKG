@@ -6,10 +6,10 @@ import unittest
 from unittest.mock import Mock, patch
 
 from slopekg.assessment import hybrid_assessment as hybrid
-from slopekg.assessment.evidence_contract import PROTOCOL_VERSION
 from slopekg.standard_assessment.contract import VersionConflict
 from slopekg.core.storage import read_json, write_json
 from tests.support import workspace_paths
+from tests.test_evidence_contract import calculation_case
 
 
 REAL_THREAD = threading.Thread
@@ -24,14 +24,19 @@ class HybridJobTests(unittest.TestCase):
         self.body = {"case_id": "hybrid_test"}
         self.key = (str(self.paths.output_dir.resolve()), self.body["case_id"])
         self.service = hybrid.HybridAssessment(self.paths)
+        packet, _, _ = calculation_case()
+        packet["case_id"] = self.body["case_id"]
         with self.service.store.transaction() as db:
             self.service.store.put("hybrid_case", {
                 **self.body, "packet_hash": "synthetic-packet",
-                "packet": {"protocol_version": PROTOCOL_VERSION, "calculation_requests": []}}, db)
+                "packet": packet}, db)
         self.threads = []
         self.release_events = []
         self.thread_errors = []
         self.addCleanup(patch.stopall)
+        # No archive is opened in job scheduling tests. The frozen synthetic
+        # packet is validated by the real evaluator in the write-failure cases.
+        patch.object(hybrid.HybridAssessment, "staleness", return_value=[]).start()
         patch.object(hybrid, "_ACTIVE", {}).start()
         patch.object(threading, "excepthook", side_effect=self.thread_errors.append).start()
         self.evaluate = patch.object(hybrid.HybridAssessment, "evaluate", return_value={
@@ -120,8 +125,7 @@ class HybridJobTests(unittest.TestCase):
                     write_json(path, job)
 
                 answer = {"status": "completed", "assessment": {"decision": "abstain", "judgments": []}}
-                with patch.object(hybrid.HybridAssessment, "evaluate", REAL_EVALUATE), patch.object(
-                        hybrid.HybridAssessment, "staleness", return_value=[]), patch(
+                with patch.object(hybrid.HybridAssessment, "evaluate", REAL_EVALUATE), patch(
                         "slopekg.assessment.assessment_agent.run_assessment", return_value=answer,
                         side_effect=RuntimeError("synthetic runner failed") if result_status == "failed" else None
                         ) as runner, patch.object(hybrid, "write_json", side_effect=fail_once):
@@ -179,8 +183,7 @@ class HybridJobTests(unittest.TestCase):
                 raise OSError("final storage unavailable")
             write_json(path, job)
 
-        with patch.object(hybrid.HybridAssessment, "evaluate", REAL_EVALUATE), patch.object(
-                hybrid.HybridAssessment, "staleness", return_value=[]), patch(
+        with patch.object(hybrid.HybridAssessment, "evaluate", REAL_EVALUATE), patch(
                 "slopekg.assessment.assessment_agent.run_assessment", return_value={
                     "status": "completed", "assessment": {"decision": "abstain", "judgments": []}}), patch.object(
                 hybrid, "write_json", side_effect=fail_terminal):

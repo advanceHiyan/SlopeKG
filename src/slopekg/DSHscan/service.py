@@ -2,7 +2,7 @@
 
 server.py 将 HTTP 请求交给本模块；实际执行交给 pipeline.py。
 select_run/read 接口以保存记录为依据，stop_agent 写停止请求，不能据此断言
-执行进程已退出。候选人工更正由 review.py 投影，原识别记录保持可追溯。
+执行进程已退出。保留原始交付，选择采用只发生在档案核对表。
 """
 from pathlib import Path
 import json
@@ -29,7 +29,6 @@ def run_agent_recognition(paths, *, input_pdfs, model_profile, agent_settings=No
 
 
 def can_resume(run):
-    if run.get('handoff_ready'):return False
     status = run.get('processing_status')
     return status in {'failed', 'partial', 'cancelled', 'interrupted'}
 
@@ -97,16 +96,13 @@ def run_root(paths, run):
     return root
 
 
-def select_run(paths, run_id='', *, effective=True):
+def select_run(paths, run_id=''):
     from ..library.deletion import blocked_ids
     if run_id and run_id in blocked_ids(paths,'task'):raise ValueError('任务已删除或正在清理')
     latest=read_json(paths.output_dir/'agent-recognition/run.json', {})
     def view(run):
         from ..core.task_state import reconcile_run
-        run = reconcile_run(paths, run)
-        if not effective or not run:return run
-        from .review import project
-        return project(paths, run)
+        return reconcile_run(paths, run)
     if not run_id or run_id==latest.get('run_id'):return view(latest)
     if not re.fullmatch(r'agent-[A-Za-z0-9-]+',run_id):raise ValueError('无效任务编号')
     base=(paths.output_dir/'agent-recognition/runs').resolve()
@@ -135,7 +131,7 @@ def agent_runs(paths):
     from ..library import slope_library
     from ..library.source_state import from_database
     from ..library.deletion import CleanupPending
-    if (slope_library.folder(paths)/'library.sqlite3').is_file():
+    if slope_library.database_path(paths).is_file():
         try:
             with slope_library.database(paths) as db:
                 for state in from_database(db).values():
@@ -158,20 +154,6 @@ def stop_agent(paths, run_id):
     if run.get('processing_status') not in {'preparing','running','stopping'}:raise ValueError('此任务已结束')
     dump(run_root(paths,run)/'control/stop.request.json',{'requested_at':utc_now(),'source':'user_stop'})
     return {'run_id':run_id,'status':'stopping','message':'正在停止，已生成文件会保留'}
-
-
-def store_reviewed_results(paths, run_id, candidate_revision=None):
-    """Save a checked recognition revision to the library, without any assessment."""
-    from .review import project
-    from ..library.slope_library import ingest
-    run=project(paths,select_run(paths,run_id,effective=False),validate=True)
-    version=run.get('candidate_review',{}).get('revision',0)
-    if version and (type(candidate_revision) is not int or candidate_revision != version):
-        raise ValueError('核对版本已变化，请刷新后保存')
-    if not run_id or not run.get('handoff_ready'):
-        raise ValueError('识别内容尚未通过校验，请先处理列出的阻塞项')
-    return {**ingest(paths,run,route='agent',explicit=True),'candidate_revision':version,'new_model_requests':0}
-
 
 
 def agent_artifact(paths, name, run_id=''):
@@ -203,8 +185,11 @@ def agent_payload(paths, *, document='', stage='facts', offset=0, limit=50, run_
         if stage == 'facts' and not document:
             rows.extend({'document_id': r.get('document_id', ''), 'record': r} for r in run.get('unassigned_facts', []))
         if stage=='facts' and run:
+            from ..library.attribute_contract import contract
+            labels={f['code']:f['label_path'] for f in contract(paths)['fields']}
             names={o['id']:o.get('name',o['id']) for d in docs for o in d.get('objects',[]) if isinstance(o.get('id'),str)}
-            rows=[{**row,'record':{**row['record'],'object_name':names.get(str(row['record'].get('object')),row['record'].get('object'))}} for row in rows]
+            rows=[{**row,'record':{**row['record'],'attribute_label':labels.get(row['record'].get('attribute_code')),
+                     'object_name':names.get(str(row['record'].get('object')),row['record'].get('object'))}} for row in rows]
             manifest=read_json(run_root(paths,run)/'workspace/manifest.json',{})
             images={(d['document_id'],f['physical_page']):'workspace/'+f['path']
                 for d in manifest.get('documents',[]) for f in d['files'] if f['kind']=='source_page_image'}
@@ -236,7 +221,7 @@ def agent_payload(paths, *, document='', stage='facts', offset=0, limit=50, run_
                     try: rows.append({'document_id':'','record':json.loads(line)})
                     except ValueError: continue  # Last record may still be writing.
         else:
-            rows=[{'document_id':'','record':{'error':e}} for e in run.get('candidate_review', {}).get('validation', {}).get('errors', run.get('errors',[]))]
+            rows=[{'document_id':'','record':{'error':e}} for e in run.get('errors',[])]
             rows.extend({'document_id':'','record':r} for r in run.get('validation_diagnostics',[]))
     artifacts=[]
     if run:
@@ -249,7 +234,7 @@ def agent_payload(paths, *, document='', stage='facts', offset=0, limit=50, run_
     from ..library.slope_library import receipt_for_run
     return {k:run.get(k) for k in ('summary','usage','elapsed_seconds','metric_note','run_id','started_at','finished_at',
         'settings','model','run_directory','resumed_from','delivery_repair_attempted','workflow','image_policy',
-        'candidate_review','handoff_ready','validation_diagnostics','errors')} | {
+        'attribute_contract','validation_diagnostics','errors')} | {
         'slope_library': receipt_for_run(paths, run.get('run_id', '')),
         'processing_status':run.get('processing_status','not_generated'),
         'can_resume':bool(docs) and can_resume(run),
@@ -287,7 +272,7 @@ def agent_workspace(paths, *, run_id='', offset=-1, limit=40, event=None):
             except ValueError:continue
             files.append({'path':p.relative_to(root).as_posix(),'name':p.name,'bytes':target.stat().st_size})
     return trace | {'run_id':run.get('run_id'),'files':files,'pages':pages,
-        'errors':run.get('candidate_review', {}).get('validation', {}).get('errors',run.get('errors',[])),
+        'errors':run.get('errors',[]),
         'storage':{'root':str(root),'inputs':str(root/'workspace/inputs'),'outputs':str(root/'workspace/outputs'),
                    'trace':trace['source'],'exchanges':str(root/'control/exchanges')}}
 
@@ -295,12 +280,10 @@ def agent_workspace(paths, *, run_id='', offset=-1, limit=40, event=None):
 def recognition_store(paths, run_id):
     from ..DSHscan.service import select_run, run_root
     from ..debug.recognition_debug import _safe_location, DENIED_HASHES
-    from ..DSHscan.review import project
-    run = project(paths, select_run(paths, '' if run_id == 'live' else run_id, effective=False), validate=True)
+    run = select_run(paths, '' if run_id == 'live' else run_id)
     root = run_root(paths, run)
     manifest = read_json(root/'workspace/manifest.json', {})
     for doc in run.get('documents', []):
-        doc['facts'] = [f for f in doc.get('facts', []) if f.get('review_disposition') != 'deferred']
         if doc['source_sha256'] in DENIED_HASHES: raise ValueError('该资料不在开放调试范围')
         from ..library.source_catalog import resolve
         source = resolve(paths.root, doc)

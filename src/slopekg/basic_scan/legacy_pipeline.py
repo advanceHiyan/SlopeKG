@@ -12,7 +12,6 @@ from .extractors import extract_domain_candidates
 from ..graph.exporter import export_risk_standalone_html, export_standalone_html
 from ..graph.graph_builder import attach_visual_assets, build_automatic_graph, write_graphml
 from ..graph.multimodal import build_multimodal_outputs
-from ..library.manual import apply_slope_overrides
 from .ocr import OcrRunner, with_layout_groups
 from .geometry import project_ocr_boxes
 from .parsers import PdfParser, file_sha256, GEOMETRY_VERSION
@@ -134,12 +133,15 @@ class LegacyPipeline:
         if ocr_results:
             parsed["text_blocks"] = [*parsed["text_blocks"], *ocr_results]
         progress(63, "extracting", "正在抽取边坡、工程属性与证据")
-        extracted = extract_domain_candidates(parsed)
+        same_text = ocr_results == existing_ocr_results
+        extracted = checkpoint_extracted if same_text else extract_domain_candidates(parsed)
         progress(68, "graph", "正在构建可独立使用的基础图谱")
-        basic_graph, basic_evaluation = self.build_graph(
-            parsed, ocr_tasks, ocr_results, extracted, parse_mode="basic", activate=True
-        )
-        graph, evaluation = basic_graph, basic_evaluation
+        if same_text and ocr_tasks == checkpoint_tasks:
+            graph, evaluation = checkpoint_graph, checkpoint_evaluation
+        else:
+            graph, evaluation = self.build_graph(
+                parsed, ocr_tasks, ocr_results, extracted, parse_mode="basic", activate=True
+            )
         progress(97, "writing", "正在写入图谱、评测和接口数据")
         state = self.publish_state(
             parsed,
@@ -324,15 +326,11 @@ class LegacyPipeline:
             "note": "图谱仅依据提交文档自动发现、抽取和校验生成；人工复核不是运行前置条件。",
         }
         graph["meta"]["dependencies"] = dependency_report()
-        from ..library.manual import exclude_deleted_slopes
-        graph=exclude_deleted_slopes(graph,self.paths)
-        effective_graph = apply_slope_overrides(graph, self.paths)
         recognition_only = getattr(self, 'recognition_only', False)
         if recognition_only:
-            graph['meta']['library_intake']='manual'
-            completeness = build_completeness(effective_graph)
+            completeness = build_completeness(graph)
         else:
-            completeness, risk_screening = assess_graph(effective_graph, self.paths)
+            completeness, risk_screening = assess_graph(graph, self.paths)
             risk_evaluation = evaluate_risk_result(risk_screening, self.paths)
         graph["meta"]["completeness"] = completeness["summary"]
         self.write_graph_outputs(graph, parse_mode=parse_mode, activate=activate)
@@ -340,13 +338,13 @@ class LegacyPipeline:
         write_json(self.paths.output_dir / f"completeness.{parse_mode}.json", completeness)
         write_json(self.paths.interfaces_json, interface_payload())
         ensure_dir(self.paths.extracted_dir)
-        write_json(self.paths.extracted_dir / "extraction_summary.json", extracted)
-        write_json(self.paths.extracted_dir / "basic_extraction_summary.json", extracted)
+        # Keep source-specific assertions in one sidecar only. The graph can still
+        # publish its merged view for standalone exploration and export.
+        summary = {k:v for k,v in extracted.items() if k!='document_assertions'}
+        write_json(self.paths.extracted_dir / "extraction_summary.json", summary)
         write_jsonl(self.paths.extracted_dir / "slopes.jsonl", extracted.get("slopes", []))
-        write_jsonl(self.paths.extracted_dir / f"property_assertions.{parse_mode}.jsonl", graph.get("property_assertions", []))
+        write_jsonl(self.paths.extracted_dir / f"property_assertions.{parse_mode}.jsonl", extracted.get("document_assertions", []))
         write_json(self.paths.extracted_dir / f"processing_audit.{parse_mode}.json", graph["processing_audit"])
-        if activate:
-            write_jsonl(self.paths.extracted_dir / "property_assertions.jsonl", graph.get("property_assertions", []))
         write_json(self.paths.output_dir / f"evaluation.{parse_mode}.json", evaluation)
         if not recognition_only:
             ensure_dir(self.paths.output_dir / "risk")
@@ -467,13 +465,12 @@ class LegacyPipeline:
             write_json(self.paths.basic_state_json, state)
             return state
         standalone_path = self.paths.output_dir / "share" / "SlopeKG_成果展示_离线版.html"
-        effective_graph = apply_slope_overrides(graph, self.paths)
         export_result = export_standalone_html(
             standalone_path,
             paths=self.paths,
             graph_mode="active",
-            graph_override=effective_graph,
-            completeness_override=build_completeness(effective_graph),
+            graph_override=graph,
+            completeness_override=build_completeness(graph),
         )
         state["standalone_export"] = export_result
         state["outputs"]["standalone_html"] = str(standalone_path.relative_to(self.paths.root))
@@ -529,7 +526,7 @@ class LegacyPipeline:
     def parsed_extracted_table(self, name: str) -> list[dict[str, Any]]:
         allowed = {
             "slopes": "slopes.jsonl",
-            "property_assertions": "property_assertions.jsonl",
+            "property_assertions": "property_assertions.basic.jsonl",
         }
         if name not in allowed:
             raise KeyError(name)

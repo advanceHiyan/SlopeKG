@@ -1,9 +1,9 @@
 """Durable slope dossiers and immutable recognition sources, independent of assessment.
 
-Recognition stores candidates, never approved field values or risk conclusions.
-Cross-document identity is confirmed by a person; source-local reruns reuse bindings.
+Each source preserves the filled form, evidence and non-tabular observations.
+Each binding identifies exactly one immutable observation in one recognition.
 
-阅读顺序：ingest/_ingest_document 保存来源快照，catalog/detail 展示候选，
+阅读顺序：ingest/_ingest_document 保存来源快照，catalog/detail 展示填表来源，
 bind 核对实际边坡归属，source_file/page_image 打开归档 PDF 与原页。
 身份主档见 slope_identity.py，属性修改及人工采用见 slope_attributes.py。
 来源登记库 source_catalog 与这里的 PDF 归档仍是不同职责。
@@ -18,8 +18,11 @@ import shutil
 import sqlite3
 import uuid
 
-from ..core.storage import read_json, read_jsonl
-from .source_groups import group_counts, slope_groups
+from .basic_documents import basic_documents
+from .source_groups import group_counts, object_roots, slope_groups
+
+
+DATABASE = 'slope-library/dossiers.sqlite3'
 
 
 def encoded(value):
@@ -40,7 +43,11 @@ def now():
 
 
 def folder(paths):
-    return paths.output_dir / 'slope-library'
+    return database_path(paths).parent
+
+
+def database_path(paths):
+    return paths.output_dir / DATABASE
 
 
 @contextmanager
@@ -55,101 +62,103 @@ def database(paths):
 def _database(paths):
     base = folder(paths)
     base.mkdir(parents=True, exist_ok=True)
-    db = sqlite3.connect(base / 'library.sqlite3', timeout=30)
+    db = sqlite3.connect(database_path(paths), timeout=30)
     db.row_factory = sqlite3.Row
     try:
         db.execute('PRAGMA foreign_keys=ON')
         db.executescript('''
           CREATE TABLE IF NOT EXISTS slopes(id TEXT PRIMARY KEY, name TEXT NOT NULL,
-            identity_status TEXT NOT NULL, created_at TEXT NOT NULL);
-          CREATE TABLE IF NOT EXISTS sources(hash TEXT PRIMARY KEY, name TEXT NOT NULL, size INTEGER NOT NULL);
+            created_at TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0,
+            scope_revision INTEGER NOT NULL DEFAULT 0 CHECK(scope_revision BETWEEN 0 AND revision),
+            namespace TEXT, external_id TEXT, route_code TEXT, side TEXT CHECK(side IN ('左侧','右侧')),
+            start_station_m REAL, end_station_m REAL,
+            CHECK((namespace IS NULL)=(external_id IS NULL)),
+            CHECK((start_station_m IS NULL)=(end_station_m IS NULL)),
+            CHECK(start_station_m>=0 AND end_station_m>=start_station_m));
+          CREATE TABLE IF NOT EXISTS sources(hash TEXT PRIMARY KEY, name TEXT NOT NULL, size INTEGER NOT NULL,
+            managed INTEGER NOT NULL CHECK(managed IN (0,1)));
           CREATE TABLE IF NOT EXISTS snapshots(id TEXT PRIMARY KEY, route TEXT NOT NULL, run_id TEXT NOT NULL,
             source_hash TEXT NOT NULL REFERENCES sources(hash), created_at TEXT NOT NULL, payload TEXT NOT NULL);
-          CREATE TABLE IF NOT EXISTS bindings(id TEXT PRIMARY KEY, source_hash TEXT NOT NULL,
+          CREATE TABLE IF NOT EXISTS bindings(id TEXT PRIMARY KEY, source_hash TEXT NOT NULL REFERENCES sources(hash),
             label TEXT NOT NULL, slope_id TEXT REFERENCES slopes(id), revision INTEGER NOT NULL DEFAULT 0,
-            group_id TEXT NOT NULL DEFAULT '');
+            group_id TEXT NOT NULL REFERENCES bindings(id) DEFERRABLE INITIALLY DEFERRED);
           CREATE TABLE IF NOT EXISTS records(id TEXT PRIMARY KEY, snapshot_id TEXT NOT NULL REFERENCES snapshots(id),
-            binding_id TEXT NOT NULL REFERENCES bindings(id), payload TEXT NOT NULL);
-          CREATE TABLE IF NOT EXISTS history(id INTEGER PRIMARY KEY, binding_id TEXT NOT NULL,
+            binding_id TEXT NOT NULL UNIQUE REFERENCES bindings(id), payload TEXT NOT NULL);
+          CREATE TABLE IF NOT EXISTS history(id INTEGER PRIMARY KEY, binding_id TEXT NOT NULL REFERENCES bindings(id),
             created_at TEXT NOT NULL, payload TEXT NOT NULL);
           CREATE TABLE IF NOT EXISTS intakes(id INTEGER PRIMARY KEY, route TEXT NOT NULL,
-            run_id TEXT NOT NULL, payload TEXT NOT NULL);
-          CREATE INDEX IF NOT EXISTS records_binding ON records(binding_id);
+            run_id TEXT NOT NULL, intake_id TEXT NOT NULL UNIQUE, payload TEXT NOT NULL);
+          CREATE TABLE IF NOT EXISTS confirmations(id TEXT PRIMARY KEY, request_hash TEXT NOT NULL,
+            dependencies TEXT NOT NULL, payload TEXT NOT NULL);
+          CREATE TABLE IF NOT EXISTS retired_operations(id TEXT PRIMARY KEY);
+          CREATE TRIGGER IF NOT EXISTS retire_confirmation BEFORE DELETE ON confirmations BEGIN
+            INSERT OR IGNORE INTO retired_operations VALUES(OLD.id);
+          END;
+          CREATE INDEX IF NOT EXISTS records_snapshot ON records(snapshot_id);
+          CREATE INDEX IF NOT EXISTS bindings_group ON bindings(group_id);
+          CREATE INDEX IF NOT EXISTS bindings_slope ON bindings(slope_id);
+          CREATE INDEX IF NOT EXISTS history_binding ON history(binding_id);
           CREATE INDEX IF NOT EXISTS snapshots_run ON snapshots(route,run_id);
+          CREATE INDEX IF NOT EXISTS intakes_run ON intakes(route,run_id);
         ''')
-        if 'group_id' not in {row[1] for row in db.execute('PRAGMA table_info(bindings)')}:
-            db.execute("ALTER TABLE bindings ADD COLUMN group_id TEXT NOT NULL DEFAULT ''")
         from .slope_identity import schema
         schema(db)
         from .slope_attributes import schema as attribute_schema
-        attribute_schema(db)
+        attribute_schema(db, paths)
         with db:
             yield db
     finally:
         db.close()
 
 
-def legacy_slopes(paths, graph=None):
-    # No derived risk/evaluation data is read or migrated here.
-    from .deletion import blocked_ids
-    deleted=blocked_ids(paths,'slope')
-    if graph is None:
-        graph = read_json(paths.graph_json, {})
-    return [n for n in graph.get('nodes', []) if n.get('type') == 'Slope' and n['id'] not in deleted]
+@contextmanager
+def _savepoint(db, name):
+    if not db.in_transaction:
+        raise RuntimeError('请在同一笔数据库事务中保存资料和回执')
+    db.execute('SAVEPOINT ' + name)
+    try:
+        yield
+    except BaseException:
+        db.execute('ROLLBACK TO ' + name)
+        raise
+    finally:
+        db.execute('RELEASE ' + name)
 
 
-def _seed_legacy(db, paths):
-    from .slope_identity import seed
-    graph = read_json(paths.graph_json, {})
-    nodes = {s['id']: s for s in legacy_slopes(paths, graph)}
-    if graph.get('meta',{}).get('library_intake') == 'manual':
-        return nodes
-    for row in nodes.values():
-        db.execute('INSERT OR IGNORE INTO slopes VALUES(?,?,?,?)',
-                   (row['id'], row.get('label') or row.get('name') or row['id'], 'legacy', now()))
-        seed(db, row)
-    return nodes
+def _confirmation_dependencies(db, request, result):
+    """Store existing dossier keys only, never a second copy of the request."""
+    from .reference_index import reference_tokens
+    tokens = reference_tokens([request, result])
+    rows = db.execute('''SELECT id FROM slopes UNION ALL SELECT id FROM bindings
+        UNION ALL SELECT id FROM snapshots UNION ALL SELECT id FROM records
+        UNION ALL SELECT record_id FROM attribute_records''')
+    return sorted(tokens.intersection(r[0] for r in rows))
 
 
-def legacy_fields(paths, slope_id, nodes=None):
-    """Read the existing published fields without migrating or approving them."""
-    node = (nodes if nodes is not None else {s['id']: s for s in legacy_slopes(paths)}).get(slope_id)
-    if not node:
-        return []
-    labels = {'slope_id':'既有业务标识（可能为自动生成编号）', 'source_alias':'原资料名称',
-              'route_code_cache':'路线', 'start_station_raw':'起点桩号', 'end_station_raw':'终点桩号',
-              'side':'左右侧', 'slope_length_m':'坡长（米）', 'slope_height_raw':'坡高原值',
-              'slope_gradient_raw':'坡度原值', 'material_nature':'物质类型', 'slope_structure_code':'坡体结构',
-              'slope_aspect_deg':'坡向（度）', 'vegetation_condition':'植被记录',
-              'source_disagreements':'既有来源分歧', 'review_status':'既有核对状态'}
-    return [{'field': k, 'label': label, 'value': node.get('props', {}).get(k)} for k, label in labels.items()
-            if node.get('props', {}).get(k) not in (None, '', [], {})]
-
-
-def _is_slope(label, kind='', parent=''):
-    return (bool(re.search(r'边坡|滑坡|危岩|崩塌|slope|landslide', str(kind)+' '+label, re.I))
-            and not re.search(r'照片|photo|figure|diagram|sketch|unresolved|concept|calculation|case|structural|retaining|document|图件|表格|范围|概念|判定|指标|工况|结构面', str(kind), re.I)
-            and not re.search(r'断面|剖面|钻孔|照片|现场照|表格|分区|坡脚|坡顶|工程|监测点|岩层|地层|影响范围|空间范围|发育程度|分类|计算|工况|^[图表]\s*[\d一二三四五六七八九十]', label))
-
-
-def _root_object(obj, objects):
-    """Follow explicit same-document part-of links, retaining each child's scope."""
-    seen = set()
-    current = obj
-    root = None
-    while current and current['key'] not in seen:
-        seen.add(current['key'])
-        if _is_slope(current['label'], current['kind']):
-            root = current
-        parents = [o for o in objects if o['key'] == current['parent'] or o['label'] == current['parent']]
-        current = parents[0] if len(parents) == 1 else None
-    return root
-
-
-def _binding_id(sha, obj, objects):
-    parent_name = next((o['label'] for o in objects if o['key'] == obj['parent']), obj['parent'])
-    ambiguous = sum(o['label'] == obj['label'] and o['parent'] == obj['parent'] for o in objects) > 1
-    return digest([sha, obj['label'], parent_name, obj['key'] if ambiguous else ''])
+def confirm_once(db, operation_id, request, apply):
+    """Run a confirmation and its receipt atomically under the caller's write lock."""
+    from .slope_identity import IdentityConflict
+    if not isinstance(operation_id, str) or not operation_id.strip() or len(operation_id) > 256:
+        raise ValueError('缺少有效的本次保存编号，请刷新后再试')
+    if not isinstance(request, dict):
+        raise ValueError('无效保存请求')
+    key, fingerprint = digest(operation_id), digest(request)
+    with _savepoint(db, 'confirmation'):
+        if db.execute('SELECT 1 FROM retired_operations WHERE id=?', (key,)).fetchone():
+            raise IdentityConflict('这次保存关联的记录已删除，请刷新后重新查看')
+        previous = db.execute('SELECT request_hash,payload FROM confirmations WHERE id=?', (key,)).fetchone()
+        if previous:
+            if previous['request_hash'] != fingerprint:
+                raise IdentityConflict('同一保存编号对应的内容已变化，请重新打开确认页')
+            return json.loads(previous['payload'])
+        result = apply()
+        if not isinstance(result, dict):
+            raise TypeError('保存结果必须是对象')
+        dependencies = _confirmation_dependencies(db, request, result)
+        payload = encoded(result)
+        db.execute('INSERT INTO confirmations VALUES(?,?,?,?)',
+                   (key, fingerprint, encoded(dependencies), payload))
+        return json.loads(payload)
 
 
 def _evidence(fact):
@@ -163,27 +172,25 @@ def _evidence(fact):
     return [e for e in evidence if isinstance(e, dict)]
 
 
-def normalize_objects(doc):
-    """Route adapters preserve original values and ownership; no field inference."""
-    from ..graph.schema import SLOPE_FIELDS
+def normalize_objects(doc, compiled=None):
+    """Preserve source wording, explicit field codes and document-local ownership."""
     from .attribute_contract import contract, recognition_metadata
-    attribute_fields = contract()
-    field_labels = {f['code']: f['label_zh'] for f in SLOPE_FIELDS}
+    compiled = compiled or contract()
     groups = {}
     for obj in doc.get('objects', doc.get('entities', [])):
         label = str(obj.get('name') or obj.get('label') or obj.get('id') or '').strip()
         key = str(obj.get('id') or label)
+        if obj.get('document_id', doc['id']) != doc['id']:
+            raise ValueError('识别对象不属于当前资料，请核对资料编号')
         if key:
+            if key in groups:
+                raise ValueError('同一份资料内的对象编号重复，请核对来源对象')
             groups[key] = {'key': key, 'label': label, 'kind': obj.get('type', obj.get('kind', '')),
-                           'parent': obj.get('parent_object', ''), 'object': obj, 'facts': [], 'issues': []}
+                           'parent': str(obj.get('parent_object') or ''), 'object': obj, 'facts': [], 'issues': []}
     for fact in doc.get('facts', []):
         key = str(fact.get('entity_id') or fact.get('object') or fact.get('subject') or '未明确对象')
-        if key not in groups:
-            matches = [k for k, g in groups.items() if g['label'] == key]
-            if len(matches) == 1:
-                key = matches[0]
         group = groups.setdefault(key, {'key': key, 'label': str(fact.get('object') or fact.get('subject') or key),
-            'kind': '', 'parent': fact.get('parent_subject', fact.get('parent_object', '')),
+            'kind': '', 'parent': str(fact.get('parent_subject') or fact.get('parent_object') or ''),
             'object': {}, 'facts': [], 'issues': []})
         issues = []
         issue_labels = {'repeat_identity_requires_review': '重复记录的关联关系待核对',
@@ -191,8 +198,6 @@ def normalize_objects(doc):
                         'attribute_mapping_conflict': '字段分类存在分歧，需核对原文含义',
                         'self_parent': '对象不能属于自身', 'parent_cycle': '对象的上下级关系存在循环'}
         issues.extend(issue_labels.get(str(issue), str(issue)) for issue in fact.get('quality_issues', []) if issue)
-        if fact.get('review_disposition') == 'deferred':
-            issues.append('人工核对后暂不采用；原文和核对记录保留')
         if fact.get('validation_status') == 'quarantined':
             issues.extend(fact.get('validation_errors') or ['候选结构未通过核验'])
         if fact.get('document_id', doc['id']) != doc['id']:
@@ -201,62 +206,68 @@ def normalize_objects(doc):
         if not evidence:
             issues.append('没有可定位的原页证据')
         for e in evidence:
-            if e.get('document_id', doc['id']) != doc['id']:
+            if (e.get('document_id', doc['id']) != doc['id']
+                    or any(e.get(k) and e.get(k) != doc.get(k) for k in ('source_sha256','source_document_id'))):
                 issues.append('原文证据指向另一份文件')
             if not str(e.get('quote', '')).strip():
                 issues.append('缺少可核对的原文引句')
-        if fact.get('status') == 'rejected' or fact.get('model_status', fact.get('status')) in {'conflict','unclear','inferred'}:
+        if fact.get('status') in {'rejected','conflict','unclear','inferred'}:
             issues.append('识别记录已有冲突、疑点或推断标记')
         field = fact.get('field')
-        attribute = recognition_metadata(fact, attribute_fields)
-        group['facts'].append({'raw': fact, 'field_label': field_labels.get(field, field) if isinstance(field, str) else '',
+        attribute = recognition_metadata(fact, compiled)
+        group['facts'].append({'raw': fact, 'field_label': field if isinstance(field, str) else '',
                                **attribute,
                                'evidence': evidence, 'issues': sorted(set(issues)),
-                               'admission': 'withheld' if issues else 'candidate'})
+                               'admission': _admission(attribute, issues)})
     return list(groups.values())
 
 
-def basic_documents(paths):
-    """Keep Basic's source-specific property assertions, not its merged values."""
-    docs = read_jsonl(paths.parsed_dir / 'documents.jsonl')
-    facts = read_jsonl(paths.extracted_dir / 'property_assertions.jsonl')
-    slopes = {s.get('station'): s for s in read_jsonl(paths.extracted_dir / 'slopes.jsonl')}
-    blocks = {b['id']: b for name in ['text_blocks', 'tables']
-              for b in read_jsonl(paths.parsed_dir / (name+'.jsonl'))}
-    pages = read_jsonl(paths.parsed_dir / 'pages.jsonl')
-    for doc in docs:
-        doc['facts'] = []
-        doc['objects'] = []
-        doc['archived_figures'] = [a for p in pages if p.get('document_id') == doc['id']
-                                   for a in p.get('archived_figures', [])]
-        for f in facts:
-            local_evidence = []
-            for e in _evidence(f):
-                block = blocks.get(e.get('block_id'), {})
-                if (block.get('document_id') or e.get('document_id') or f.get('document_id') or
-                        f.get('source_document_id')) == doc['id']:
-                    quote = e.get('quote') or block.get('text') or '\n'.join(
-                        ' | '.join(str(c or '') for c in row) for row in block.get('rows', []))
-                    local_evidence.append({**e, 'document_id': doc['id'], 'quote': quote,
-                                           'page': e.get('page', block.get('page'))})
-            if not local_evidence:
-                continue
-            slope = slopes.get(f.get('subject_key'), {})
-            label = f.get('slope_name') or slope.get('name') or slope.get('station') or f.get('subject_key') or '未明确对象'
-            if not any(o['id'] == label for o in doc['objects']):
-                doc['objects'].append({'id': label, 'name': label, 'type': '边坡' if slope else '未确定',
-                                       'document_id': doc['id']})
-            doc['facts'].append({**f, 'document_id': doc['id'], 'object': label,
-                                'field': f.get('field') or f.get('property_code') or f.get('property'),
-                                'evidence': local_evidence})
-    return docs
+def _admission(fact, issues):
+    return 'candidate' if not issues and fact['attribute_mapping_status'] == 'mapped' else 'withheld'
+
+
+def _snapshot_key(run, doc, route, run_id):
+    """Replaying the same recognized content after a rename has exactly one identity."""
+    content = {key: doc[key] for key in (
+        'id', 'source_document_id', 'source_sha256', 'status', 'document_date',
+        'selection', 'selected_pages', 'coverage', 'objects', 'entities', 'facts',
+        'archived_figures', 'errors') if key in doc}
+    return digest({'route': route, 'run_id': run_id, 'document': content,
+                   'status': run.get('processing_status'), 'errors': run.get('errors', []),
+                   'image_policy': run.get('image_policy')})
+
+
+def _source_path(paths, doc):
+    from ..debug.recognition_debug import _safe_location, DENIED_HASHES
+    sha = doc.get('source_sha256')
+    if not re.fullmatch('[0-9a-f]{64}', str(sha)) or sha in DENIED_HASHES:
+        raise ValueError('原 PDF 无有效识别指纹，暂不入库')
+    source = _safe_location(doc, paths.root)
+    if not source.is_relative_to(paths.raw_dir.resolve()) or source.suffix.lower() != '.pdf':
+        raise ValueError('只接收业务资料目录中的 PDF')
+    if file_hash(source) != sha:
+        raise ValueError('原 PDF 与识别时的指纹不一致，保留识别记录，暂不入库')
+    return source
+
+
+@contextmanager
+def _intake_transaction(paths):
+    """Keep the write guard until newly created PDF copies commit or are discarded."""
+    with database(paths) as db:
+        db.execute('BEGIN IMMEDIATE')
+        created = []
+        try:
+            yield db, created
+            db.commit()
+        except BaseException:
+            db.rollback()
+            for target in created:
+                target.unlink(missing_ok=True)
+            raise
 
 
 def ingest(paths, run, *, route=None, run_id=None, explicit=False):
-    """保存识别来源候选；stored 表示快照写入，不表示人工确认或识别成功。
-
-    当前允许失败任务保存来源及空候选，不能仅据回执认定存在识别成果。
-    """
+    """Save all valid source snapshots and the corresponding receipt together."""
     route = route or run.get('recognizer', 'basic')
     route = 'visual' if route == 'multimodal' else route
     if route not in {'agent', 'basic', 'knowledge', 'visual', 'document'}:
@@ -265,24 +276,61 @@ def ingest(paths, run, *, route=None, run_id=None, explicit=False):
         return {'status': 'waiting', 'message': '等待识别结果保存', 'snapshots': []}
     if run.get('test_only') and not paths.assessment_test_only:
         raise ValueError('隔离测试任务不能写入正式边坡资料库')
+    if route == 'basic' and run.get('debug_archive_id'):
+        raise ValueError('调试快照没有完整的基读原件与对象关联，不能使用当前任务结果代替')
     run_id = run_id or run_key(run)
-    docs = basic_documents(paths) if route == 'basic' else run.get('documents', [])
-    receipts, errors = [], []
+    errors = []
+    docs = basic_documents(paths, errors=errors) if route == 'basic' else run.get('documents', [])
     if not docs:
-        errors.append({'document': '本次任务', 'reason': '还没有可保存的识别内容，请先识别或继续原任务'})
-    for doc in docs:
-        try:
-            receipts.append(_ingest_document(paths, run, doc, route, run_id))
-        except (OSError, ValueError, TypeError, KeyError, RuntimeError, sqlite3.Error) as exc:
-            errors.append({'document': doc.get('name', doc.get('id', '')), 'reason': str(exc)})
-    receipt = {'status': 'partial' if errors else 'stored', 'run_id': run_id, 'route': route, 'explicit':explicit,
-            'snapshots': receipts, 'errors': errors,
-            'message': (f'已保存 {len(receipts)} 份识别来源；{len(errors)} 份资料保存失败，请查看原因后重试' if errors else
-                        f'已保存 {len(receipts)} 份识别资料。可打开整表查看位置与属性。'),
-            'url': '/web/slope-library.html'}
-    with database(paths) as db:
-        db.execute('INSERT INTO intakes(route,run_id,payload) VALUES(?,?,?)', (route, run_id, encoded(receipt)))
-    return receipt
+        return {'status': 'waiting', 'message': '还没有可保存的识别内容，请先识别或继续原任务', 'snapshots': []}
+    if any(not isinstance(d, dict) or not d.get('id') for d in docs):
+        raise ValueError('识别结果中缺少资料编号')
+    if len({doc['id'] for doc in docs}) != len(docs):
+        raise ValueError('同一任务的资料编号重复，请核对原件和识别范围')
+    keys = [_snapshot_key(run, doc, route, run_id) for doc in docs]
+    intake_id = digest(['intake', route, run_id, sorted(keys)])
+    with _intake_transaction(paths) as (db, created):
+        row = db.execute('SELECT payload FROM intakes WHERE intake_id=?', (intake_id,)).fetchone()
+        previous = json.loads(row[0]) if row else None
+        if previous and previous.get('cleaned'):
+            raise ValueError('这批资料中有已清理的来源，请打开剩余资料，或重新选择要保存的资料')
+        saved = {s['id']: s for s in previous['snapshots']} if previous else {}
+        receipts = []
+        from .attribute_contract import contract
+        fields = contract(paths, db=db)
+        for doc, snapshot_id in zip(docs, keys):
+            before = len(created)
+            try:
+                source = _source_path(paths, doc)
+                if snapshot_id in saved:
+                    source_file(paths, doc['source_sha256'], db=db)
+                    receipt = saved[snapshot_id]
+                else:
+                    with _savepoint(db, 'document'):
+                        receipt = _ingest_document(paths, run, doc, route, run_id, db=db,
+                            source=source, snapshot_id=snapshot_id, compiled=fields, created=created)
+                receipts.append(receipt)
+            except (OSError, ValueError) as exc:
+                for archive in created[before:]:
+                    archive.unlink(missing_ok=True)
+                del created[before:]
+                # A late verification failure cannot discard a prior save, even
+                # when another document succeeds for the first time on retry.
+                if snapshot_id in saved:
+                    receipts.append(saved[snapshot_id])
+                errors.append({'document': doc.get('name') or doc['id'], 'document_id':doc['id'], 'reason': str(exc)})
+        result = {'intake_id': intake_id, 'status': 'partial' if errors else 'stored',
+                  'run_id': run_id, 'route': route, 'explicit': explicit,
+                  'snapshots': receipts, 'errors': errors,
+                  'message': (f'已保存 {len(receipts)} 份识别来源，{len(errors)} 份资料本次未通过校验或保存失败，请查看原因后重试'
+                              if errors else f'已保存 {len(receipts)} 份识别资料。可打开整表查看位置与属性。'),
+                  'url': '/web/slope-library.html'}
+        if previous and previous['status'] == 'stored':
+            return result if errors else previous
+        db.execute('''INSERT INTO intakes(route,run_id,intake_id,payload) VALUES(?,?,?,?)
+                      ON CONFLICT(intake_id) DO UPDATE SET payload=excluded.payload''',
+                   (route, run_id, intake_id, encoded(result)))
+        return result
 
 
 def run_key(run):
@@ -290,7 +338,7 @@ def run_key(run):
 
 
 def receipt_for_run(paths, run_id, route='agent'):
-    if not (folder(paths)/'library.sqlite3').is_file():
+    if not database_path(paths).is_file():
         return None
     with database(paths) as db:
         row = db.execute('SELECT payload FROM intakes WHERE route=? AND run_id=? ORDER BY id DESC LIMIT 1',
@@ -306,19 +354,19 @@ def receipt_for_run(paths, run_id, route='agent'):
                             'drafts': sum(s['stage']=='draft' for s in result['snapshots']),
                             'linked': sum(s['stage']!='draft' for s in result['snapshots']),
                             'adopted_fields': sum(s['adopted_fields'] for s in result['snapshots'])}
-        result['message'] = f"已保存 {len(result['snapshots'])} 份识别资料"
         return result
 
 
-def _ingest_document(paths, run, doc, route, run_id):
-    from ..debug.recognition_debug import _safe_location, DENIED_HASHES
-    source = _safe_location(doc.get('path', ''), paths.root)
-    if not source.is_relative_to(paths.raw_dir.resolve()) or source.suffix.lower() != '.pdf':
-        raise ValueError('只接收业务资料目录中的 PDF')
-    sha = doc.get('source_sha256')
-    if not re.fullmatch('[0-9a-f]{64}', str(sha)) or sha in DENIED_HASHES or file_hash(source) != sha:
-        raise ValueError('原 PDF 与识别时的指纹不一致，保留识别记录，暂不入库')
-    objects = normalize_objects(doc)
+def _ingest_document(paths, run, doc, route, run_id, *, db, source, snapshot_id, compiled, created):
+    sha = doc['source_sha256']
+    if db.execute('SELECT 1 FROM snapshots WHERE id=?', (snapshot_id,)).fetchone():
+        source_file(paths, sha, db=db)
+        from .source_state import from_database
+        state = from_database(db)[snapshot_id]
+        return {'id': snapshot_id, 'document_id': doc['id'], 'objects': state['objects'],
+                'facts': state['facts'], **group_counts(state['slope_groups']),
+                'url': '/web/slope-library.html?snapshot='+snapshot_id}
+    objects = normalize_objects(doc, compiled)
     foreign_objects = {o.get('id'): o for d in run.get('documents', []) if d.get('id') != doc['id']
                        for o in d.get('objects', [])}
     for obj in objects:
@@ -334,8 +382,13 @@ def _ingest_document(paths, run, doc, route, run_id):
     from .figure_catalog import build_catalog
     with fitz.open(source) as pdf:
         page_count = len(pdf)
-        selected = doc.get('selection', {}).get('selected_pages') or doc.get('selected_pages')
-        selected = set(selected or range(1, page_count+1))
+        selected = doc.get('selection', {}).get('selected_pages', doc.get('selected_pages'))
+        if selected is None:
+            selected = range(1, page_count+1)
+        if (not selected or any(type(p) is not int or not 1 <= p <= page_count for p in selected)
+                or len(selected) != len(set(selected))):
+            raise ValueError('选页不是原件内的有效物理页，请重新核对本次识别范围')
+        selected = set(selected)
         assets = build_catalog(pdf, selected, doc.get('archived_figures', []))
     for obj in objects:
         for fact in obj['facts']:
@@ -344,57 +397,68 @@ def _ingest_document(paths, run, doc, route, run_id):
                 if type(page) is not int or page not in selected or not 1 <= page <= page_count:
                     fact['issues'].append('证据页码不在本次识别范围内')
             fact_id = fact['raw'].get('id')
-            effective_errors = run.get('candidate_review', {}).get('validation', {}).get('errors', run.get('errors', []))
+            effective_errors = [*run.get('errors', []), *doc.get('errors', [])]
             if fact_id and any(str(error).endswith(': '+str(fact_id)) for error in effective_errors):
                 fact['issues'].append('原任务已记录这条候选的交付校验错误')
             if fact['raw'].get('role') == 'figure':
                 fact['issues'].append('图内信息仅归档，不作为识别事实采用')
-            fact['admission'] = 'withheld' if fact['issues'] else 'candidate'
+            fact['admission'] = _admission(fact, fact['issues'])
+    roots = object_roots(objects)
+    observations = []
+    summary = {}
+    for obj in objects:
+        key = obj['key']
+        binding = digest(['binding', snapshot_id, key])
+        record_id = digest(['record', snapshot_id, key])
+        group_id = digest(['binding', snapshot_id, roots[key]])
+        observations.append({'id': binding, 'record_id': record_id, 'group_id': group_id,
+                             'slope_id': None, 'label': obj['label'], 'object': obj})
+        for index, fact in enumerate(obj['facts']):
+            code = fact.get('attribute_code') or fact['raw'].get('field_code') or ''
+            if not isinstance(code, str):
+                code = ''
+            pages = {ev.get('physical_page', ev.get('page')) for ev in fact['evidence']
+                     if type(ev.get('physical_page', ev.get('page'))) is int}
+            summary.setdefault(code, []).append({
+                'binding_id': binding, 'record_id': record_id, 'fact_index': index,
+                'physical_pages': sorted(pages), 'admission': fact['admission'],
+                'attribute_mapping_status': fact['attribute_mapping_status']})
     payload = {'document_id': doc['id'], 'name': source.name, 'source_sha256': sha,
+        'source_document_id': doc.get('source_document_id', ''), 'source_summary': summary,
         'route': route, 'run_id': run_id, 'status': doc.get('status', run.get('processing_status')),
         'recognized_at': run.get('started_at', run.get('built_at', '')),
         'document_date': doc.get('document_date', ''),
-        'selection': doc.get('selection', {}), 'selected_pages': doc.get('selected_pages', []),
+        'selection': doc.get('selection', {}), 'selected_pages': sorted(selected),
         'errors': [*run.get('errors', []), *doc.get('errors', [])], 'coverage': doc.get('coverage', {}),
-        'objects': objects, 'figures': assets,
-        'image_policy': run.get('image_policy', 'historical_unspecified'),
-        'candidate_review': run.get('candidate_review')}
-    snapshot_id = digest(payload)
+        'figures': assets, 'image_policy': run.get('image_policy', 'historical_unspecified')}
+    encoded_payload = encoded(payload)
     target = folder(paths) / 'sources' / (sha+'.pdf')
     target.parent.mkdir(parents=True, exist_ok=True)
-    if target.exists():
+    exists = target.exists()
+    if exists:
         if file_hash(target) != sha:
             raise ValueError('已归档原件指纹损坏，请恢复后重试')
     else:
         temp = target.with_suffix('.'+uuid.uuid4().hex+'.tmp')
-        shutil.copyfile(source, temp)
-        if file_hash(temp) != sha:
-            raise ValueError('复制期间原 PDF 发生变化，未入库')
-        temp.replace(target)
-    with database(paths) as db:
-        _seed_legacy(db, paths)
-        db.execute('INSERT OR IGNORE INTO sources VALUES(?,?,?)', (sha, source.name, target.stat().st_size))
-        db.execute('INSERT OR IGNORE INTO snapshots VALUES(?,?,?,?,?,?)',
-                   (snapshot_id, route, run_id, sha, now(), encoded(payload)))
-        observations = []
-        for obj in objects:
-            # Save source-local observations first. Only a reviewed binding may
-            # resolve an actual slope; a new recognition never creates a master.
-            binding = _binding_id(sha, obj, objects)
-            existing = db.execute('SELECT group_id,slope_id FROM bindings WHERE id=?', (binding,)).fetchone()
-            if existing:
-                group_id, slope_id = existing
-            else:
-                root = _root_object(obj, objects)
-                group_id = _binding_id(sha, root, objects) if root else binding
-                known = db.execute('SELECT slope_id FROM bindings WHERE id=?', (group_id,)).fetchone()
-                slope_id = known['slope_id'] if known else None
-                db.execute('INSERT INTO bindings(id,source_hash,label,slope_id,revision,group_id) VALUES(?,?,?,?,0,?)',
-                           (binding, sha, obj['label'], slope_id, group_id))
-            db.execute('INSERT OR IGNORE INTO records VALUES(?,?,?,?)',
-                       (digest([snapshot_id, obj['key']]), snapshot_id, binding, encoded(obj)))
-            observations.append({'id':binding, 'group_id':group_id, 'slope_id':slope_id,
-                                 'label':obj['label'], 'object':obj})
+        try:
+            shutil.copyfile(source, temp)
+            if file_hash(temp) != sha:
+                raise ValueError('复制期间原 PDF 发生变化，未入库')
+            temp.replace(target)
+            if not db.execute('SELECT 1 FROM sources WHERE hash=?', (sha,)).fetchone():
+                created.append(target)
+        finally:
+            temp.unlink(missing_ok=True)
+    # A pre-existing archive may belong to another workspace generation.
+    # It is usable after verification, but it is never owned by this database.
+    db.execute('INSERT OR IGNORE INTO sources VALUES(?,?,?,?)', (sha, source.name, target.stat().st_size, int(not exists)))
+    db.execute('INSERT INTO snapshots VALUES(?,?,?,?,?,?)',
+               (snapshot_id, route, run_id, sha, now(), encoded_payload))
+    for item in observations:
+        db.execute('INSERT INTO bindings(id,source_hash,label,group_id) VALUES(?,?,?,?)',
+                   (item['id'], sha, item['label'], item['group_id']))
+        db.execute('INSERT INTO records VALUES(?,?,?,?)',
+                   (item['record_id'], snapshot_id, item['id'], encoded(item['object'])))
     # The first save needs the same counts as a reopened snapshot. A document
     # can contain facts without any worksite suitable for the batch editor.
     return {'id': snapshot_id, 'document_id': doc['id'], 'objects': len(objects),
@@ -407,7 +471,9 @@ def ingest_saved(paths, body):
     route, run_id = body.get('route', ''), body.get('run', 'live')
     if route == 'agent':
         from ..DSHscan.service import select_run
+        from ..DSHscan.delivery import verified_run
         run = select_run(paths, run_id if run_id != 'live' else '')
+        run = verified_run(paths, run)
     else:
         from .deletion import _task_rows
         saved=next((t for t in _task_rows(paths) if t['target']['route']==route and t['target']['id']==run_id),None)
@@ -424,22 +490,18 @@ def catalog(paths, *, snapshot='', run_id='', route=''):
         current, _ = _store(paths, route, 'live')
         run_id = run_key(current)
     with database(paths) as db:
-        legacy = _seed_legacy(db, paths)
-        rows = [dict(r) for r in db.execute('''SELECT s.*, count(DISTINCT b.id) AS sources,
-                  count(DISTINCT r.id) AS versions FROM slopes s LEFT JOIN bindings b ON b.slope_id=s.id
+        rows = [dict(r) for r in db.execute('''SELECT s.id,s.name,s.created_at,count(DISTINCT b.source_hash) AS sources FROM slopes s LEFT JOIN bindings b ON b.slope_id=s.id
                   LEFT JOIN records r ON r.binding_id=b.id
-                  WHERE s.identity_status!='pending' OR b.id IS NOT NULL
                   GROUP BY s.id ORDER BY (count(r.id)>0) DESC,s.created_at DESC,s.name''')]
         pending_objects = [dict(r) for r in db.execute('SELECT * FROM bindings WHERE slope_id IS NULL ORDER BY label')]
         groups = {}
         for item in pending_objects:
-            groups.setdefault(item['group_id'] or item['id'], []).append(item)
+            groups.setdefault(item['group_id'], []).append(item)
         pending = [{**next((r for r in members if r['id'] == group), members[0]),
                     'source_objects': len(members)} for group, members in groups.items()]
         from .slope_identity import profile
         for row in rows:
             row['identity'] = profile(db, row['id'])
-            row['legacy_fields'] = len(legacy_fields(paths, row['id'], legacy))
         snapshots = [dict(r) for r in db.execute('SELECT id,route,run_id,source_hash,created_at FROM snapshots ORDER BY created_at DESC')]
         from .source_state import from_database
         states = from_database(db)
@@ -463,23 +525,8 @@ def catalog(paths, *, snapshot='', run_id='', route=''):
                            'linked':sum(s['stage']!='draft' for s in shown_snapshots)}}
 
 
-def _display_attribute(fact, compiled, fields):
-    """Only decorate a decoded copy. Bare child labels do not identify the parent."""
-    from .attribute_contract import recognition_metadata
-    raw = fact['raw']
-    if (fact.get('attribute_mapping_basis') in (None, 'exact_label', 'unresolved')
-            and fact.get('attribute_mapping_review') in (None, 'pending', 'not_applicable')):
-        mapping = recognition_metadata(raw, compiled)
-        spec = fields.get(mapping['attribute_code'])
-        if spec and mapping['attribute_mapping_basis'] == 'exact_label':
-            label = raw.get('field') or raw.get('property_code') or raw.get('property')
-            if label.strip() not in (spec['code'], spec['label_path'], spec.get('previous_code')):
-                # A unique leaf like “长度” can describe a rock, a crack or another object.
-                mapping.update(attribute_code=None, attribute_mapping_status='unmapped',
-                               attribute_mapping_basis='unresolved', attribute_mapping_review='not_applicable')
-                fact['field_label'] = label
-                fact.pop('section_label', None)
-        fact.update(mapping)
+def _display_attribute(fact, fields):
+    """A dictionary edit may change labels, never the saved classification."""
     spec = fields.get(fact.get('attribute_code'))
     if spec:
         fact['field_label'] = spec['label_path']
@@ -490,8 +537,7 @@ class DetailInputs:
     """Share immutable source data within one request. Always re-read bindings and revisions."""
     def __init__(self, db, paths):
         from .attribute_contract import contract
-        self.legacy = _seed_legacy(db, paths)
-        self.compiled = contract(paths)
+        self.compiled = contract(paths, db=db)
         self.specs = {f['code']: f for f in self.compiled['fields']}
         self.snapshots = {}
 
@@ -516,7 +562,10 @@ def detail(paths, *, slope_id='', binding_id='', snapshot_id='', db=None, compac
             from .source_state import from_database
             state = from_database(db).get(snapshot_id)
             if not state: raise KeyError('找不到这份识别资料')
-            document = {'id':snapshot_id, **state}
+            stored = inputs.snapshot(db, snapshot_id, compact)
+            document = {'id': snapshot_id, **state, 'source_summary': stored['source_summary'],
+                        'document_id': stored['document_id'], 'selection': stored['selection'],
+                        'selected_pages': stored['selected_pages'], 'coverage': stored['coverage']}
             bindings = [dict(r) for r in db.execute('SELECT DISTINCT b.* FROM bindings b JOIN records r ON r.binding_id=b.id WHERE r.snapshot_id=? ORDER BY b.label', (snapshot_id,))]
         elif slope_id:
             bindings = [dict(r) for r in db.execute('SELECT * FROM bindings WHERE slope_id=?', (slope_id,))]
@@ -529,28 +578,27 @@ def detail(paths, *, slope_id='', binding_id='', snapshot_id='', db=None, compac
         sources = []
         identity_cache = {}
         for binding in bindings:
-            records = db.execute('''SELECT r.*,s.route,s.run_id,s.source_hash,s.created_at
-                FROM records r JOIN snapshots s ON r.snapshot_id=s.id WHERE binding_id=?
-                ORDER BY s.created_at DESC,r.rowid DESC''', (binding['id'],)).fetchall()
-            versions = []
-            for row in records:
-                if snapshot_id and row['snapshot_id'] != snapshot_id: continue
-                snap = inputs.snapshot(db, row['snapshot_id'], compact)
-                obj = json.loads(row['payload'])
-                for fact in obj['facts']:
-                    _display_attribute(fact, inputs.compiled, inputs.specs)
-                    for e in fact['evidence']:
-                        page = e.get('physical_page', e.get('page'))
-                        if type(page) is int and page > 0:
-                            e['image_url'] = '/api/slope-library/page?source='+row['source_hash']+'&page='+str(page)
-                versions.append({'id': row['snapshot_id'], 'route': row['route'], 'run_id': row['run_id'],
-                    'created_at': row['created_at'], 'document': snap['name'], 'object': obj,
-                    'recognized_at': snap.get('recognized_at', ''), 'document_date': snap.get('document_date', ''),
-                    'errors': snap['errors'], 'figures': snap['figures'],
-                    'document_id': snap['document_id'],
-                    'pdf_url': '/api/slope-library/source?source='+row['source_hash']})
+            row = db.execute('''SELECT r.*,s.route,s.run_id,s.source_hash,s.created_at
+                FROM records r JOIN snapshots s ON r.snapshot_id=s.id WHERE binding_id=?''',
+                (binding['id'],)).fetchone()
+            if not row or (snapshot_id and row['snapshot_id'] != snapshot_id) or row['source_hash'] != binding['source_hash']:
+                raise ValueError('识别来源和档案归属不一致，请核对原件和记录')
+            snap = inputs.snapshot(db, row['snapshot_id'], compact)
+            obj = json.loads(row['payload'])
+            for fact in obj['facts']:
+                _display_attribute(fact, inputs.specs)
+                for e in fact['evidence']:
+                    page = e.get('physical_page', e.get('page'))
+                    if type(page) is int and page > 0:
+                        e['image_url'] = '/api/slope-library/page?source='+row['source_hash']+'&page='+str(page)
+            version = {'id': row['snapshot_id'], 'record_id': row['id'], 'route': row['route'], 'run_id': row['run_id'],
+                       'created_at': row['created_at'], 'document': snap['name'], 'object': obj,
+                       'recognized_at': snap['recognized_at'], 'document_date': snap['document_date'],
+                       'errors': snap['errors'], 'figures': snap['figures'],
+                       'document_id': snap['document_id'], 'source_document_id': snap['source_document_id'],
+                       'pdf_url': '/api/slope-library/source?source='+row['source_hash']}
             history = [json.loads(r[0]) for r in db.execute('SELECT payload FROM history WHERE binding_id=? ORDER BY id DESC', (binding['id'],))]
-            from .slope_identity import profile, source_identity, compare, confirmation_matches
+            from .slope_identity import profile, source_identity, compare, confirmation_matches, same_scope_since
             identity_issues = []
             identity_ready = False
             if binding['slope_id']:
@@ -558,24 +606,24 @@ def detail(paths, *, slope_id='', binding_id='', snapshot_id='', db=None, compac
                 observed = source_identity(db, binding, identity_cache)
                 identity_issues = [*observed['conflicts'], *compare(observed['attributes'], master['attributes'])[1]]
                 latest = history[0] if history else {}
-                if latest.get('target_revision') != master['revision']:
-                    identity_issues.append('边坡身份资料已更新或缺少核对版本，请重新核对归属')
+                same_scope = same_scope_since(master, latest.get('target_revision'))
+                if not same_scope:
+                    identity_issues.append('路线、桩号、侧别或编号已变化，请核对原页后重新确认归属')
                 same_source = confirmation_matches(latest.get('source_identity'), observed['attributes'], master['attributes'])
                 if not same_source:
                     identity_issues.append('来源身份线索已变化或未留核对记录，请重新核对归属')
-                fresh = (latest.get('target_revision') == master['revision'] and
-                         same_source)
+                fresh = same_scope and same_source
                 acknowledged = bool(latest.get('conflict_reason')) and fresh
                 identity_ready = bool(history) and fresh and (not identity_issues or acknowledged)
-            sources.append({**binding, 'versions': versions, 'history': history,
+            sources.append({**binding, 'snapshot_id': version['id'], 'record_id': row['id'],
+                            'snapshot': version, 'history': history,
                             'identity_ready': identity_ready, 'identity_issues': identity_issues})
         if document and not compact:
             from .figure_catalog import suggest_case_figures
             suggest_case_figures(db, document, sources, identity_cache)
         from .slope_identity import profile
         return {'slope': dict(slope) if slope else None, 'sources': sources, 'document':document,
-                'identity': profile(db, slope_id) if slope else None,
-                'legacy_fields': legacy_fields(paths, slope_id, inputs.legacy) if slope else []}
+                'identity': profile(db, slope_id) if slope else None}
 
 
 def bind(paths, body):
@@ -616,8 +664,6 @@ def bind_in_transaction(db, paths, body, *, members=None, inputs=None):
     actor, reason = reviewer(body)
     if not db.in_transaction:
         raise RuntimeError('核对归属需要事务')
-    if inputs is None:
-        _seed_legacy(db, paths)
     old = db.execute('SELECT * FROM bindings WHERE id=?', (body.get('binding_id'),)).fetchone()
     if not old:
         raise KeyError('找不到待核对来源')
@@ -625,14 +671,14 @@ def bind_in_transaction(db, paths, body, *, members=None, inputs=None):
         raise IdentityConflict('归属已被其他操作修改，请刷新后再核对')
     related = [old]
     if members is not None:
-        if not members or old['id'] not in members:
+        if not isinstance(members, dict) or old['id'] not in members or any(type(rev) is not int for rev in members.values()):
             raise ValueError('请核对本次关联范围')
         related = [db.execute('SELECT * FROM bindings WHERE id=?', (key,)).fetchone() for key in members]
         if any(not r or r['slope_id'] or r['source_hash'] != old['source_hash']
-               or (r['group_id'] or r['id']) != (old['group_id'] or old['id'])
+               or r['group_id'] != old['group_id']
                or r['revision'] != members[r['id']] for r in related):
             raise IdentityConflict('同组来源归属已有变化，请重新核对')
-    elif body.get('include_related') is True and old['group_id']:
+    elif body.get('include_related') is True:
         related = db.execute('SELECT * FROM bindings WHERE group_id=? AND slope_id IS ?',
                               (old['group_id'], old['slope_id'])).fetchall()
         expected = body.get('related_revisions', {})
@@ -648,7 +694,7 @@ def bind_in_transaction(db, paths, body, *, members=None, inputs=None):
     elif not target:
         label, attrs, conflicts = check_new_identity(db, source, body)
         target = 'slope-'+uuid.uuid4().hex
-        db.execute('INSERT INTO slopes VALUES(?,?,?,?)', (target, label, 'confirmed', now()))
+        db.execute('INSERT INTO slopes(id,name,created_at) VALUES(?,?,?)', (target, label, now()))
         save_profile(db, target, {**body, 'revision': 0, 'attributes': attrs, 'name': label})
         decision.update(action='create_and_confirm_identity', distinct_reason=body.get('distinct_reason', ''),
                         conflicts=conflicts, conflict_reason=body.get('conflict_reason', ''), target_revision=1)

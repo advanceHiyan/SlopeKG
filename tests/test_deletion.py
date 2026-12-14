@@ -66,7 +66,7 @@ class DeletionTests(unittest.TestCase):
         self.assertFalse(archived.exists());self.assertTrue(self.pdf.exists())
         with lib.database(self.paths) as db:
             self.assertFalse(db.execute('PRAGMA foreign_key_check').fetchall())
-            for name in ('slopes','sources','snapshots','records','bindings','history','intakes','slope_identity_events','slope_identity_keys','slope_identity_profiles'):
+            for name in ('slopes','sources','snapshots','records','bindings','history','intakes','slope_identity_events','slope_identity_keys'):
                 self.assertEqual(db.execute('SELECT count(*) FROM '+name).fetchone()[0],0,name)
 
     def test_empty_automatic_placeholder_is_removed_with_failed_task(self):
@@ -130,10 +130,12 @@ class DeletionTests(unittest.TestCase):
             delete.execute(self.paths,{'target':target,'revision':plan['revision']})
         self.assertTrue(Path(run['run_directory']).exists())
 
-    def test_deleted_legacy_slope_does_not_return_on_refresh(self):
-        write_json(self.paths.graph_json,sample_graph());self.assertEqual(len(lib.catalog(self.paths)['slopes']),1)
-        self.remove(delete.ref('slope','s1'));write_json(self.paths.graph_json,sample_graph())
+    def test_graph_only_slope_is_never_a_deletion_target(self):
+        write_json(self.paths.graph_json,sample_graph())
         self.assertFalse(lib.catalog(self.paths)['slopes'])
+        with self.assertRaises(KeyError):
+            delete.preview(self.paths, delete.ref('slope','s1'))
+        self.assertEqual(read_json(self.paths.graph_json), sample_graph())
 
     def test_assessment_dependencies_and_evidence_garbage_collection(self):
         run=self.run_data();database=self.paths.output_dir/delete.DBS[2];database.parent.mkdir(parents=True)
@@ -149,6 +151,22 @@ class DeletionTests(unittest.TestCase):
         with closing(sqlite3.connect(database)) as db:
             for table in ('assessment_case','assessment_result','source_record','fact_assertion'):self.assertEqual(db.execute('SELECT count(*) FROM '+table).fetchone()[0],0)
         self.remove(delete.ref('task',run['run_id'],'agent'))
+
+    def test_sdk_pid_access_denied_only_releases_verified_preboot_owner(self):
+        run = self.run_data()
+        task = delete.ref('task', run['run_id'], 'agent')
+        cache = Path(run['run_directory']) / 'control/cache-cleanup.json'
+        boot = 1_800_000_000.0
+        with patch('slopekg.core.task_state.process_is_running', return_value=True), \
+             patch('slopekg.core.task_state.process_birth', return_value=None), \
+             patch('slopekg.core.task_state._windows_boot_time', return_value=boot):
+            for birth in (None, boot + 3600, boot - 3600):
+                write_json(cache, {'status': 'complete', 'sdk_pid': 99, 'sdk_birth': birth})
+                self.assertFalse(delete.preview(self.paths, task)['allowed'])
+            write_json(cache, {'sdk_pid': 99, 'sdk_birth': boot - 2 * 86400})
+            self.remove(task)
+        self.assertTrue(self.pdf.exists())
+        self.assertFalse(cache.exists())
 
     def test_live_execution_blocks_and_dead_execution_recovers(self):
         run=self.run_data();run.update(processing_status='running',execution=execution())
@@ -194,7 +212,8 @@ class DeletionTests(unittest.TestCase):
         manager.start.assert_not_called()
 
     def test_patrol_dependency_blocks_slope_until_batch_is_deleted(self):
-        write_json(self.paths.graph_json,sample_graph());lib.catalog(self.paths)
+        with lib.database(self.paths) as db:
+            db.execute("INSERT INTO slopes(id,name,created_at) VALUES('s1','巡查关联','today')")
         folder=self.paths.inspection_history_dir/'snapshots/batch'
         write_json(folder/'events.json',{'rows':[{'id':'event','slope_id':'s1'}]})
         meta={'batch_id':'batch','events_file':'snapshots/batch/events.json'}
@@ -204,9 +223,10 @@ class DeletionTests(unittest.TestCase):
         self.remove(delete.ref('slope','s1'))
 
     def batch_fixture(self):
-        write_json(self.paths.graph_json,sample_graph());lib.catalog(self.paths)
+        write_json(self.paths.graph_json,sample_graph())
         with lib.database(self.paths) as db:
-            db.execute("INSERT INTO slopes VALUES('s2','第二处','confirmed','today')")
+            db.execute("INSERT INTO slopes(id,name,created_at) VALUES('s1','第一处','today')")
+            db.execute("INSERT INTO slopes(id,name,created_at) VALUES('s2','第二处','today')")
         write_json(self.paths.manual_dir/'slope_overrides.json',{'records':{'s1':{'x':1},'s2':{'x':2},'keep':{'x':3}}})
         return delete.ref('slope_batch',json.dumps(['s1','s2']))
 
@@ -220,15 +240,15 @@ class DeletionTests(unittest.TestCase):
         self.assertEqual(delete.execute(self.paths,{'target':target,'revision':plan['revision']})['status'],'complete')
         self.assertEqual(delete.blocked_ids(self.paths,'slope'),{'s1','s2'})
         self.assertEqual(lib.catalog(self.paths)['slopes'],[])
-        self.assertFalse(any(n.get('id')=='s1' for n in read_json(self.paths.graph_json)['nodes']))
-        self.assertEqual(read_json(self.paths.manual_dir/'slope_overrides.json')['records'],{'keep':{'x':3}})
+        self.assertEqual(read_json(self.paths.graph_json), sample_graph())
+        self.assertEqual(set(read_json(self.paths.manual_dir/'slope_overrides.json')['records']), {'s1','s2','keep'})
         self.assertTrue(self.pdf.exists())
 
-    def test_batch_retry_collects_old_materialized_rows_without_recreating_slopes(self):
+    def test_batch_retry_cannot_target_independent_materialized_data(self):
         target=self.batch_fixture();self.remove(target)
         write_json(self.paths.graph_json,sample_graph())
-        self.remove(target)
-        self.assertFalse(any(n.get('id')=='s1' for n in read_json(self.paths.graph_json)['nodes']))
+        with self.assertRaises(KeyError):delete.preview(self.paths,target)
+        self.assertEqual(read_json(self.paths.graph_json), sample_graph())
         self.assertEqual(lib.catalog(self.paths)['slopes'],[])
 
     def test_batch_blocks_all_when_one_slope_has_patrol_reference(self):
@@ -242,7 +262,7 @@ class DeletionTests(unittest.TestCase):
 
     def test_batch_retry_keeps_all_ids_blocked_until_complete(self):
         target=self.batch_fixture();plan=delete.preview(self.paths,target)
-        with patch.object(delete,'write_json',side_effect=lambda p,v: (_ for _ in ()).throw(OSError('fixture failure')) if p.name=='slope_overrides.json' else write_json(p,v)):
+        with patch.object(delete,'write_json',side_effect=lambda p,v: (_ for _ in ()).throw(OSError('fixture failure')) if p.name=='deleted.json' else write_json(p,v)):
             result=delete.execute(self.paths,{'target':target,'revision':plan['revision']})
         self.assertEqual(result['status'],'pending')
         self.assertEqual(delete.blocked_ids(self.paths,'slope'),{'s1','s2'})

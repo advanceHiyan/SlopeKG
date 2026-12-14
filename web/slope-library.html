@@ -1,23 +1,76 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>边坡资料库 - SlopeKG</title><link rel="stylesheet" href="./pages.css"><link rel="stylesheet" href="./navigation.css"><link rel="stylesheet" href="./slope-library.css?v=20261214-position2"><link rel="stylesheet" href="./slope-attributes.css?v=20261212-archive"><link rel="stylesheet" href="./library-merge.css?v=20261214-create"></head>
-<body class="portal-body"><header class="site-header"></header><main class="page-main library-main">
-<div class="page-heading"><div><h1>边坡资料库<span data-help="识别资料与边坡属性">入库前可整表查看、修改和确认。入库后可打开边坡档案，单独编辑或整表修改。</span></h1></div><div class="action-row"><button id="createSlope" class="button secondary" type="button">＋ 新建边坡</button><a class="button" href="./pdf-ingestion.html?new=1">＋ 识别新资料</a></div></div><details class="local-records" data-record-kinds="source,adopted,attribute,slope,slope_batch" data-list-kinds="adopted" data-hide-empty hidden><summary>旧版字段核对记录</summary><div data-record-list role="region" aria-label="旧版字段核对记录">正在读取…</div></details>
-<section id="intake" class="card" hidden></section><p id="message" role="status"></p>
-<div class="library-summary" id="counts"></div><p id="libraryState" class="library-warning"></p>
-<div class="library-layout"><aside class="card library-list"><div class="library-filters"><input id="search" type="search" disabled placeholder="搜索边坡或文件名称" aria-label="搜索边坡"><select id="filter" aria-label="档案筛选" disabled><option value="all">已建档边坡</option><option value="documents">识别资料</option><option value="pending">待确认的旧档案</option></select></div><details class="list-manage"><summary>列表管理</summary><button type="button" id="deleteVisibleSlopes" class="button secondary" disabled>批量删除边坡…</button></details><div id="rows" aria-label="边坡档案列表">正在读取资料…</div></aside>
-<section id="detail" class="card library-detail" aria-live="polite"><div class="library-empty"><h2>选择一处边坡</h2><p>从左侧选择边坡，查看资料和属性。</p></div></section></div>
-<p class="small muted"><a href="./graph.html">全库关系图谱</a></p>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>边坡资料库 · SlopeKG</title>
+  <link rel="stylesheet" href="./pages.css">
+  <link rel="stylesheet" href="./navigation.css">
+  <link rel="stylesheet" href="./slope-library.css?v=20261214-fields">
+  <link rel="stylesheet" href="./slope-attributes.css?v=20261214-fields">
+</head>
+<body class="portal-body">
+<header class="site-header"></header>
+<main class="page-main library-main">
+  <div class="page-heading">
+    <div><h1>边坡资料库</h1><p id="counts"></p></div>
+    <div class="action-row">
+      <a class="button secondary" href="./field.html?map=1">边坡地图</a>
+      <button id="createSlope" class="button secondary" type="button">＋ 新建边坡</button>
+      <a class="button" href="./pdf-ingestion.html?new=1">＋ 识别新资料</a>
+    </div>
+  </div>
+  <p id="fromRun" hidden></p>
+  <p id="message" role="status" aria-live="polite"></p>
+  <button type="button" class="button secondary" id="reload" hidden>重新读取</button>
+  <div class="library-layout">
+    <aside class="card library-list">
+      <div class="library-filters">
+        <select id="filter" aria-label="浏览方式" disabled>
+          <option value="all">按边坡浏览</option>
+          <option value="documents">按来源浏览</option>
+        </select>
+        <input id="search" type="search" disabled placeholder="搜索边坡、路线或桩号" aria-label="搜索边坡或来源">
+      </div>
+      <div id="rows" aria-label="档案列表">正在读取资料…</div>
+      <details class="list-manage"><summary>列表管理</summary>
+        <button type="button" id="deleteVisibleSlopes" class="library-danger" disabled>批量删除当前列表中的边坡…</button>
+      </details>
+    </aside>
+    <section id="detail" class="card library-detail"><h2>打开边坡档案</h2><p>选择边坡或来源，查看档案和资料。</p></section>
+  </div>
+  <p class="small muted"><a href="./graph.html">全库关系图谱</a></p>
 </main>
-<dialog id="bindDialog"><form id="bindForm"><h2 id="bindTitle">选择所属边坡</h2><section id="bindPosition"><p id="bindSource"></p><div id="identitySource" class="identity-box"></div><div id="identityMatches"></div>
-<label>所属边坡<select id="bindTarget" required></select></label><div id="identityDifferences"></div>
-<section id="newIdentityFields" hidden><label id="newNameLabel">新边坡名称<input id="newName" maxlength="250"></label><p class="small muted">其他信息可稍后补充；填写外部编号时，请同时填写编号所属单位或项目。</p><div id="newIdentityInputs" class="identity-grid"></div><details id="distinctFields"><summary>与相似档案的区分依据（有相似档案时填写）</summary><label class="confirm"><input id="distinctConfirmed" type="checkbox">已确认与相似记录不是同一处边坡。</label><label>不同边坡的区分依据<input id="distinctReason" maxlength="2000"></label></details></section>
-<section id="conflictControls" class="library-warning" hidden><label class="confirm"><input id="conflictConfirmed" type="checkbox">已核对上述差异，确认资料属于所选边坡。</label><label>冲突处理依据<textarea id="conflictReason" maxlength="2000" placeholder="说明哪个身份表述有误，以及对应原页依据"></textarea></label></section>
-<label class="confirm"><input id="includeRelated" type="checkbox"><span id="relatedLabel">一并处理相关对象</span></label>
-<details id="relatedDetails" hidden><summary>查看相关对象与识别值数量</summary><ul id="relatedItems"></ul></details>
-<p id="relatedImpact" class="small" role="status"></p>
-</section><section id="mergePanel" hidden></section>
-<fieldset id="bindSignature"><label>核对人<input id="actor" required maxlength="100" autocomplete="name"></label><label><span id="reasonLabel">归属依据</span><textarea id="reason" required maxlength="4000" placeholder="例如：原件中的路线、桩号范围、左右侧及边坡编号一致"></textarea></label><label class="confirm"><input id="confirm" type="checkbox" required><span id="bindAgreement">已对照原文，确认资料属于所选边坡。</span></label></fieldset><p id="bindError" role="alert"></p><div class="action-row"><button id="cancel" type="button" class="button secondary">取消</button><button type="button" id="mergeBack" class="button secondary" hidden>上一步</button><button id="saveBinding" type="submit" class="button">确认关联</button></div></form></dialog>
-<dialog id="identityDialog"><form id="identityForm"><h2>边坡基本信息</h2><p id="identityId" class="small"></p><label>边坡名称<input id="identityName" required maxlength="250"></label><div id="masterIdentityInputs" class="identity-grid"></div><section id="createIdentityDistinct" hidden><label class="confirm"><input id="createDistinctConfirmed" type="checkbox">已确认与相似记录不是同一处边坡。</label><label>不同边坡的区分依据<input id="createDistinctReason" maxlength="2000"></label></section><label>核对人<input id="identityActor" required maxlength="100"></label><label>填写依据<textarea id="identityReason" required maxlength="4000"></textarea></label><label class="confirm"><input id="identityConfirmed" type="checkbox" required>已核对边坡名称、编号和位置。</label><p id="identityError" role="alert"></p><div class="action-row"><button id="cancelIdentity" type="button" class="button secondary">取消</button><button type="submit" class="button">保存</button></div></form></dialog>
-<dialog id="evidenceDialog"><button id="closeEvidence" class="button secondary">关闭原页</button><a id="fullEvidence" target="_blank" rel="noopener">打开完整原页</a><img id="evidenceImage" alt="归档 PDF 原页"><p id="evidenceQuote"></p></dialog>
-<script src="./navigation.js"></script><script src="./api.js"></script><script src="./evidence-scope.js"></script><script src="./slope-attributes.js?v=20261213"></script><script src="./deletion.js"></script><script src="./library-merge.js?v=20261214-create"></script><script src="./slope-library.js?v=20261214-create"></script><script src="./record-actions.js"></script></body></html>
+<dialog id="identityDialog" aria-labelledby="identityTitle">
+  <form id="identityForm">
+    <h2 id="identityTitle">边坡信息</h2>
+    <label>边坡名称<input id="identityName" required maxlength="250"></label>
+    <div id="masterIdentityInputs" class="identity-grid"></div>
+    <section id="createIdentityDistinct" hidden>
+      <label>与已有档案的区分依据<input id="createDistinctReason" maxlength="2000"></label>
+    </section>
+    <label>填写人<input id="identityActor" required maxlength="100" autocomplete="name"></label>
+    <label>填写依据<textarea id="identityReason" required maxlength="4000"></textarea></label>
+    <p id="identityError" role="alert"></p>
+    <div class="action-row">
+      <button id="cancelIdentity" type="button" class="button secondary">取消</button>
+      <button type="submit" class="button">确认保存</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="evidenceDialog" aria-labelledby="pageTitle">
+  <header class="action-row">
+    <strong id="pageTitle">归档原页</strong>
+    <a id="fullEvidence" target="_blank" rel="noopener">打开 PDF 原页 ↗</a>
+    <button id="closeEvidence" class="button secondary" type="button">关闭原页</button>
+  </header>
+  <p id="pageError" role="alert"></p>
+  <img id="evidenceImage" alt="归档 PDF 原页">
+</dialog>
+<script src="./navigation.js"></script>
+<script src="./api.js"></script>
+<script src="./evidence-scope.js"></script>
+<script src="./slope-attributes.js?v=20261214-fields"></script>
+<script src="./deletion.js"></script>
+<script src="./slope-library.js?v=20261214-fields"></script>
+</body></html>

@@ -50,7 +50,7 @@
       (mapOpen ? '<small class="map-state" data-map-id="' + esc(p.id) + '"></small>' : '') +
       '</div><span aria-hidden="true">›</span></a>').join('') || (places.length ?
       '<div class="panel"><h3>没找到这处边坡</h3><p>核对路线和左右侧，或只输桩号试试。</p><button class="outline" data-route="">查看全部边坡</button></div>' :
-      '<div class="panel"><h3>还没有确认位置的边坡</h3><p>请联系资料员确认边坡位置。</p><a href="./slope-library.html">去资料库确认位置 →</a></div>');
+      '<div class="panel"><h3>还没有已建档边坡</h3><p>可以从资料库新建边坡，或先识别工程资料。</p><a href="./slope-library.html">去资料库新建边坡 →</a></div>');
     if (mapOpen) window.FieldMap.show(results, p => fieldUrl(q,p.id));
   }
   function initList() {
@@ -85,16 +85,17 @@
   }
   function quote(r) {
     const i = entries.indexOf(r);
-    const kind = /建议|方案/.test(r.field) ? '报告建议' : '报告摘录';
-    const mode = (r.reported_scope?.scope || '').match(/坠落式|滑移式|倾倒式/)?.[0];
-    const scope = mode && /危岩/.test(r.label || '') && /工况/.test(r.quote) ?
-      ({坠落式:'可能掉下来的危岩',滑移式:'可能滑下来的危岩',倾倒式:'可能翻倒的危岩'})[mode] :
-      /危岩体[\sA-Za-z]*\d/.test(r.label || '') ? r.label : '';
-    const body = /^\s*\d+\s*K\d+\+/.test(r.quote) && /建议/.test(r.quote) ?
-      r.quote.slice(r.quote.indexOf('建议')) : r.quote;
+    const kind = [r.document, '报告摘录'].filter(Boolean).join(' · ');
+    const value = typeof r.value==='boolean' ? (r.value ? '是' : '否') :
+      Array.isArray(r.value) ? r.value.join('、') : String(r.value ?? '');
+    const unit = !r.unit || r.unit==='1' || r.unit==='坡比' || value.endsWith(r.unit) ? '' : ' '+r.unit;
+    const role = {requirement:'要求', computed:'计算', design:'设计', observed:'调查', judgement:'评价'}[r.role];
+    const stage = {current:'现状',design:'设计阶段',as_built:'竣工',historical:'历史'}[r.stage];
+    const scope = [r.field,value+unit,r.label,stage,role].filter(Boolean).join(' · ');
+    const body = r.quote;
     return '<article class="excerpt">' + (scope ? '<strong>' + esc(scope) + '</strong>' : '') +
       '<blockquote>' + esc(body) + '</blockquote><div class="ref"><small>' + kind +
-      (r.review_status === 'human_adopted' ? ' · 已核对' : r.review_status === 'archive_adopted' ? ' · 档案整理' : ' · 自动提取') +
+      ' · 档案已采用' +
       '</small><button class="link" data-page="' + i + '">看原文 · 第 ' + r.page + ' 页 ↗</button></div></article>';
   }
   function showRows(rows, limit) {
@@ -108,7 +109,7 @@
     $('history').innerHTML = found.length ? showRows(found, 2) +
       (text.startsWith('报告里说的') ? '<p class="meaning">' + esc(text) + '</p>' : '') :
       entries.length ? '<p>没有查到明确的灾害经过。可按关键词查旧报告。</p>' :
-      data.has_sources ? '<p>资料还没有可查看的原文摘录，请联系资料员核对归属和页码。</p>' :
+      data.has_sources ? '<p>这处档案还没有已采用的报告摘录。</p>' :
       '<p>还没有关联报告。没有记录也不能说明这里安全。</p>';
     $('prompts').innerHTML = topics.filter(t => t.title && t.key !== 'history').map(t =>
       '<button data-topic="' + t.key + '">' + esc(t.title) + '<span aria-hidden="true">›</span></button>').join('');
@@ -567,12 +568,12 @@
   });
   $('find').onsubmit = e => e.preventDefault();
   request('/api/slope-library').then(data => {
-    places = data.slopes.filter(s => s.identity_status === 'confirmed').map(locationOf)
+    places = data.slopes.map(locationOf)
       .sort((a,b) => a.route.localeCompare(b.route,'zh-CN',{numeric:true}) ||
         (a.points[0] ?? Infinity) - (b.points[0] ?? Infinity) || a.name.localeCompare(b.name,'zh-CN'));
     if (!id) return initList();
     const place = places.find(p => p.id === id);
     if (place) return initDetail(place);
-    $('lookup').innerHTML = '<div class="panel"><h1>找不到这处边坡</h1><p>档案可能已删除，或位置还没核对。</p><a href="./field.html">返回查找</a></div>';
+    $('lookup').innerHTML = '<div class="panel"><h1>找不到这处边坡</h1><p>请返回列表重新查找，确认档案是否存在。</p><a href="./field.html">返回查找</a></div>';
   }).catch(() => { $('places').innerHTML = retry('无法读取边坡清单，请检查本机服务。'); });
 })();

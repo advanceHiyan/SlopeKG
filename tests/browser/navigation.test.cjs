@@ -34,12 +34,12 @@ test('primary links stay one click from the menu and separate from feedback and 
 
 test('compact menu reports the current page, restores keyboard focus and closes on leaving', t => {
   const media = new EventTarget();
-  const doc = render(t, 'library-batch.html', media);
+  const doc = render(t, 'slope-review.html', media);
   const btn = doc.querySelector('.app-menu-toggle');
   const nav = doc.getElementById(btn.getAttribute('aria-controls'));
   const more = nav.querySelector('details');
   const escape = () => doc.dispatchEvent(new doc.defaultView.KeyboardEvent('keydown', {key:'Escape'}));
-  assert.equal(btn.textContent, '批量核对');
+  assert.equal(btn.textContent, '核对入库');
   assert.equal(btn.getAttribute('aria-expanded'), 'false');
   btn.click();
   assert.equal(btn.getAttribute('aria-expanded'), 'true');
@@ -86,4 +86,33 @@ test('return links accept local legacy routes but exclude links redirected outsi
                       '/web/feedback.html?from=field', doc.querySelector('.app-feedback').href]) {
     assert.equal(localPage(path), '');
   }
+});
+
+test('review return links preserve the slope, run, source and active tab without accepting external destinations',t=>{
+  const doc=render(t,'slope-library.html');
+  const nav=doc.defaultView.SlopeKGNav;
+  const review='/web/slope-review.html?route=agent&run=run-2&slope_id=slope9';
+  const previous='/web/slope-library.html?snapshot_id=doc-3&case=site4#identity';
+  const url=new URL(nav.withReturn(review,previous),doc.location.origin);
+  assert.equal(url.pathname,'/web/slope-review.html');
+  assert.equal(url.searchParams.get('slope_id'),'slope9');
+  assert.equal(url.searchParams.get('run'),'run-2');
+  assert.equal(url.searchParams.get('return_to'),previous);
+  assert.equal(nav.localPage(review),review);
+  assert.equal(nav.localPage('https://other.example'+review),'');
+});
+
+test('old archive bookmarks retain the validated return path and never invoke a second store',async ()=>{
+  const location=new URL('https://local.test/web/slopes.html?slope_id=s1&hybrid_case=h#attributes');
+  let result;
+  location.replace=url=>{result=new URL(url);};
+  const back='/web/slope-assessment.html?slope_id=s1&hybrid_case=h';
+  await require('node:vm').runInNewContext(read('portal.js'),{
+    window:{SlopeKGNav:{returnTo:back}},document:{body:{dataset:{page:'slopes'}}},location,URL,URLSearchParams,
+  });
+  assert.equal(result.pathname,'/web/slope-library.html');
+  assert.equal(result.searchParams.get('slope_id'),'s1');
+  assert.equal(result.searchParams.get('hybrid_case'),'h');
+  assert.equal(result.searchParams.get('return_to'),back);
+  assert.equal(result.hash,'#attributes');
 });

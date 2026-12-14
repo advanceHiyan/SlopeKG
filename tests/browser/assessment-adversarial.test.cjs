@@ -43,7 +43,8 @@ test('unknown saved scope rejects run and calculate-only without sending a job r
   for(const action of ['run','calculate-only']){
     d.querySelector(`[data-action="${action}"]`).click();await sleep(20);
     assert.equal(calls.filter(c=>c.path.endsWith('/hybrid-run')).length,0);
-    assert.match(d.querySelector('#haNotice').textContent,/工况待核对/);
+    assert.match(d.querySelector('#haCase').textContent,/工况待核对/);
+    assert.equal(d.querySelector('[data-action="'+action+'"]').disabled,true);
   }
 });
 test('calculate-only sends its explicit mode and the frozen case identifier',async t=>{

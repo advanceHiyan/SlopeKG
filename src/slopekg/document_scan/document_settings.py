@@ -1,7 +1,7 @@
 """Whole-document reconstruction and overlapping dossiers: experimental fourth route."""
 from dataclasses import dataclass
 
-VERSION = 'document-v0.3'
+VERSION = 'document-v0.4'
 
 
 @dataclass(frozen=True)

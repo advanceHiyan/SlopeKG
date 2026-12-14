@@ -88,7 +88,8 @@ class CompletionContracts(unittest.TestCase):
         self.assertEqual(result['processing_status'], 'partial')
         self.assertEqual(result['documents'][0]['status'], 'partial')
         self.assertEqual(result['summary']['facts'], 1)
-        self.assertEqual(result['documents'][0]['facts'][0]['status'], 'pending')
+        self.assertEqual(result['documents'][0]['facts'][0]['status'], 'ok')
+        self.assertNotEqual(result['processing_status'], 'completed')
         self.assertTrue(any('识别会话' in error for error in result['errors']))
 
     def test_missing_or_untrusted_completion_receipt_fails_closed(self):
@@ -127,7 +128,8 @@ class CompletionContracts(unittest.TestCase):
         self.assertEqual(result['processing_status'], 'cancelled')
         self.assertEqual(result['summary']['facts'], 1)
         self.assertEqual(result['documents'][0]['status'], 'cancelled')
-        self.assertEqual(result['documents'][0]['facts'][0]['status'], 'pending')
+        self.assertEqual(result['documents'][0]['facts'][0]['status'], 'ok')
+        self.assertNotEqual(result['processing_status'], 'completed')
 
     def test_sdk_user_abort_is_cancelled_even_without_stop_file(self):
         result = self.run_fixture({'status': 'cancelled', 'code': 'cancelled'})
@@ -148,7 +150,8 @@ class CompletionContracts(unittest.TestCase):
         self.assertEqual(result['processing_status'], 'partial')
         self.assertEqual(result['summary']['facts'], 1)
         self.assertIn('Synthetic wall-clock limit', result['errors'])
-        self.assertEqual(result['documents'][0]['facts'][0]['status'], 'pending')
+        self.assertEqual(result['documents'][0]['facts'][0]['status'], 'ok')
+        self.assertNotEqual(result['processing_status'], 'completed')
 
     def test_unknown_document_and_missing_model_status_remain_visible_but_quarantined(self):
         def edit(workspace):
@@ -163,7 +166,7 @@ class CompletionContracts(unittest.TestCase):
         self.assertEqual(result['summary']['quarantined_facts'], 1)
         self.assertEqual(result['documents'][0]['facts'], [])
         self.assertEqual(result['unassigned_facts'][0]['id'], 'f')
-        self.assertEqual(result['unassigned_facts'][0]['status'], 'pending')
+        self.assertNotIn('status', result['unassigned_facts'][0])
 
     def test_provider_truncation_still_rejects_completed_turn(self):
         result = self.run_fixture({'status': 'completed'}, incomplete=True)

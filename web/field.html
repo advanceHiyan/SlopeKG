@@ -36,7 +36,7 @@
           <path d="M290 236Q247 211 356 174T312 129" stroke="#538278" stroke-width="3" stroke-dasharray="13 9" fill="none"/>
         </svg>
         <h1>查边坡</h1>
-        <p id="searchHelp">输入路线或桩号，找到你所在的路段。</p>
+        <p id="searchHelp">输入路线、桩号或边坡名称查找档案。</p>
         <form id="find" role="search">
           <input id="q" type="search" placeholder="例如 G347 或 K1361+600" aria-label="路线、桩号或边坡名称" aria-describedby="searchHelp" autocomplete="off" maxlength="100">
           <button class="primary">查找</button>
@@ -61,14 +61,15 @@
           <button class="link" id="mapRetry" type="button" hidden>重新加载</button>
         </div>
         <details class="map-help"><summary>怎样定位边坡？</summary>
-          <p>在边坡资料库打开这处边坡，选择「手动添加属性」，补齐起点或止点的「X或经度」「Y或纬度」「坐标参考系」。</p>
-          <p>同一端点的三项应来自同一页原文或同一条现场记录，保持部位和记录标识一致。只用十进制度，支持 WGS84（EPSG:4326）和 GCJ-02。</p>
+          <p>在边坡资料库打开档案，选「全部字段」。找到「起点坐标」或「止点坐标」，点「填写」，补齐同一端点的「X或经度」「Y或纬度」「坐标参考系」。</p>
+          <p>三项须来自同一份测点记录。手动填写时，录入人、依据和部位须一致。请勿用控制点代替边坡端点。</p>
+          <p>地图支持 WGS84（EPSG:4326）和 GCJ-02，经纬度用十进制度（°）。</p>
           <p>只有桩号时保留在列表。打开地图会联网加载高德，WGS84 坐标会通过高德转换后显示。</p>
           <a id="mapLibrary" href="./slope-library.html">去边坡资料库核对 →</a>
         </details>
       </section>
       <div class="list-title"><h2 id="listTitle">已建档边坡</h2><span id="count" role="status"></span></div>
-      <div id="places" class="places">正在读取已确认位置的边坡…</div>
+      <div id="places" class="places">正在读取已建档边坡…</div>
     </section>
     <section id="detail" hidden>
       <div class="detail-nav"><a id="back" href="./field.html">← 换一处边坡</a><button class="link" id="refresh">刷新记录</button></div>

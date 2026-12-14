@@ -32,14 +32,6 @@
     catch (error) { status(node, `${message}，但结果刷新失败：${error.message}。请刷新页面查看。`, 'error'); return false; }
   }
 
-  function mountSlopeEditor(target, row) {
-    const toggle=target.querySelector('.manual-edit-toggle'),editor=target.querySelector('.manual-editor');
-    const href='./slope-library.html?slope_id='+encodeURIComponent(row.slope_id)+'#attributes';
-    const link=document.createElement('a');link.className=toggle.className;link.href=href;
-    link.innerHTML=icon('edit')+'<span>查看档案与修改属性</span>';toggle.replaceWith(link);
-    editor.hidden=true;
-    editor.textContent='可在资料库查看和修改档案。';
-  }
 
   async function mountRuleForm(onChanged) {
     const form = document.getElementById('manualRuleForm');
@@ -97,5 +89,5 @@
     });
   }
 
-  window.SlopeKGManual = {icon, mountSlopeEditor, mountRuleForm};
+  window.SlopeKGManual = {icon, mountRuleForm};
 })();

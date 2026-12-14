@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import copy
 
+from .evidence_binding import check_condition
 from .evidence_contract import check_reference_scope, is_v2, validate_basis
 
 LOW_RULE_ID = "PROJECT-DEFORMATION-LOW-GAP"
@@ -122,6 +123,8 @@ def _references(refs, evidence, packet):
         _text(ref.get("quote"), "condition quote")
         _text(ref.get("reason"), "condition evidence reason")
         row = evidence[ref["evidence_id"]]
+        if is_v2(packet) and ref["quote"].strip() != row["quote"].strip():
+            raise ValueError("条件引用须保留完整档案引句")
         if "".join(ref["quote"].split()) not in "".join(row["quote"].split()):
             raise ValueError("condition quote is not a continuous source excerpt")
         try:
@@ -182,6 +185,7 @@ def validate_rule_checks(answer, packet, used, *, question=False):
             _references(row.get("counterevidence"), evidence, packet)
             if is_v2(packet):
                 validate_basis(row, condition=True, calculation_ids=answer.get("calculation_refs", []))
+                check_condition(row, evidence, packet["scope"])
             if status in {"met", "not_met"} and not (row["support"] or row["counterevidence"]):
                 raise ValueError("满足或不满足都必须有原文依据，不能用缺证据作否定")
             if status == "met" and (not row["support"] or row["counterevidence"]):

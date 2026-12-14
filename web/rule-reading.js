@@ -30,9 +30,23 @@
     const items = rule.limitations || [];
     return bullet(items.map(text => prohibited.has(text) ? `不得${text}` : text));
   }
+  function renderArchiveGuide(rule) {
+    const guide = rule.archive_guide;
+    if (!guide?.slots?.length) return '';
+    const slots = guide.slots.map(slot => {
+      const names = slot.codes.map(code => guide.fields[code]?.label).filter(Boolean);
+      return '<li><strong>' + esc(slot.name) + '</strong> · ' + esc(names.join('、') || '未找到对应的档案字段') + '</li>';
+    }).join('');
+    const fields = Object.values(guide.fields).map(field =>
+      '<dt><strong>' + esc(field.label) + '</strong></dt><dd>' + esc(field.description) + '</dd>').join('');
+    return '<details class="ha-archive-guide"><summary>查看对应的档案字段</summary>' +
+      '<p class="ha-muted">字段用于查找依据。请逐项核对对象、时段、工况和原文。</p><ul>' + slots +
+      '</ul><details><summary>字段填写说明</summary><dl>' + fields + '</dl></details></details>';
+  }
   function modeLabel(rule) {
     if (rule.mode === 'disabled') return '已停用';
     if (rule.kind === 'incomplete') return '流程说明 · 不参与判定';
+    if (rule.archive_guide?.standalone_only && rule.executable) return '仅可独立试算';
     return { context: '按原文研判', trial: '参数计算', candidate: '尚未启用' }[rule.mode] || '尚未配置';
   }
   function availability(rule) {
@@ -41,8 +55,9 @@
     if (rule.kind === 'incomplete') return rule.output_text || '这是流程说明，没有可执行判据，不需要作为本次研判的输入。';
     if (rule.mode === 'candidate') return '尚未启用；可以阅读原文和适用说明。';
     if (rule.mode === 'trial' && !rule.executable) return '当前没有可执行的计算方法，需由规则维护人核对方法配置。';
+    if (rule.archive_guide?.standalone_only) return '参数尚不能逐项对应档案值。请在此独立试算，结果不会写入边坡研判。';
     return rule.mode === 'trial' ? '填写参数后计算，结果保留单位和中间量。' : '按原文逐条比对本次证据，保留每项判断及其出处。';
   }
   const isAssessmentRule = rule => rule.kind !== 'incomplete' && rule.mode !== 'disabled';
-  window.SlopeRuleReading = { renderText, renderConditions, renderLimitations, modeLabel, availability, isAssessmentRule };
+  window.SlopeRuleReading = { renderText, renderConditions, renderLimitations, renderArchiveGuide, modeLabel, availability, isAssessmentRule };
 })();

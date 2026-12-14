@@ -5,7 +5,6 @@ from datetime import datetime
 import json
 from typing import Any
 
-from ..config import ATTRIBUTE_DICTIONARY_FILE
 from .multimodal import MULTIMODAL_SCHEMA_VERSION, multimodal_contract
 from ..monitoring.inspection_history import HISTORY_INTERFACES
 
@@ -167,19 +166,17 @@ INTERFACES: list[dict[str, Any]] = [
     {"path": "/api/export/risk-standalone", "method": "POST", "status": "implemented", "domain": "export", "description": "按自定义文件名导出含筛查结果、证据和交互功能的单文件风险研判HTML"},
     {"path": "/api/slopes", "method": "GET", "status": "implemented", "domain": "slope", "description": "边坡列表及当前基础档案"},
     {"path": "/api/slopes/{slope_id}", "method": "GET", "status": "implemented", "domain": "slope", "description": "单边坡、邻接节点、关系和证据"},
-    {"path": "/api/slope-library", "method": "GET/POST", "status": "implemented", "domain": "slope", "description": "保存识别资料、处理边坡归属、查询原件与识别版本"},
+    {"path": "/api/slope-library", "method": "GET/POST", "status": "implemented", "domain": "slope", "description": "保存识别资料、查询原件和档案"},
     {"path": "/api/slope-library/identity", "method": "GET/POST", "status": "implemented", "domain": "slope", "description": "维护永久边坡身份；支持无 PDF 的现场边坡建档"},
-    {"path": "/api/slope-library/batch", "method": "GET/POST", "status": "implemented", "domain": "slope", "description": "整表预览和确认入库，批量修改已建档边坡的属性"},
-    {"path": "/api/slope-library/merge", "method": "POST", "status": "implemented", "domain": "slope", "description": "对照已有档案和新资料，确认归属及逐项处理后一次提交"},
+    {"path": "/api/slope-library/form", "method": "POST", "status": "implemented", "domain": "slope", "description": "预览识别值和已有属性，核对归属后一次采用所选内容"},
+    {"path": "/api/slope-library/map", "method": "GET", "status": "implemented", "domain": "slope", "description": "查看当前已采用的边坡起止点坐标和无法定位的原因"},
     {"path": "/api/slope-library/attributes", "method": "GET/POST", "status": "implemented", "domain": "slope", "description": "查询属性和来源，确认保存单项属性或处理现场上报，保留当前采用值和修改记录"},
     {"path": "/api/slope-library/field-notes", "method": "GET/POST", "status": "implemented", "domain": "slope", "description": "查询和提交现场上报，处理结果可在边坡档案中查看"},
-    {"path": "/api/dossier-recognition", "method": "GET/POST", "status": "implemented", "domain": "slope", "description": "查询和关联旧档案的识别资料，属性入库使用资料库整表接口"},
-    {"path": "/api/manual/schema", "method": "GET", "status": "implemented", "domain": "manual", "description": "人工补录字段、规则字段及可执行运算符白名单"},
-    {"path": "/api/manual/slopes/{slope_id}", "method": "GET", "status": "implemented", "domain": "manual", "description": "只读查询旧人工补录记录，新增或修改属性使用边坡资料库"},
+    {"path": "/api/manual/schema", "method": "GET", "status": "implemented", "domain": "rules", "description": "人工规则字段、运算符与复核优先级"},
     {"path": "/api/manual/rules", "method": "POST", "status": "implemented", "domain": "rules", "description": "新增或修改人工规则；白名单内结构化规则可影响P1-P4排序"},
     {"path": "/api/manual/rules/{rule_id}", "method": "DELETE", "status": "implemented", "domain": "rules", "description": "删除人工规则，不允许删除PDF自动提取规则"},
     {"path": "/api/schema", "method": "GET", "status": "implemented", "domain": "schema", "description": "节点、关系和边坡字段 Schema"},
-    {"path": "/api/attribute-dictionary", "method": "GET", "status": "implemented", "domain": "schema", "description": "交通部研究院反馈版边坡属性数据字典 v0.2"},
+    {"path": "/api/attribute-dictionary", "method": "GET", "status": "implemented", "domain": "schema", "description": "边坡填表字段、说明及约束"},
     {"path": "/api/interfaces", "method": "GET", "status": "implemented", "domain": "schema", "description": "接口状态注册表"},
     {"path": "/api/evaluation", "method": "GET", "status": "implemented", "domain": "quality", "description": "自动抽取回归评测与解析覆盖指标"},
     {"path": "/api/extracted/slopes", "method": "GET", "status": "implemented", "domain": "extraction", "description": "从PDF原生版面自动抽取的候选边坡数据"},
@@ -217,8 +214,8 @@ def schema_payload() -> dict[str, Any]:
         "domain_checks": DOMAIN_CHECKS,
         "attribute_dictionary": {
             "path": "/api/attribute-dictionary",
-            "schema_version": "0.2.0",
-            "status": "feedback_updated",
+            "schema_version": "1.0.0",
+            "status": "active",
         },
         "multimodal": {
             "schema_version": MULTIMODAL_SCHEMA_VERSION,
@@ -229,10 +226,10 @@ def schema_payload() -> dict[str, Any]:
     }
 
 
-def attribute_dictionary_payload() -> dict[str, Any]:
-    from ..library.attribute_contract import compile_dictionary
-    dictionary = json.loads(ATTRIBUTE_DICTIONARY_FILE.read_text(encoding="utf-8"))
-    return {**dictionary, "compiled_contract": compile_dictionary(dictionary)}
+def attribute_dictionary_payload(paths=None) -> dict[str, Any]:
+    from ..library.attribute_contract import contract
+    compiled = contract(paths)
+    return {"schema_version": compiled["dictionary_version"], "compiled_contract": compiled}
 
 
 def interface_payload() -> dict[str, Any]:

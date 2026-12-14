@@ -146,9 +146,9 @@ def suggest_case_figures(db, document, sources, identity_cache):
             continue
         case = cases[0]
         primary = by_id.get(case['id'])
-        if not primary or not primary['versions'] or primary['identity_issues']:
+        if not primary or primary['identity_issues']:
             continue
-        version = primary['versions'][0]
+        version = primary['snapshot']
         if version['id'] != document['id'] or not version['figures']:
             continue
         # source_identity reads the latest root. Never borrow that identity when

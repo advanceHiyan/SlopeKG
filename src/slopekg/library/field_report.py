@@ -38,26 +38,37 @@ def same_range(caption, attributes):
 
 
 def project(detail, selection):
-    if detail['slope']['identity_status'] != 'confirmed':
+    if not detail['identity']['revision']:
         raise ValueError('这处边坡还没有确认位置')
-    keys = ('label', 'document', 'field', 'quote', 'page', 'source_hash', 'snapshot_id',
-            'source_kind', 'admissible', 'identity_ready', 'review_status')
     rows = []
     for row in selection['evidence']:
-        if (row.get('source_kind') != 'document_excerpt' or not row.get('admissible')
-                or not row.get('identity_ready') or row.get('issues')):
+        if (not row.get('admissible') or not row.get('identity_ready') or row.get('issues')
+                or row.get('review_status') != 'archive_adopted'):
             continue
-        entry = {key: row.get(key) for key in keys}
-        scope = row.get('reported_scope') or {}
-        entry['reported_scope'] = {key: scope.get(key) for key in ('scope', 'condition', 'time')
-                                   if isinstance(scope.get(key), str)}
-        rows.append(entry)
+        scope = row['fact_scope']
+        labels = (row['item_key'], scope['subject']['part_raw'], scope.get('mode'), scope.get('symbol'),
+                  scope['scenario']['raw'], scope['observation_time']['raw'])
+        label = ' · '.join(dict.fromkeys(filter(None, labels)))
+        for source in [row['source'], *row.get('supporting_sources', [])]:
+            if source['kind'] != 'document_excerpt':
+                continue
+            pages = {}
+            for ref in source['references']:
+                pages.setdefault(ref['physical_page'], []).append(ref['quote'])
+            for page, quotes in pages.items():
+                rows.append({'source_kind': source['kind'], 'document': source['document'],
+                             'snapshot_id': source['snapshot_id'], 'source_hash': source['source_hash'],
+                             'page': page, 'quote': ' … '.join(dict.fromkeys(quotes)),
+                             'label': label, 'field': row['field'], 'field_code':row['field_code'],
+                             'value': row['value'], 'unit': row['unit'], 'stage': scope.get('stage',''),
+                             'role':scope.get('role',''), 'admissible': True, 'identity_ready': True,
+                             'review_status': row['review_status']})
     pages = {(r['snapshot_id'], r['page']) for r in rows}
     photos, seen = [], set()
     for source in detail['sources']:
-        if not source['identity_ready'] or not source['versions']:
+        if not source['identity_ready']:
             continue
-        version = source['versions'][0]
+        version = source['snapshot']
         if version['id'] in seen:
             continue
         seen.add(version['id'])

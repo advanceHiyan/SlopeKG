@@ -52,9 +52,10 @@ def extract_domain_candidates(parsed: dict[str, list[dict[str, Any]]]) -> dict[s
 
     survey_ids = [doc_id for doc_id, doc in documents.items() if doc.get("kind") == "勘察报告"]
     design_ids = [doc_id for doc_id, doc in documents.items() if doc.get("kind") == "施工图"]
-    registry_source_rows = dedupe_by_route_station(
-        [row for doc_id in survey_ids for row in extract_slope_registry(documents[doc_id], by_page, tables)]
-    )
+    # Capture original observations before the graph selects a representative
+    # station. Its merged values must never be attributed to other documents.
+    registry_inputs = [row for doc_id in survey_ids for row in extract_slope_registry(documents[doc_id], by_page, tables)]
+    registry_source_rows = dedupe_by_route_station(registry_inputs)
     registry_source_count = len(registry_source_rows)
     section_catalog = document_section_catalogs(parsed, registry_source_rows)
     # Reconcile independently discovered subjects; never rewrite a malformed
@@ -76,13 +77,17 @@ def extract_domain_candidates(parsed: dict[str, list[dict[str, Any]]]) -> dict[s
         candidate["evidence_block_ids"] = union(candidate["evidence_block_ids"], [row["block_id"] for row in support])
         mark_station_resolution(candidate)
         registry_source_rows.append(candidate)
+        registry_inputs.append(candidate)
     registry_source_rows = dedupe_by_route_station(registry_source_rows)
     registry_issues = [row for row in registry_source_rows if not row.get("eligible_as_slope_root", True)]
     registry = [row for row in registry_source_rows if row.get("eligible_as_slope_root", True)]
-    coordinates = dedupe_by_station([row for doc_id in design_ids for row in extract_coordinates(doc_id, by_page)])
-    treatments = dedupe_by_station([row for doc_id in design_ids for row in extract_treatments(doc_id, by_page, tables)])
+    coordinate_inputs = [row for doc_id in design_ids for row in extract_coordinates(doc_id, by_page)]
+    treatment_inputs = [row for doc_id in design_ids for row in extract_treatments(doc_id, by_page, tables)]
+    coordinates = dedupe_by_station(coordinate_inputs)
+    treatments = dedupe_by_station(treatment_inputs)
+    local = [*registry_inputs, *coordinate_inputs, *treatment_inputs]
     domain_document_ids = set([*survey_ids, *design_ids])
-    geometry = extract_geometry_candidates(domain_document_ids, by_page)
+    geometry = extract_geometry_candidates(domain_document_ids, by_page, observations=local)
     stations_by_document: dict[str, set[str]] = defaultdict(set)
     for row in registry:
         if row.get("document_id"):
@@ -95,6 +100,7 @@ def extract_domain_candidates(parsed: dict[str, list[dict[str, Any]]]) -> dict[s
         by_page,
         {row["station"] for row in registry},
         stations_by_document,
+        observations=local,
         section_catalog=section_catalog,
         page_widths={(p["document_id"], int(p["page"])): float(p.get("width") or 1200) for p in pages},
     )
@@ -103,13 +109,22 @@ def extract_domain_candidates(parsed: dict[str, list[dict[str, Any]]]) -> dict[s
         doc_id: infer_route_code_from_values(document.get("file_name"), document.get("title"))
         for doc_id, document in documents.items()
     }
-    for group in [registry, coordinates, treatments, geometry, section_facts]:
+    for group in [registry, coordinates, treatments, geometry, section_facts, local]:
         for row in group:
             row.setdefault("route_code", route_by_document.get(row.get("document_id"), "ROUTE"))
 
     merged = merge_slope_candidates(registry, coordinates, treatments, geometry, section_facts)
     engineering_records = extract_engineering_tables(parsed, registry, section_catalog=section_catalog)
     attach_engineering_records(merged, engineering_records)
+    for table in engineering_records:
+        local.append({
+            'station':table['station'], 'route_code':table['route_code'], 'document_id':table['document_id'],
+            'eligible_as_slope_root':table['association_scope']=='slope' and bool(table['station']),
+            'page':table['page'], 'method':table['method'], 'evidence_block_id':table['id'],
+            'source_quote':'\n'.join(' '.join(str(x) if x is not None else '' for x in row) for row in table['rows']),
+            'material_parameters':table['material_parameters'], 'stability_scenarios':table['stability_results'],
+            'quality_issues':table['quality_issues'],
+        })
     assertions = build_assertions(merged)
     page_type_counts: dict[str, int] = defaultdict(int)
     registry_rows_by_route: dict[str, int] = defaultdict(int)
@@ -132,6 +147,7 @@ def extract_domain_candidates(parsed: dict[str, list[dict[str, Any]]]) -> dict[s
         "section_facts": section_facts,
         "engineering_records": engineering_records,
         "assertions": assertions,
+        "document_assertions": build_assertions(local, documents=documents),
         "stats": {
             "registry_source_rows": registry_source_count,
             "registry_reconciled_rows": len(registry_source_rows),
@@ -391,6 +407,7 @@ def extract_treatments_from_tables(document_id: str, tables: list[dict[str, Any]
 def extract_geometry_candidates(
     document_ids: set[str],
     by_page: dict[tuple[str, int], list[dict[str, Any]]],
+    *, observations: list[dict] | None = None,
 ) -> list[dict[str, Any]]:
     allowed = document_ids
     output: list[dict[str, Any]] = []
@@ -444,6 +461,8 @@ def extract_geometry_candidates(
                     evidence_block_ids=[block["id"] for block in panel_blocks],
                 )
             )
+            if observations is not None:
+                observations.append({**output[-1], 'source_quote':match.group(0)})
     return dedupe_by_station(output)
 
 
@@ -474,6 +493,7 @@ def extract_section_facts(
     stations_by_document: dict[str, set[str]] | None = None,
     *, section_catalog: list[dict] | None = None,
     page_widths: dict[tuple[str, int], float] | None = None,
+    observations: list[dict] | None = None,
 ) -> list[dict[str, Any]]:
     allowed = document_ids
     grouped: dict[str, dict[str, Any]] = {}
@@ -550,7 +570,20 @@ def extract_section_facts(
                         scoped_geometry=[],
                     ),
                 )
-                row["lithology_terms"] = union(row["lithology_terms"], terms_in_text(segment_text, LITHOLOGY_TERMS, longest_first=True))
+                terms = {
+                    "lithology_terms":terms_in_text(segment_text, LITHOLOGY_TERMS, longest_first=True),
+                    "stratum_terms":terms_in_text(segment_text, STRATUM_TERMS, longest_first=True),
+                    "slope_structure_terms":terms_in_text(segment_text, STRUCTURE_TERMS),
+                    "causal_factor_terms":terms_in_text(segment_text, FACTOR_TERMS),
+                }
+                for field, found in terms.items():
+                    row[field] = union(row[field], found)
+                if observations is not None:
+                    observations.append(candidate_row(
+                        station, page, panel_blocks[0], "section_panel_dictionary", 0.86,
+                        **terms, **values, scoped_geometry=scoped_geometry, stability_scenarios=station_scenarios,
+                        source_quote=segment_text,
+                    ))
                 for field in FACT_FIELDS & values.keys():
                     if values[field] not in (None, ""):
                         row.setdefault("_section_value_candidates", []).append(dict(
@@ -559,9 +592,6 @@ def extract_section_facts(
                 row["scoped_geometry"] = union(row["scoped_geometry"], [
                     {**item, "document_id": doc_id, "page": page} for item in scoped_geometry
                 ])
-                row["stratum_terms"] = union(row["stratum_terms"], terms_in_text(segment_text, STRATUM_TERMS, longest_first=True))
-                row["slope_structure_terms"] = union(row["slope_structure_terms"], terms_in_text(segment_text, STRUCTURE_TERMS))
-                row["causal_factor_terms"] = union(row["causal_factor_terms"], terms_in_text(segment_text, FACTOR_TERMS))
                 # A repeated description on another page is evidence for the
                 # same named plane, not another orientation fact.
                 plane_keys = {(p.get('name'), p.get('dip_direction'), p.get('dip_angle')) for p in row['structural_planes']}
@@ -1208,14 +1238,30 @@ def infer_material_nature(row: dict[str, Any]) -> None:
         row.setdefault("_field_sources", {})["material_nature"] = source_refs
 
 
-def build_assertions(slopes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def build_assertions(slopes: list[dict[str, Any]], *, documents=None) -> list[dict[str, Any]]:
     assertions = []
     skip = {
         "station", "sources", "_field_sources", "confidence", "method", "page",
         "evidence_block_id", "evidence_block_ids", "bbox", "raw_row", "raw_text",
         "points", "section_evidence", "section_text_samples", "material_nature_basis",
     }
+    if documents is not None:
+        skip.update({'document_id','eligible_as_slope_root','entity_resolution_status','source_quote','quality_issues'})
     for slope in slopes:
+        owner = {}
+        if documents is not None:
+            did = slope['document_id']
+            doc = documents[did]
+            owner = {'document_id':did,
+                     **{k:doc[k] for k in ('source_sha256','source_document_id') if k in doc},
+                     'source_object':{'station':slope['station'], 'route_code':slope.get('route_code',''),
+                                      'eligible_as_slope_root':slope.get('eligible_as_slope_root',True)},
+                     'quality_issues':slope.get('quality_issues',[])}
+            ref = {'document_id':did, 'page':slope.get('page'), 'method':slope.get('method')}
+            if slope.get('source_quote'):
+                ref.update(quote=slope['source_quote'], block_id=slope.get('evidence_block_id'))
+            else:
+                ref['block_ids'] = slope.get('evidence_block_ids') or [slope.get('evidence_block_id')]
         for key, value in slope.items():
             if key in skip or value in (None, "", [], {}):
                 continue
@@ -1226,9 +1272,10 @@ def build_assertions(slopes: list[dict[str, Any]]) -> list[dict[str, Any]]:
                     "property_code": key,
                     "value": value,
                     "confidence": slope.get("confidence"),
-                    "evidence": slope.get("_field_sources", {}).get(key, []),
+                    "evidence": [ref] if documents is not None else slope.get("_field_sources", {}).get(key, []),
                     "extraction_method": "deterministic_native_layout",
                     "review_status": "pending",
+                    **owner,
                 }
             )
     return assertions

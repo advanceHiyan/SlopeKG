@@ -8,10 +8,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from slopekg.config import DemoPaths
 from slopekg.library.manual import (
-    apply_slope_overrides,
     merged_rule_library,
     save_manual_rule,
-    save_slope_override,
     manual_schema,
 )
 from slopekg.engineering.risk import build_risk_screening
@@ -37,49 +35,14 @@ class ManualWorkflowTests(unittest.TestCase):
     def paths(self, root: Path) -> DemoPaths:
         return DemoPaths(root=root, output_dir=root / "output")
 
-    def test_manual_slope_values_overlay_generated_graph_without_mutating_it(self) -> None:
-        paths = self.paths(self.root)
-        save_slope_override("s1", {"fields": {"slope_height_m": 42, "material_nature": "岩质"}}, paths)
-        base = minimal_graph()
-        effective = apply_slope_overrides(base, paths)
-
-        self.assertNotIn("slope_height_m", base["nodes"][0]["props"])
-        self.assertEqual(effective["nodes"][0]["props"]["slope_height_m"], 42.0)
-        self.assertEqual(effective["nodes"][0]["props"]["slope_height_max_m"], 42.0)
-        self.assertIn("slope_height_m", effective["nodes"][0]["props"]["manual_override"]["fields"])
-
-    def test_dynamic_manual_value_requires_observation_date(self) -> None:
-        with self.assertRaisesRegex(ValueError, "数据日期"):
-            save_slope_override(
-                "s1", {"fields": {"deformation_observation": "发现新裂缝"}}, self.paths(self.root)
-            )
-
-    def test_schema_groups_cover_each_field_once_and_cannot_mutate_next_response(self) -> None:
+    def test_rule_schema_is_independent_and_cannot_mutate_the_next_response(self):
         schema = manual_schema()
-        codes = [code for group in schema['slope_field_groups'] for code in group['fields']]
-        self.assertCountEqual(codes, [spec['code'] for spec in schema['slope_fields']])
-        self.assertEqual(len(codes), len(set(codes)))
-        schema['slope_fields'][0]['label'] = 'changed'
-        schema['slope_field_groups'][0]['fields'].clear()
+        self.assertEqual(set(schema), {'rule_fields','rule_operators','rule_outputs','boundary'})
+        schema['rule_fields'][0]['label'] = 'changed'
+        schema['rule_operators'].clear()
         fresh = manual_schema()
-        self.assertNotEqual(fresh['slope_fields'][0]['label'], 'changed')
-        self.assertTrue(fresh['slope_field_groups'][0]['fields'])
-
-    def test_boolean_is_not_a_height_and_invalid_input_does_not_overwrite_record(self) -> None:
-        paths = self.paths(self.root)
-        save_slope_override('s1', {'fields': {'slope_height_m': 0}}, paths)
-        before = paths.slope_overrides_json.read_bytes()
-        with self.assertRaisesRegex(ValueError, '布尔值'):
-            save_slope_override('s1', {'fields': {'slope_height_m': True}}, paths)
-        self.assertEqual(paths.slope_overrides_json.read_bytes(), before)
-
-    def test_supplied_observation_date_is_validated_even_without_dynamic_fields(self) -> None:
-        paths = self.paths(self.root)
-        for invalid in ['2026-02-30', '20261020', 'yesterday']:
-            with self.subTest(date=invalid), self.assertRaisesRegex(ValueError, 'YYYY-MM-DD'):
-                save_slope_override('s1', {'fields': {'slope_height_m': 8}, 'observed_at': invalid}, paths)
-        result = save_slope_override('s1', {'fields': {'slope_height_m': 8}, 'observed_at': '2026-10-20'}, paths)
-        self.assertEqual(result['observed_at'], '2026-10-20')
+        self.assertNotEqual(fresh['rule_fields'][0]['label'], 'changed')
+        self.assertTrue(fresh['rule_operators'])
 
     def test_negative_manual_inspection_text_does_not_raise_alarm(self) -> None:
         graph = minimal_graph()

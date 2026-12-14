@@ -21,6 +21,9 @@ class PageCheckpointTests(TestCase):
             'document_id':'d','selected_physical_pages':[1,2,3],'original_source_sha256':'x',
             'files':[{'path':f'inputs/p{n}.png','physical_page':n,'kind':'source_page_image',
                       'sha256':str(n)} for n in (1,2,3)]}]}
+        from tests.support import write_form_contract
+        write_form_contract(self.ws,self.manifest)
+        write_form_contract(self.dest,self.manifest)
         self.sig=cp.contract(self.manifest,'v',{'model':'m'},{},'system','task')
         self.calls=[{'tool':'view_image','args':{'path':f'inputs/p{n}.png'},'time':'2026-12-11T10:00:00Z',
                      'status':'ok','full_page':True,'image_sha256':str(n),'call_id':'id'+str(n),
@@ -28,6 +31,7 @@ class PageCheckpointTests(TestCase):
         self.receipts=[{'number':1,'status':'complete','image_hashes':['1','2','3'],
                         'finished_at':'2026-12-11T10:00:03Z'}]
         self.facts=[{'id':f'f{n}','object':'s','document_id':'d','parent_object':'','field':'height',
+                     'field_code':'slope_height_m','item_key':'','time':'','scope':'',
                      'unit':'m','condition':'','value':n,'status':'ok','role':'observed','uncertainty':'',
                      'evidence':{'physical_page':n,'locator':'table','quote':f'{n}m'}} for n in (1,2,3)]
         self.pages=[{'document_id':'d','physical_page':n,'status':'complete','image_viewed':True,
@@ -40,7 +44,7 @@ class PageCheckpointTests(TestCase):
     def write(self, ws):
         dump(ws/'manifest.json',self.manifest)
         out=ws/'outputs'
-        dump(out/'objects.json',{'objects':[{'id':'s','name':'slope','document_id':'d','parent_object':'',
+        dump(out/'objects.json',{'objects':[{'id':'s','name':'slope','type':'slope','document_id':'d','parent_object':'',
                                              'source':{'physical_page':1}}]})
         dump(out/'figures.json',{'figures':[]})
         dump(out/'coverage.json',{'pages':self.pages})
@@ -117,8 +121,9 @@ class PageCheckpointTests(TestCase):
                 self.pages[1]['pending_relations']=['verify heading on page two']
                 for n, item in enumerate(self.facts):
                     item['object']='abc'[n]
+                    item['parent_object']=link.get('parent_object','') if n==0 else ''
                 self.write(self.ws)
-                objects=[{'id':k,'document_id':'d','source':{'physical_page':i}}
+                objects=[{'id':k,'type':'slope','document_id':'d','source':{'physical_page':i}}
                          for i,k in enumerate('abc',1)]
                 objects[0].update(link)
                 dump(self.ws/'outputs/objects.json',{'objects':objects})
@@ -139,11 +144,10 @@ class PageCheckpointTests(TestCase):
         dump(self.control/'exchanges/receipts.json',[{**self.receipts[0],'truncated':True}])
         self.assertIsNone(self.resume())
 
-    def test_manual_review_uses_the_original_delivery_for_coverage(self):
+    def test_unmodified_delivery_keeps_its_verified_coverage(self):
         self.checkpoint()
         self.assertEqual(len(self.resume()['pages']),3)
-        reviewed=[dict(f,model_status='ok',review_disposition='included') for f in self.facts]
-        self.assertFalse(validate_outputs(self.dest,self.manifest,[],facts_override=reviewed)['errors'])
+        self.assertFalse(validate_outputs(self.dest,self.manifest,[])['errors'])
 
     def test_contract_includes_source_settings_prompt_and_model(self):
         variants=[({**self.manifest,'reading_mode':'ocr'},'v',{'model':'m'},{},'system','task'),

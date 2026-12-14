@@ -15,31 +15,46 @@ def slope_kind(kind):
     return name if name in _SLOPE_KINDS or name in _HAZARD_KINDS else ''
 
 
+def object_roots(objects):
+    """Resolve only explicit links. A shared parent cannot own a child's identity."""
+    by_key = {o['key']: o for o in objects}
+    worksites = {key for key, obj in by_key.items() if slope_kind(obj.get('kind'))}
+    # A hazard containing several explicit slopes is context, not a slope in
+    # its own right. Keep its observations separate from every child.
+    parents = {by_key[key]['parent'] for key in worksites}
+    for key in worksites.intersection(parents):
+        if slope_kind(by_key[key].get('kind')) in _HAZARD_KINDS:
+            worksites.remove(key)
+            by_key[key]['context_only'] = True
+    roots = {}
+    for key, obj in by_key.items():
+        current, seen = key, set()
+        while current in by_key and current not in seen:
+            if current in worksites:
+                roots[key] = current
+                break
+            seen.add(current)
+            current = by_key[current]['parent']
+        else:
+            roots[key] = key
+    return roots
+
+
 def slope_groups(items):
-    """Items contain binding metadata and the normalized object of one source version."""
+    """A binding family is rooted at one explicitly typed worksite."""
     groups = defaultdict(list)
     for item in items:
-        groups[item.get('group_id') or item['id']].append(item)
+        groups[item['group_id']].append(item)
     result = []
     for key, members in groups.items():
-        # A hazard slope can be the only worksite in a design. When it is
-        # the parent of explicit slopes, show those instead of counting it twice.
-        slopes = [m for m in members if slope_kind(m.get('object', {}).get('kind'))]
-        if len(slopes) > 1:
-            slopes = [m for m in slopes if m['id'] != key or
-                      slope_kind(m['object']['kind']) not in _HAZARD_KINDS]
-        if not slopes:
-            slopes = [m for m in members if m['id'] == key and
-                      not m.get('object', {}).get('kind') and '边坡' in m['label']]
-        if not slopes:
+        primary = next((m for m in members if m['id'] == key), None)
+        obj = primary and primary['object']
+        if not obj or obj.get('context_only') or not slope_kind(obj.get('kind')):
             continue
-        for primary in slopes:
-            # Multiple explicit slopes under one hazard must remain separate.
-            selected = members if len(slopes) == 1 else [primary]
-            result.append({'id': primary['id'], 'label': primary['label'], 'group_id': key,
-                           'member_ids': [m['id'] for m in selected],
-                           'slope_id': primary.get('slope_id'),
-                           'facts': sum(len(m.get('object', {}).get('facts', [])) for m in selected)})
+        result.append({'id': key, 'label': primary['label'], 'group_id': key,
+                       'member_ids': [m['id'] for m in members],
+                       'slope_id': primary.get('slope_id'),
+                       'facts': sum(len(m['object'].get('facts', [])) for m in members)})
     return sorted(result, key=lambda g: g['label'])
 
 

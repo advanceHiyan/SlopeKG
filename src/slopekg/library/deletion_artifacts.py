@@ -5,6 +5,7 @@ from ..core.storage import read_json, read_jsonl
 
 def extend(paths, target, plan, tasks, dbs, block, library_row, index):
     from .deletion import ROUTES, DBS, ref, slope_targets
+    from .slope_library import folder as library_folder
     references=index.references; payload=index.payload
     lib=dbs.get(DBS[0],{})
     def rewrite(file,value,lines=False):
@@ -17,12 +18,9 @@ def extend(paths, target, plan, tasks, dbs, block, library_row, index):
         run=task['run'];others=[t['run'] for t in tasks if t['target']!=target]
         ids={target['id'],*task.get('aliases',[])}
         for item in tasks:
-            if item['target']!=target and references(item['run'].get('resumed_from'),ids):
-                # Resume owns its copied drafts. Its parent link is just provenance.
-                for file in item['files']:
-                    value=read_json(Path(file),{})
-                    if value.get('resumed_from') in ids:
-                        value.pop('resumed_from');rewrite(Path(file),value)
+            if (item['target'] != target and item['target']['route'] == target['route']
+                    and references(item['run'].get('resumed_from'), ids)):
+                block('续接任务仍在引用本次识别，请先处理续接任务：'+item['label'], item['target'])
         # Evidence consumers can reference a run path/hash rather than its ID.
         hashes={d.get('source_sha256') or d.get('sha256') for d in run.get('documents',[])}-{None,''}
         for database,tables in dbs.items():
@@ -88,17 +86,16 @@ def extend(paths, target, plan, tasks, dbs, block, library_row, index):
             snapshots=[s for s in lib.get('snapshots',[]) if s['source_hash']==sha and s['id'] not in plan['draft_snapshots']]
             consumers=any(references(r,{sha}) for r in others) or any(references(payload(r),{sha}) for db,ts in dbs.items() if db!=DBS[0] for rs in ts.values() for r in rs)
             if not snapshots and not consumers:
-                library_row('sources',source);remove(paths.output_dir/'slope-library/sources'/(sha+'.pdf'))
+                library_row('sources',source)
+                if source['managed']:remove(library_folder(paths)/'sources'/(sha+'.pdf'))
         if route=='basic':
-            # Basic publishes graph data which existing library slopes may still use.
+            # Basic's optional exports may still be referenced by a separate assessment.
             graph=read_json(paths.graph_json,{})
             slopes={n['id'] for n in graph.get('nodes',[]) if n.get('type')=='Slope'}
             for other in tasks:
                 if other['target']==target:continue
                 if any(d.get('source_adapter')=='basic_cache' or d.get('ocr_evidence') for d in other['run'].get('documents',[])):
                     block('先删除使用基读解析的任务：'+other['label'],other['target'])
-            for row in lib.get('slopes',[]):
-                if row['id'] in slopes:block('先删除基读已发布的边坡',ref('slope',row['id']))
             for table in ('assessment_case','hybrid_case'):
                 for db,ts in dbs.items():
                     for row in ts.get(table,[]):
@@ -130,22 +127,6 @@ def extend(paths, target, plan, tasks, dbs, block, library_row, index):
             for image in images:
                 file=Path(image);file=file if file.is_absolute() else paths.root/file
                 if file.is_relative_to(paths.assets_dir) and image not in other_refs and file.name not in other_names:remove(file)
-    if target['kind'] in {'slope','slope_batch'}:
-        ids={t['id'] for t in slope_targets(target)}
-        # Delete materialized rows carrying this slope, including generated fields and audit payloads.
-        folders=(paths.graph_dir,paths.web_data_dir,paths.extracted_dir,paths.output_dir/'risk',paths.manual_dir)
-        def prune(value):
-            if isinstance(value,list):return [prune(v) for v in value if not references(v,ids)]
-            if isinstance(value,dict):return {k:prune(v) for k,v in value.items() if k not in ids}
-            return value
-        for folder in folders:
-            for file in folder.glob('*'):
-                if file.suffix not in {'.json','.jsonl'} or file.name in {'rules.json','dossier_recognition.json','slope_overrides.json'}:continue
-                value=read_jsonl(file) if file.suffix=='.jsonl' else read_json(file,{})
-                if references(value,ids):rewrite(file,prune(value),file.suffix=='.jsonl')
-        # These are generated exports, never original source evidence.
-        for file in paths.graph_dir.glob('*.graphml'):
-            if references(file.read_text(encoding='utf-8'),ids):remove(file)
     if target['kind']=='assessment':
         database,_,table=target['route'].partition('|')
         case=next((payload(r) for r in dbs.get(database,{}).get(table,[]) if r['record_id']==target['id']),{})
@@ -184,7 +165,7 @@ def extend(paths, target, plan, tasks, dbs, block, library_row, index):
                              'control/assessment-previews','control/assessment-receipts',
                              'control/resume-drafts/assessment.json'):
                     remove(root/name)
-    if target['kind'] in {'task','slope','slope_batch','assessment','adopted','monitoring','inspection'}:
+    if target['kind'] in {'task','slope','slope_batch','assessment','monitoring','inspection'}:
         ids={t['id'] for t in slope_targets(target)}
         # Assessment runs include SDK dependencies; inspect their small ownership
         # manifests, never traverse those trees to search report text.
@@ -221,6 +202,3 @@ def extend(paths, target, plan, tasks, dbs, block, library_row, index):
                         while chunk:=stream.read(1024*1024):
                             if any(needle in tail+chunk for needle in needles):remove(file);break
                             tail=chunk[-overlap:]
-        audit=paths.manual_dir/'audit.jsonl'
-        rows=read_jsonl(audit)
-        if any(references(r,ids) for r in rows):rewrite(audit,[r for r in rows if not references(r,ids)],True)

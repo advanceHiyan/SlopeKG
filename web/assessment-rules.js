@@ -67,7 +67,7 @@
     const branch = $('#arBranch').value, mode = $('#arMode').value;
     const showOther = $('#arShowOther')?.checked;
     const currentRules = state.entries.filter(reading.isAssessmentRule);
-    const rows = state.entries.filter(e => (showOther || reading.isAssessmentRule(e)) && (!branch || e.branch === branch) && (!mode || e.mode === mode) && (!search || [e.title, e.condition_text, e.output_text, e.id, ...(e.input_requirements || []), ...(e.hazard_types || []), ...(e.sources || []).map(source => source.standard)].join(' ').toLowerCase().includes(search)));
+    const rows = state.entries.filter(e => (showOther || reading.isAssessmentRule(e)) && (!branch || e.branch === branch) && (!mode || e.mode === mode) && (!search || [e.title, e.condition_text, e.output_text, e.id, ...Object.values(e.archive_guide?.fields || {}).map(f => f.label), ...(e.input_requirements || []), ...(e.hazard_types || []), ...(e.sources || []).map(source => source.standard)].join(' ').toLowerCase().includes(search)));
     const active = currentRules.filter(e => e.executable).length;
     const context = currentRules.filter(e => e.kind === 'qualitative' && e.context_available).length;
     if (state.selected && !$('#arForm') && !rows.some(e => e.id === state.selected.id)) {
@@ -100,7 +100,7 @@
     calculationURL.searchParams.set('revision', e.revision);
     $('#arDetail').innerHTML = `<div class="ha-toolbar"><h2>${esc(e.title)}</h2>${historical ? '<button type="button" class="button secondary" data-action="latest" data-busy>回到当前版本</button>' : ''}</div>
       <p><span class="ha-tag">${esc(reading.modeLabel(e))}</span><span class="ha-tag">第 ${esc(e.revision)} 版${historical ? ' · 历史版本' : ''}</span>${e.adoption_status === 'not_confirmed' && e.kind !== 'incomplete' ? '<span class="ha-tag">尚未确认采用</span>' : ''}</p>
-      ${e.method_id && e.executable && !historical ? `<p><a class="button" href="${esc(calculationURL.href)}">${e.method_id === 'interval_score' && e.method_parameters?.unit === 'deg' ? '输入坡度试算' : '填写参数并计算'}</a> <small class="ha-muted">按第 ${esc(e.revision)} 版试算，不写入研判。</small></p>` : ''}
+      ${e.method_id && e.executable && !historical ? `<p><a class="button" href="${esc(calculationURL.href)}">${e.archive_guide?.slots?.some(slot => slot.codes.includes('slope_gradient')) && e.method_id === 'interval_score' ? '输入坡度试算' : '填写参数并计算'}</a> <small class="ha-muted">按第 ${esc(e.revision)} 版试算，不写入研判。</small></p>` : ''}
       ${e.parameter_error ? `<p class="ha-error">规则固定参数需维护后才能试算。${esc(e.parameter_error)}</p>` : ''}
       <div class="${e.source_status !== 'current' ? 'ha-error' : 'ha-rule-note'}"><strong>${e.source_status !== 'current' ? '暂不能采用' : '使用说明'}</strong><p>${esc(reading.availability(e))}</p>${e.source_status !== 'current' && !historical ? '<button type="button" class="button secondary" data-action="source" data-busy>核对并更新来源</button>' : ''}</div>
       <p class="ha-muted">${esc((e.hazard_types || []).join('、'))}${e.hazard_types?.length ? ' · ' : ''}${esc(branches[e.branch] || '')}</p>
@@ -108,6 +108,7 @@
       ${issueText.length ? `<div class="ha-rule-note ha-source-problem"><h3>原文中尚未解决的具体问题</h3>${bullet(issueText)}<p><button type="button" class="button small secondary" data-action="show-sources">查看对应原文与文件</button></p></div>` : ''}
       ${e.context?.formula_lines?.length ? `<section class="ha-formula"><h3>计算公式</h3>${e.context.formula_lines.map(line => `<p>${esc(line)}</p>`).join('')}</section>` : ''}
       ${e.input_requirements?.length ? `<h3>所需资料或参数</h3>${bullet(e.input_requirements)}` : ''}
+      ${reading.renderArchiveGuide(e)}
       <h3>${e.kind === 'incomplete' ? '导图原文说明' : '逐条对照判定条件'}</h3>${reading.renderConditions(e)}
       ${e.evaluation_policy ? `<h3>本条需要完成的核对</h3><p class="ha-muted">每个条件分别核对；缺失或冲突时不能提出低风险候选。系统同时排查中高风险迹象。</p>${bullet(e.evaluation_policy.conditions.map(c => c.title))}` : ''}
       ${e.limitations?.length ? `<details class="ha-rule-limits"><summary>适用范围与使用说明</summary>${reading.renderLimitations(e)}</details>` : ''}

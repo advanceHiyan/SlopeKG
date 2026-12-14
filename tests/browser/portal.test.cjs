@@ -26,73 +26,62 @@ async function portalPage(t, payloads) {
   return page;
 }
 
-test('legacy dossier shows historic coverage and opens this slope in the current attribute editor', async t => {
-  const slope = { id: 's1', label: 'G344 梅子沟', props: { slope_id: 'G344-1' } };
-  const fields = [
-    { code: 'start_coordinate', label_zh: '起点坐标', status: 'missing', requirement: 'risk_required' },
-    { code: 'slope_height_m', label_zh: '坡高', status: 'missing', requirement: 'risk_required' },
-    { code: 'deformation_observation', label_zh: '近期变形巡检', status: 'interface_reserved', requirement: 'risk_required' },
-    { code: 'risk_rules', label_zh: '已发布风险规则', status: 'interface_reserved', requirement: 'risk_required' },
-  ];
-  const report = { slope_id: slope.id, fields, risk_data_completeness: 0 };
-  const page = await portalPage(t, {
-    '/api/slopes': { rows: [slope] },
-    '/api/completeness': { reports: [report] },
-    '/api/slopes/s1': () => ({ slope, completeness: report }),
-    '/api/manual/slopes/s1': {fields:{}},
+test('an old archive bookmark opens the current dossier directly without a second editor',async t=>{
+  const identity={slope_id:'s1',name:'G344 梅子沟',revision:1,attributes:{route_code:'G344'},history:[]};
+  const slope={id:'s1',name:identity.name,identity};
+  const page=await portalPage(t,{
+    '/api/slope-library':request=>new URL(request.url()).searchParams.has('slope_id')?
+      {slope,identity,sources:[]}:{slopes:[slope],snapshots:[]},
+    '/api/attribute-dictionary':{compiled_contract:{fields:[{code:'slope_height_m',label:'坡高',unit:'m',data_type:'number'}]}},
+    '/api/slope-library/attributes':{slope_id:'s1',version:'one',records:[],adopted_records:[],sources:[]}
   });
-  await page.goto('http://slopekg.test/web/slopes.html?slope_id=s1');
-  const row = page.locator('#slopeRows tr');
-  const detail = page.locator('#slopeDetail');
-  await detail.getByText('静态资料 · 已有 0/2').waitFor();
-  assert.equal(await row.getByRole('button', { name: 'G344 梅子沟' }).count(), 1);
-  assert.equal(await row.getByText('系统编号 G344-1').count(), 1);
-  assert.equal(await detail.getByRole('heading', { name: 'G344 梅子沟' }).count(), 1);
-  assert.deepEqual(await row.locator('td').allTextContents().then(cells => cells.slice(-2)), ['0/2', '0/1']);
-  assert.equal(await page.getByText('风险规则发布状态').count(), 0);
-  assert.doesNotMatch(await row.textContent(), /%|未就绪/);
-  assert.equal(await detail.getByRole('button', { name: '人工录入' }).count(), 0);
-  const edit = detail.getByRole('link', {name:'查看档案与修改属性'});
-  assert.equal(await edit.getAttribute('href'), './slope-library.html?slope_id=s1#attributes');
-  assert.equal(await edit.isVisible(), true);
+  await page.goto('http://slopekg.test/web/slopes.html?slope_id=s1#attributes');
+  await page.locator('#attributes [data-fill-field="slope_height_m"]').waitFor();
+  const target=new URL(page.url());
+  assert.equal(target.pathname,'/web/slope-library.html');
+  assert.equal(target.searchParams.get('slope_id'),'s1');
+  assert.equal(target.hash,'#attributes');
+  assert.equal(await page.getByRole('heading',{name:'G344 梅子沟'}).count(),1);
+  assert.equal(await page.locator('#attributes').count(),1);
 });
 
-test('workbench distinguishes unknown conditions and keeps excluded original evidence visible', async t => {
-  const scope = {
-    time: { kind: 'report_period', start: '2021-06-16', end: '2021-07-05', raw: '报告共同外业时段' },
-    scenario: { code: 'unspecified', raw: '报告现状资料；各计算工况另列' },
+test('the current assessment separates unknown conditions from dated observations and keeps excluded sources readable', async t => {
+  const slope = {id:'s1',name:'G344 梅子沟'};
+  const evidence = {
+    evidence_id:'e1',source_kind:'document_excerpt',attribute_record_id:'r1',document:'G344 勘察报告.pdf',
+    field:'后缘裂缝',value:'有',page:4,quote:'原文中的历史观测记录',pdf_url:'/api/slope-library/source?source=report',
+    fact_scope:{subject:{part_raw:'坡顶后缘'},observation_time:{start:'2021-06-16',end:'2021-07-05'},scenario:{code:'unknown'}},
+    admissible:false,issues:['原文归属尚未核实']
   };
-  const slope = { id: 's1', label: 'G344 梅子沟', kind: 'graph' };
-  const source = { case_id: 'old', label: 'G344 勘察报告', workspace: 'main', scope };
-  const result = { result_id: 'r1', is_current: true, workflow_status: 'needs_evidence', review_status: 'pending' };
-  const reference = { source_case_id: source.case_id, variable_code: 'observations', scope,
-    status: 'excluded', reasons: ['scenario_unresolved'], evidence_refs: ['e1'] };
   const page = await portalPage(t, {
-    '/api/slope-assessment/catalog': { slopes: [slope] },
-    '/api/slope-assessment/slope': { slope, sources: [source, { ...source, case_id: 'old2' }], cases: [] },
-    '/api/slope-assessment/case': {
-      case: { case_id: 'c1', workspace_slope_id: slope.id, scope, resolution_version: 1, workspace_sources: [source],
-        workspace_fact_trace: [reference] },
-      facts: [], results: [result], contexts: [{
-        context_id: 'e1', source_name: 'G344 勘察报告.pdf', usable_for_evidence: false,
-        spans: [{ file_page_1_based: 4, quote: '原文中的历史观测记录', page_url: '/api/slope-assessment/evidence?page=4' }],
-      }],
-    },
+    '/api/slope-library':{slopes:[slope]},'/api/rules/entries':{entries:[]},
+    '/api/slope-assessment/methods':{methods:[]},'/api/slope-assessment/hybrid-history':{cases:[]},
+    '/api/slope-assessment/library-sources':request=>{
+      assert.equal(new URL(request.url()).searchParams.get('slope_id'),slope.id);
+      return {slope,evidence:[evidence],selection_version:'v1',suggestions:{}};
+    }
   });
-  await page.goto('http://slopekg.test/web/slope-assessment.html?slope_id=s1&case_id=c1');
-  const detail = page.locator('#wsCase');
-  await detail.getByText('缺少可采用的证据').waitFor();
-  assert.match(await detail.textContent(), /2021-06-16 至 2021-07-05.*工况未明确/s);
-  assert.doesNotMatch(await detail.textContent(), /时期未明确/);
-  assert.match(await detail.textContent(), /已有来源记录 1 条 · 通过组证检查 0 条 · 待核 0 条 · 未纳入 1 条/);
-  assert.equal(await detail.locator('#wsSupplement').isHidden(), true);
-  assert.equal(await detail.getByRole('link', { name: '回到准备评估' }).getAttribute('href'), '#wsSources');
-  assert.doesNotMatch(await page.locator('#wsSources').textContent(), /时期或工况不同/);
-  await page.getByText('资料采用明细与版本', {exact:true}).click();
-  await page.getByText('未纳入本次评估的来源记录 · 1 条').click();
-  await page.getByText('查看来源原文').click();
-  await page.getByText('原文中的历史观测记录').waitFor();
-  assert.equal(await page.getByRole('link', { name: '查看原页' }).getAttribute('href'), '/api/slope-assessment/evidence?page=4');
+  await page.goto('http://slopekg.test/web/slope-assessment.html?slope_id=s1');
+  await page.locator('#haEvidenceStep [data-view="blocked"]').click();
+  const blocked=page.locator('#haEvidenceList [data-unavailable="true"]');
+  assert.equal(await blocked.count(),1);
+  assert.equal(await blocked.getByRole('checkbox').isDisabled(),true);
+  assert.equal(await blocked.getByRole('checkbox').isChecked(),false);
+  await blocked.getByText('核对原文与原页 · 第 4 页').click();
+  await blocked.getByText('原文中的历史观测记录').waitFor();
+  assert.match(await blocked.locator('.scope-summary').textContent(),/观测时间2021-06-16 至 2021-07-05.*工况未明确/);
+  assert.match(await blocked.textContent(),/原文归属尚未核实/);
+  const pdf=new URL(await blocked.getByRole('link',{name:/打开 PDF 原页/}).getAttribute('href'),page.url());
+  assert.equal(pdf.pathname,'/api/slope-library/source');
+  assert.equal(pdf.searchParams.get('source'),'report');
+  assert.equal(pdf.hash,'#page=4');
+  const dossier=new URL(await blocked.getByRole('link',{name:'在档案中核对和修订'}).getAttribute('href'),page.url());
+  assert.equal(dossier.pathname,'/web/slope-library.html');
+  assert.equal(dossier.searchParams.get('slope_id'),slope.id);
+  assert.equal(dossier.hash,'#attributes');
+  await page.locator('#haCreateForm [data-step="2"]').click();
+  assert.match(await page.locator('.ha-review-summary').textContent(),/0 条证据/);
+  assert.equal(await page.locator('#haCreateForm [name=scenario]').inputValue(),'');
 });
 
 test('overview shows the two graph metrics and keeps completeness on the data page', async t => {

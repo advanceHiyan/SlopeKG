@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>核对入库 · SlopeKG</title>
+  <link rel="stylesheet" href="./pages.css">
+  <link rel="stylesheet" href="./navigation.css">
+  <link rel="stylesheet" href="./slope-review.css">
+</head>
+<body class="portal-body">
+<header class="site-header"></header>
+<main class="page-main review-main">
+  <a id="return" href="./slope-library.html">← 返回资料库</a>
+  <div class="page-heading">
+    <div><h1>核对入库</h1><p id="documents"></p></div>
+    <label id="jumpBox" hidden>跳到边坡<select id="groupJump"></select></label>
+  </div>
+  <div class="review-notice" id="notices" hidden></div>
+  <div class="review-status" id="status" role="status" aria-live="polite">正在核对资料、位置和档案…</div>
+  <button class="button secondary" id="retry" type="button" hidden>重新读取</button>
+  <section id="workspace" hidden>
+    <div id="groups"></div>
+    <footer id="actions">
+      <div><strong id="impact" aria-live="polite"></strong><p id="excluded"></p></div>
+      <button type="button" class="button" id="review">查看并保存</button>
+    </footer>
+  </section>
+  <section id="receipt" hidden tabindex="-1"></section>
+</main>
+<dialog id="evidence" aria-labelledby="evidenceTitle">
+  <header><h2 id="evidenceTitle">原文依据</h2><button type="button" class="button secondary" id="closeEvidence">返回表格</button></header>
+  <div id="quotes"></div>
+</dialog>
+<dialog id="confirm" aria-labelledby="summaryTitle">
+  <header><h2 id="summaryTitle">确认本次写入</h2></header>
+  <form id="saveForm">
+    <div id="summary"></div>
+    <label>操作人<input id="actor" maxlength="100" autocomplete="name" required></label>
+    <p id="saveStatus" role="status" aria-live="polite"></p>
+    <footer>
+      <button class="button secondary" type="button" id="back">返回表格</button>
+      <button class="button" type="submit" id="save">确认采用并保存</button>
+    </footer>
+  </form>
+</dialog>
+<script src="./navigation.js"></script>
+<script src="./api.js"></script>
+<script src="./slope-review.js"></script>
+</body>
+</html>

@@ -65,7 +65,8 @@ def _claim_id(document, raw):
     # This is ID lookup only; never rerun extraction or alter the saved object.
     from ..models.model_client import content_hash
     value = dict(raw)
-    if value.get('kind') in {'calculation', 'requirement'} and value.get('kind') == value.get('role') and not value.get('target'):
+    if (value.get('kind'),value.get('role')) in (('calculation','calculation'),('calculation','computed'),
+                                                ('requirement','requirement')) and not value.get('target'):
         value.update(original_kind=value['kind'], kind='fact')
     return 'd_' + content_hash([document, value])[:22]
 
@@ -86,6 +87,7 @@ def _provider_answer(paths, folder, key):
 
 def document_trace(paths, *, route='document', run_id='live', document='', claim_id=''):
     from ..debug.recognition_debug import _document, _read, _call_refs, _clean
+    from .document_workflow import audit_rows
     if route != 'document':
         raise ValueError('该追查入口只用于整读记录')
     run, folder, doc = _document(paths, route, run_id, document)
@@ -120,7 +122,9 @@ def document_trace(paths, *, route='document', run_id='live', document='', claim
         reviews = [r for r in valid.get('reviews', []) if r.get('claim_id') in ids]
         raw_reviews = [r for r in raw.get('reviews', []) if r.get('claim_id') in ids]
         flags = [r for r in valid.get('flags', []) if ids.intersection(r.get('claim_ids', []))]
-        input_claims = [c for k in ('claims', 'claim_index') for c in ctx.get(k, []) if c.get('id') in ids]
+        # Older saved traces already contain objects. No new request emits that layout.
+        index = audit_rows(ctx) if 'claim_columns' in ctx else ctx.get('claim_index', [])
+        input_claims = [c for c in [*ctx.get('claims', []),*index] if isinstance(c,dict) and c.get('id') in ids]
         call_groups = {g['id'] for g in ctx.get('groups', [])}
         call_blocks = {b['id'] for b in ctx.get('blocks', [])}
         stage = ref['stage']

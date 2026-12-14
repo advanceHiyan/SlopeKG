@@ -1,29 +1,8 @@
-"""Pure input normalization shared by manual records and rules."""
+"""Validate structured screening rules before they can be enabled."""
 import math
-from datetime import date
 from typing import Any
-from .manual_contract import RULE_FIELDS, RULE_OPERATORS, FIELD_SPECS, DYNAMIC_FIELDS
+from .manual_contract import RULE_FIELDS, RULE_OPERATORS
 
-
-def normalize_field_value(spec: dict[str, Any], value: Any) -> Any:
-    if value in (None, ""):
-        return None
-    if spec["type"] == "number":
-        if isinstance(value, bool):
-            raise ValueError(f"{spec['label']}必须为数字，不能为布尔值")
-        try:
-            number = float(value)
-        except (TypeError, ValueError, OverflowError) as exc:
-            raise ValueError(f"{spec['label']}必须为数字") from exc
-        if not math.isfinite(number):
-            raise ValueError(f"{spec['label']}必须为有限数字")
-        if number < spec.get("min", number) or number > spec.get("max", number):
-            raise ValueError(f"{spec['label']}超出允许范围")
-        return number
-    text = clean_text(value, 2000)
-    if spec["type"] == "enum" and text not in spec.get("options", []):
-        raise ValueError(f"{spec['label']}不在允许选项中")
-    return text
 
 def normalize_rule_value(operator: str, value: Any) -> Any:
     if operator == "exists":
@@ -45,20 +24,6 @@ def human_condition_text(conditions: list[dict[str, Any]], match: str) -> str:
         operator = RULE_OPERATORS.get(row.get("operator"), row.get("operator") or "未知运算符")
         parts.append(f"{field} {operator} {row.get('value')}")
     return joiner.join(parts)
-
-
-def normalize_observation_date(value: Any, *, required: bool = False) -> str:
-    observed_at = str(value or "").strip()
-    if required and not observed_at:
-        raise ValueError("补录近期巡检、降雨、地下水、监测或防护现状时必须填写数据日期")
-    if observed_at:
-        try:
-            parsed = date.fromisoformat(observed_at)
-            if parsed.isoformat() != observed_at:
-                raise ValueError("Noncanonical date")
-        except ValueError as exc:
-            raise ValueError("数据日期必须为 YYYY-MM-DD") from exc
-    return observed_at
 
 
 def normalize_manual_rule(body: dict[str, Any], *, rule_id: str, now: str) -> dict[str, Any]:
@@ -137,20 +102,3 @@ def normalize_manual_rule(body: dict[str, Any], *, rule_id: str, now: str) -> di
         "updated_at": now,
     }
     return rule
-
-
-def normalize_slope_input(body: dict[str, Any]) -> tuple[dict[str, Any], str, str]:
-    fields = body.get("fields")
-    if not isinstance(fields, dict):
-        raise ValueError("fields 必须是对象")
-    unknown = sorted(set(fields) - set(FIELD_SPECS))
-    if unknown:
-        raise ValueError(f"不支持的补录字段：{', '.join(unknown)}")
-    normalized = {}
-    for code, value in fields.items():
-        normalized_value = normalize_field_value(FIELD_SPECS[code], value)
-        if normalized_value not in (None, ""):
-            normalized[code] = normalized_value
-    observed_at = normalize_observation_date(body.get("observed_at"), required=bool(set(normalized) & DYNAMIC_FIELDS))
-    note = clean_text(body.get("note"), 2000)
-    return normalized, observed_at, note

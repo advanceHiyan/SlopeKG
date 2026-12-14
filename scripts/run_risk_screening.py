@@ -8,7 +8,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from slopekg.config import PATHS  # noqa: E402
-from slopekg.library.manual import apply_slope_overrides, merged_rule_library  # noqa: E402
+from slopekg.graph.queries import current_graph  # noqa: E402
+from slopekg.library.manual import merged_rule_library  # noqa: E402
 from slopekg.engineering.risk import build_risk_screening  # noqa: E402
 from slopekg.engineering.risk_evaluation import evaluate_risk_screening  # noqa: E402
 from slopekg.graph.schema import build_completeness  # noqa: E402
@@ -16,7 +17,7 @@ from slopekg.core.storage import ensure_dir, read_json, write_json  # noqa: E402
 
 
 def main() -> None:
-    graph = apply_slope_overrides(read_json(PATHS.graph_json, {"nodes": [], "edges": [], "evidence": []}))
+    graph = current_graph(PATHS)
     rules = merged_rule_library(read_json(PATHS.rules_json, {"execution_enabled": False, "publication_status": "not_generated", "rules": []}))
     completeness = build_completeness(graph)
     result = build_risk_screening(graph, rules, completeness)

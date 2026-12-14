@@ -16,8 +16,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 # 原始业务 PDF 输入；文件是否被任务或资料库引用需核查，不能按临时产物清理。
 RAW_DIR = ROOT / "data" / "rawPDF"
-# 人工维护的属性字典原件，和 data/ 下的需求、规范资料一起作为输入保存。
-ATTRIBUTE_DICTIONARY_FILE = ROOT / "data" / "初步需求" / "slope_attribute_data_dictionary_v0.2_feedback.json"
+# 唯一运行字典。历史需求原件留在 data/，修改说明时使用业务库中的变更记录。
+ATTRIBUTE_DICTIONARY_FILE = ROOT / "config" / "slope-fields.json"
 # 默认服务工作区：识别任务、资料库、规则和研判记录都在其下，含持久业务数据。
 OUTPUT_DIR = ROOT / "output" / "demo"
 WEB_DIR = ROOT / "web"
@@ -89,12 +89,8 @@ class DemoPaths:
 
     @property
     def manual_dir(self) -> Path:
-        """人工录入、更正、规则和审计记录，实际位于 output/demo/manual，须持久保存。"""
+        """人工规则和审计记录。"""
         return self.output_dir / "manual"
-
-    @property
-    def slope_overrides_json(self) -> Path:
-        return self.manual_dir / "slope_overrides.json"
 
     @property
     def manual_rules_json(self) -> Path:

@@ -105,7 +105,7 @@ class FigureCatalogTests(unittest.TestCase):
                      figure(1, [.11, .15, .37, .35], kind='photo', caption='已保存图题')]
             raw = json.dumps({'figures': items})
             with library.database(paths) as db:
-                db.execute("INSERT INTO sources VALUES (?, 'anonymous.pdf', ?)", (sha, len(pdf)))
+                db.execute("INSERT INTO sources VALUES (?, 'anonymous.pdf', ?, 1)", (sha, len(pdf)))
                 db.execute("INSERT INTO snapshots VALUES ('old', 'agent', 'run', ?, 'then', ?)",
                            (sha, raw))
             for field in (False, True):

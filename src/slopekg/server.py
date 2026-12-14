@@ -32,11 +32,8 @@ from .models.llm import DEFAULT_DEEPSEEK_MODEL
 from .graph.exporter import export_risk_standalone_html, export_standalone_html
 from .library.manual import (
     delete_manual_rule,
-    delete_slope_override,
     manual_schema,
     save_manual_rule,
-    save_slope_override,
-    slope_override_record,
 )
 from .graph.multimodal import multimodal_contract
 from .monitoring.monitoring import (
@@ -321,7 +318,6 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
             return
         for handler in (
             self._hybrid_assessment,
-            self._get_assessment_workspace,
             self._get_assessment_debug,
             self._get_standard_assessment,
             self._get_pipeline,
@@ -329,7 +325,6 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
             self._get_risk,
             self._get_graph,
             self._slope_library,
-            self._dossier_recognition,
             self._get_manual,
             self._get_schema,
             self._get_assets,
@@ -361,6 +356,15 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
         parsed = urlparse(self.path)
         if amap_route(self, parsed, PATHS):
             return
+        if parsed.path == "/api/settings/attribute-descriptions":
+            from .library.attribute_contract import edit_description, DescriptionConflict
+            try:
+                self.write_json(edit_description(PATHS, self.read_json_body()))
+            except DescriptionConflict as exc:
+                self.write_json({"error": str(exc)}, status=409)
+            except (ValueError, TypeError) as exc:
+                self.write_json({"error": str(exc)}, status=400)
+            return
         from .models.settings import route as model_settings_route
         if model_settings_route(self, parsed, PATHS): return
         if parsed.path.startswith('/api/recognition-debug/'):
@@ -369,10 +373,8 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
                 return
         for handler in (
             self._hybrid_assessment,
-            self._post_assessment_workspace,
             self._post_standard_assessment,
             self._slope_library,
-            self._dossier_recognition,
             self._post_manual,
             self._post_pipeline,
             self._post_rules,
@@ -399,14 +401,6 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
     def _hybrid_assessment(self, parsed: Any) -> bool:
         from .assessment.hybrid_assessment_http import route
         return route(self, parsed, PATHS)
-
-    def _get_assessment_workspace(self, parsed: Any) -> bool:
-        from .standard_assessment.workspace_http import get_route
-        return get_route(self, parsed, PATHS)
-
-    def _post_assessment_workspace(self, parsed: Any) -> bool:
-        from .standard_assessment.workspace_http import post_route
-        return post_route(self, parsed, PATHS)
 
     def _get_assessment_debug(self, parsed: Any) -> bool:
         from .standard_assessment.debug_http import get_route
@@ -448,14 +442,6 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
                         remaining-=len(chunk)
             except (BrokenPipeError,ConnectionResetError):pass
             except (OSError,ValueError) as exc:self.write_json({'error':str(exc)},status=HTTPStatus.BAD_REQUEST)
-            return True
-        if parsed.path == '/api/agent-recognition/corrections':
-            try:
-                from .DSHscan.review import review_state
-                query=parse_qs(parsed.query)
-                self.write_json(review_state(PATHS,query.get('run',[''])[0]))
-            except (OSError,ValueError,KeyError,TypeError) as exc:
-                self.write_json({'error':str(exc)},status=HTTPStatus.BAD_REQUEST)
             return True
         if parsed.path == '/api/agent-recognition':
             try:
@@ -658,57 +644,18 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
         if parsed.path == "/api/manual/schema":
             self.write_json(manual_schema())
             return True
-        if parsed.path.startswith("/api/manual/slopes/"):
-            slope_id = parsed.path.rsplit("/", 1)[-1]
-            if not find_slope(slope_id):
-                self.write_json({"error": f"unknown slope: {slope_id}"}, status=HTTPStatus.NOT_FOUND)
-            else:
-                self.write_json(slope_override_record(slope_id))
-            return True
         return False
 
     def _slope_library(self, parsed: Any) -> bool:
         from .library.slope_library_http import route
         return route(self, parsed, PATHS)
 
-    def _dossier_recognition(self, parsed: Any) -> bool:
-        if parsed.path != "/api/dossier-recognition":
-            return False
-        from .library import dossier_recognition
-
-        try:
-            if self.command == "GET":
-                query = parse_qs(parsed.query)
-                slope_id = (query.get("slope_id") or [""])[0]
-                run_id = (query.get("run") or [""])[0]
-                payload = (dossier_recognition.dossier(PATHS, slope_id) if slope_id
-                           else dossier_recognition.available_runs(PATHS, run_id))
-            else:
-                body = self.read_json_body()
-                if not isinstance(body, dict) or body.get("operation") not in ("link", "adopt"):
-                    raise ValueError("请选择关联资料或写入档案")
-                if body["operation"] == "adopt":
-                    self.write_json({"error": "旧识别结果仍可查看。请在边坡资料库打开整表，确认要写入档案的属性。",
-                                     "url": "/web/slope-library.html?slope_id=" + quote(str(body.get("slope_id", ""))) + "#attributes"},
-                                    status=HTTPStatus.GONE)
-                    return True
-                payload = dossier_recognition.link(PATHS, body)
-            self.write_json(payload)
-        except KeyError as exc:
-            self.write_json({"error": str(exc)}, status=HTTPStatus.NOT_FOUND)
-        except (dossier_recognition.DossierConflict, OSError) as exc:
-            self.write_json({"error": str(exc)}, status=HTTPStatus.CONFLICT)
-        except (TypeError, ValueError) as exc:
-            self.write_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
-        return True
-
-
     def _get_schema(self, parsed: Any) -> bool:
         if parsed.path == "/api/schema":
             self.write_json(read_json(PATHS.schema_json, schema_payload()))
             return True
         if parsed.path == "/api/attribute-dictionary":
-            self.write_json(attribute_dictionary_payload())
+            self.write_json(attribute_dictionary_payload(PATHS))
             return True
         if parsed.path == "/api/interfaces":
             self.write_json(baseline_interfaces(history_interfaces(monitoring_interfaces(read_json(PATHS.interfaces_json, interface_payload()), PATHS), PATHS), PATHS))
@@ -813,16 +760,6 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
 
 
     def _post_manual(self, parsed: Any) -> bool:
-        if parsed.path.startswith("/api/manual/slopes/"):
-            slope_id = parsed.path.rsplit("/", 1)[-1]
-            if not find_slope(slope_id):
-                self.write_json({"error": f"unknown slope: {slope_id}"}, status=HTTPStatus.NOT_FOUND)
-                return True
-            self.read_json_body()
-            self.write_json({"error": "旧补录入口已停用。请在边坡资料库打开档案，添加或修改属性并确认保存。",
-                             "url": "/web/slope-library.html?slope_id=" + quote(slope_id) + "#attributes"},
-                            status=HTTPStatus.GONE)
-            return True
         if parsed.path == "/api/manual/rules":
             try:
                 rule = save_manual_rule(self.read_json_body())
@@ -842,21 +779,6 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
 
 
     def _post_pipeline(self, parsed: Any) -> bool:
-        if parsed.path == '/api/agent-recognition/corrections':
-            try:
-                from .DSHscan.review import save_review
-                self.write_json(save_review(PATHS, self.read_json_body()))
-            except (OSError,ValueError,KeyError,TypeError) as exc:
-                self.write_json({'error':str(exc)}, status=HTTPStatus.BAD_REQUEST)
-            return True
-        if parsed.path == '/api/agent-recognition/store':
-            try:
-                from .DSHscan.service import store_reviewed_results
-                body=self.read_json_body()
-                if not isinstance(body,dict):raise ValueError('请求必须为对象')
-                self.write_json(store_reviewed_results(PATHS,str(body.get('run_id','')),body.get('candidate_revision')))
-            except (OSError,ValueError,TypeError) as exc:self.write_json({'error':str(exc)},status=HTTPStatus.BAD_REQUEST)
-            return True
         if parsed.path == '/api/agent-recognition/stop':
             try:
                 from .DSHscan.service import stop_agent
@@ -992,12 +914,6 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
             self.write_json({"error": "cross-origin request denied"}, status=HTTPStatus.FORBIDDEN)
             return
         parsed = urlparse(self.path)
-        if parsed.path.startswith("/api/manual/slopes/"):
-            slope_id = parsed.path.rsplit("/", 1)[-1]
-            self.write_json({"error": "旧人工记录仅供查看，未删除。需要更正时，请在边坡资料库修改档案属性。",
-                             "url": "/web/slope-library.html?slope_id=" + quote(slope_id) + "#attributes"},
-                            status=HTTPStatus.GONE)
-            return
         if parsed.path.startswith("/api/manual/rules/"):
             rule_id = parsed.path.rsplit("/", 1)[-1]
             deleted = delete_manual_rule(rule_id)
@@ -1246,10 +1162,6 @@ def current_rule_library() -> dict[str, Any]:
 
 def current_completeness() -> dict[str, Any]:
     return queries.current_completeness(PATHS)
-
-
-def find_slope(slope_id: str) -> dict[str, Any] | None:
-    return queries.find_slope(slope_id, PATHS)
 
 
 def current_risk_screening() -> dict[str, Any]:
