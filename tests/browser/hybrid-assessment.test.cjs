@@ -193,6 +193,21 @@ test('采用值只列一次，多个引文可查，不允许在研判中改原�
   assert.deepEqual(body.evidence_ids,['e1']);assert.equal(body.evidence_annotations,undefined);
 });
 
+test('现场线索和研判选项都显示中文是非，原文保持不变',async t=>{
+  const items=[{...evidence,field:'有无裂缝',value:false,quote:'其余路面未开裂'},
+    {...evidence,evidence_id:'e2',field:'有无设施损毁',value:true,quote:'护栏已损坏'},
+    {...evidence,evidence_id:'e3',field:'现有设施',value:['截水沟','护栏']}];
+  const ui=setup(t,'slope-assessment.html','?slope_id=s1',req=>req.operation==='library-sources'?
+    {...sources,evidence:items,suggestions:{evidence_ids:[],rule_ids:[],gaps:[],reasons:[],
+      leads:[{evidence_id:'e1',part:'路面',references:['R12'],reason:'缺资料阶段'}]}}:undefined);
+  await waitFor(()=>ui.find('.ha-suggestions'));
+  assert.match(ui.find('.ha-suggestions').textContent,/路面 · 有无裂缝 · 否/);
+  const list=ui.find('#haEvidenceList').textContent;
+  assert.match(list,/有无裂缝：否/);
+  assert.match(list,/有无设施损毁：是/);
+  assert.match(list,/现有设施：截水沟、护栏/);
+  assert.match(list,/其余路面未开裂/);
+});
 test('现场线索保留具体出处和缺阶段提示，不自动选为整坡依据',async t=>{
   const datum={...evidence,subject_id:'wall1',field:'损毁程度',value:'护栏下沉',page:23};
   const ui=setup(t,'slope-assessment.html','?slope_id=s1',req=>req.operation==='library-sources'?

@@ -15,7 +15,11 @@
   const label = value => labels[value] || value || '';
   const list = values => (values || []).length ? `<ul class="ha-notes">${values.map(v => `<li>${esc(typeof v === 'object' ? JSON.stringify(v) : v)}</li>`).join('')}</ul>` : '';
   const technicalDetails = errors => errors?.length ? `<details class="ha-technical-errors"><summary>查看技术详情</summary>${list(errors)}</details>` : '';
-  const valueText = value => value && typeof value === 'object' ? JSON.stringify(value) : String(value ?? '');
+  function valueText(value) {
+    if (typeof value === 'boolean') return value ? '是' : '否';
+    if (Array.isArray(value)) return value.map(valueText).join('、');
+    return value && typeof value === 'object' ? JSON.stringify(value) : String(value ?? '');
+  }
   const reading = window.SlopeRuleReading;
   const scopeUI = window.SlopeKGEvidenceScope;
   const basisLabel = value => ({direct_source:'依据来自原文，判断由模型提出',calculation:'计算回执',interpretation:'解释性推论，待核对',missing_evidence:'本次证据缺失'}[value] || '历史记录未区分依据类型');
