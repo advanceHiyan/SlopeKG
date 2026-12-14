@@ -48,8 +48,12 @@ class FieldTests(unittest.TestCase):
         self.assertEqual(initial['records'], [])
         body = dict(observer='前端验收', part='【验收】虚拟坡脚', observed_at='2026-12-12',
                     description='路上有落石（虚拟验收，无实际情况）', version=initial['version'],
-                    status='adopted', field_code='height', decision='adopt')
+                    status='adopted', decision='adopt')
         body['observed_at'] = min(body['observed_at'], date.today().isoformat())
+        # A field code is meaningful on a structured report. An unknown one
+        # must not silently turn into a free-text note.
+        self.notes({**body, 'field_code':'height'}, 400)
+        self.assertEqual(self.notes(), initial)
         saved = self.notes(body)
         self.assertEqual(saved, self.notes())
         self.assertEqual(saved['records'][0]['status'], 'pending')
@@ -65,6 +69,22 @@ class FieldTests(unittest.TestCase):
         api = HybridAssessment(self.paths)
         self.assertEqual(api.field_report(self.slope_id)['evidence'], [])
         self.assertEqual(api.sources(self.slope_id)['evidence'], [])
+
+    def test_structured_measurement_cannot_be_self_approved(self):
+        self.create()
+        initial = self.notes()
+        body = dict(observer='前端验收', part='坡面A', observed_at=date.today().isoformat(),
+                    description='虚拟量测，坡高约 28m', version=initial['version'],
+                    status='adopted', field_code='slope_height_m', raw_value='约28m', decision='adopt')
+        saved = self.notes(body)
+        self.assertEqual(saved, self.notes())
+        self.assertEqual(saved['records'][0]['status'], 'pending')
+        self.notes(body, 409)
+        view = slope_attributes.view(self.paths, self.slope_id)
+        row, = view['records']
+        self.assertEqual(row['field_code'], 'slope_height_m')
+        self.assertEqual(row['normalized_value'], {'value':'28','unit':'m','about':True})
+        self.assertFalse(HybridAssessment(self.paths).sources(self.slope_id)['evidence'])
 
     def test_invalid_date_blank_or_malformed_report_is_not_saved(self):
         self.create()

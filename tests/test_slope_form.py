@@ -155,6 +155,52 @@ class FormTests(unittest.TestCase):
         viewed=self.show(**self.scope,document_id='b')
         self.assertEqual([d['name'] for d in viewed['documents']],['b.pdf'])
 
+    def test_one_pdf_duplicate_locations_need_separate_decisions_before_creating(self):
+        rows={SITE+' 甲':[fact('slope_height_m',12,'m')],SITE+' 乙':[fact('slope_length_m',22,'m')],
+              NEXT:[fact('slope_height_m',18,'m')]}
+        preview=self.show(self.make('sites',rows))
+        sites=[g for g in preview['groups'] if g['problem']]
+        self.assertEqual(len(sites),2)
+        self.assertTrue(all(len(g['rows'])==1 and g['targets']==[{'id':'@new','name':'新建档案'}] for g in sites))
+        self.assertEqual(len(self.body(preview)['groups']),1)
+        with self.assertRaises(attrs.AttributeConflict):
+            self.commit(preview,[{'id':g['id'],'accept':[g['rows'][0]['id']]} for g in sites])
+        self.assertFalse(lib.catalog(self.paths)['slopes'])
+        choice={g['id']:{'slope_id':'@new','reason':g['name']+'，原文明确为独立工点'} for g in sites}
+        updated=self.show(**self.scope,targets=choice)
+        self.assertEqual(len(updated['groups']),3)
+        self.assertEqual(len(self.commit(updated)['slopes']),3)
+
+    def test_same_pdf_matching_one_archive_does_not_hide_other_sites(self):
+        slope=self.start()
+        rows={SITE+' 甲':[fact('slope_length_m',12,'m')],SITE+' 乙':[fact('slope_length_m',22,'m')],
+              NEXT:[fact('slope_height_m',18,'m')]}
+        view=self.show(self.make('sites',rows))
+        sites=[g for g in view['groups'] if g['problem']]
+        self.assertEqual(len(sites),2)
+        self.assertEqual(len(self.body(view)['groups']),1)
+        choices={g['id']:{'slope_id':slope,'reason':'同一档案'} for g in sites}
+        both=self.show(**self.scope,targets=choices)
+        self.assertEqual(sum(bool(g['problem']) for g in both['groups']),2)
+        choices[sites[1]['id']]={'slope_id':'@new','reason':'第二工点位于相邻位置'}
+        updated=self.show(**{**self.scope,'targets':choices})
+        self.assertTrue(all(not g['problem'] for g in updated['groups']))
+        self.assertEqual(len({r['id'] for r in self.commit(updated)['slopes']}),3)
+
+    def test_old_value_among_new_choices_only_adds_support(self):
+        slope=self.start()
+        rows=[fact('slope_height_m','约28','m',quote='about 28 m'),
+              fact('slope_height_m','约29','m',quote='about 29 m')]
+        view=self.show(self.make('choices',{SITE:rows}))
+        group,=view['groups']
+        row,=group['rows']
+        self.assertEqual(row['state'],'conflict')
+        same,other=sorted(row['choices'],key=lambda c:c['value'])
+        self.assertTrue(same['same'])
+        self.assertFalse(other['same'])
+        saved,=self.commit(view,[{'id':group['id'],'accept':[same['id']]}])['slopes']
+        self.assertEqual((saved['id'],saved['supported'],saved['replaced']),(slope,1,0))
+
     def test_symbol_and_duration_change_meaning_even_in_the_same_scenario(self):
         rows=[fact('stability.factor',val,'1',role='computed',item_key='one',
                    condition=condition, scenario='storm',symbol=symbol)
@@ -225,6 +271,22 @@ class FormTests(unittest.TestCase):
         self.assertEqual(len({r['position_key'] for r in factors}),2)
         view = self.show(dossier('second',15))
         rows = view['groups'][0]['rows']
+        self.assertEqual(sum(r['state']=='same' for r in rows),1)
+        self.assertEqual(sum(r['state']=='new' for r in rows),6)
+        self.assertEqual(sum(r['state']=='kept' for r in rows),6)
+        self.assertFalse(any(r['state']=='conflict' for r in rows))
+        # Only independent verification of scope can link different sources.
+        with self.assertRaises(ValueError):
+            self.show(**self.scope,resolutions={'invalid':{'subject_id':'foreign','reason':'同名'}})
+        scope = dict(self.scope)
+        scope.pop('resolutions',None)
+        resolutions={}
+        for _ in range(2):
+            for link in view['groups'][0]['subject_matches']:
+                match, = [s for s in link['choices'] if link['name']==s['label']]
+                resolutions[link['id']]={'subject_id':match['id'],'reason':'现场编号及所处断面复核一致'}
+            view=self.show(**scope,resolutions=resolutions)
+        rows=view['groups'][0]['rows']
         self.assertEqual(sum(r['state']=='same' for r in rows),6)
         changed, = [r for r in rows if r['state']=='conflict']
         self.assertEqual((changed['part'],changed['old'],changed['value']),('north','14 m','15 m'))
@@ -320,6 +382,32 @@ class FormTests(unittest.TestCase):
         opposite=self.show(self.make('opposite',{SITE.replace('右侧','左侧'):[fact('slope_length_m',120,'m')]}))
         self.assertFalse(opposite['groups'][0]['slope_id'])
         self.assertNotEqual(self.commit(opposite)['slopes'][0]['id'],s)
+
+    def test_origin_is_hint_and_cannot_assign_an_entire_report(self):
+        slope=self.start()
+        site=self.make('sites',{SITE:[fact('slope_length_m',120,'m')],
+                               NEXT:[fact('slope_height_m',30,'m')]})
+        preview=self.show(site,slope_id=slope)
+        here,other=sorted(preview['groups'], key=lambda g:g['name'])
+        self.assertEqual(here['slope_id'],slope)
+        self.assertFalse(other['slope_id'])
+        self.assertFalse(other['problem'])
+        self.assertTrue(here['rows'][0]['description'])
+        self.assertEqual({t['id'] for t in other['targets']},{slope,'@new'})
+        self.commit(preview,[{'id':other['id'],'accept':[other['rows'][0]['id']]}])
+        self.assertEqual(len(lib.catalog(self.paths)['slopes']),2)
+        self.assertEqual(len(attrs.adopted_evidence(self.paths,slope)),1)
+
+    def test_explicit_choice_can_link_when_matching_is_weak(self):
+        slope=self.start()
+        site=self.make('nomatch',{'现场点甲':[fact('slope_length_m',119,'m')]})
+        view=self.show(site)
+        group,=view['groups']
+        self.assertFalse(group['slope_id'])
+        choice={group['id']:{'slope_id':slope,'reason':'原件铭牌核实'}}
+        linked=self.show(**self.scope,targets=choice)
+        self.assertEqual(linked['groups'][0]['slope_id'],slope)
+        self.assertEqual(self.commit(linked)['slopes'][0]['id'],slope)
 
     def test_concurrent_reviewers_and_stale_manual_change(self):
         v=self.show(self.make())

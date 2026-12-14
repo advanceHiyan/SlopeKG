@@ -11,20 +11,21 @@ import unicodedata
 # Decimal powers relative to the common unit of each dimension.
 _UNITS = {
     'm': ('length', 0), 'km': ('length', 3), 'cm': ('length', -2), 'mm': ('length', -3),
-    '°': ('angle', 0), '%': ('percent', 0), 'm3': ('volume', 0),
+    '°': ('angle', 0), '%': ('percent', 0), 'm3': ('volume', 0), '万m3': ('volume', 4),
+    '条/单元': ('area_count', 0), '组': ('set_count', 0),
     'kPa': ('pressure', 3), 'MPa': ('pressure', 6), 'Pa': ('pressure', 0),
     'kN/m3': ('weight_density', 0), '条/m': ('frequency', 0),
     '1': ('dimensionless', 0),
 }
 _ALIAS = {
-    '米': 'm', '千米': 'km', '公里': 'km', '厘米': 'cm', '毫米': 'mm', '立方米': 'm3',
+    '米': 'm', '千米': 'km', '公里': 'km', '厘米': 'cm', '毫米': 'mm', '立方米': 'm3', '万立方米': '万m3',
     '度': '°', 'degree': '°', 'deg': '°', 'º': '°', '百分比': '%', 'percent': '%',
     '角度': '°', 'ratio': '坡比', '无量纲': '1', '千帕': 'kPa', '兆帕': 'MPa', '帕': 'Pa',
     '条/米': '条/m', '千牛/立方米': 'kN/m3',
     **{u.lower():u for u in _UNITS},
 }
 _NUM = r'[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)'
-_UNIT = r'[a-zA-Z°%条米度毫米厘米千公里立方兆帕牛/³]+3?'
+_UNIT = r'[a-zA-Z°%条米度毫米厘米千公里万单元组立方兆帕牛/³]+3?'
 _TESTS = {'>':'>','<':'<','>=':'>=','<=':'<=','≥':'>=','≤':'<=',
           '大于':'>','小于':'<','大于等于':'>=','小于等于':'<=',
           '不小于':'>=','不低于':'>=','不大于':'<=','不超过':'<=','至少':'>=','至多':'<='}
@@ -87,7 +88,7 @@ def number(spec, raw, unit=''):
     if len(stats) > 1 or (op and tail in _SUFFIX and tail!='左右') or (hi and (op or tail in ('以上','以下'))):
         raise ValueError('该项有多个不同限定，请拆分或核实原文')
     if spec.get('data_type') == 'integer':
-        if any([qual,op,hi,u,tail,declared]) or not re.fullmatch(r'[+-]?[0-9]+',lo):
+        if any([qual,op,hi,tail]) or any(t and unit_name(t)!=expected for t in (u,declared)) or not re.fullmatch(r'[+-]?[0-9]+',lo):
             raise ValueError('该项须为整数')
         n=int(lo)
         _check(n,bounds)
@@ -105,13 +106,15 @@ def number(spec, raw, unit=''):
     if actual=='坡比':
         raise ValueError('坡比请填写完整比例，如 1∶0.8')
     target = expected or actual
+    if spec.get('code') == 'monitoring.measurement' and actual != '°':
+        target = 'mm'
     if not target:
         # Axis values without an identified reference system are retained but
         # cannot be used as map points. Do not invent degrees or metres.
         target = actual = '1'
     a = _convert(lo,actual,target)
     b = _convert(hi,actual,target) if hi else None
-    if b is not None and b<a:
+    if b is not None and b<a and spec.get('code') not in ('slope_aspect_deg','plane.direction_deg'):
         raise ValueError('区间上限小于下限')
     for x in (a,b):
         if x is not None:

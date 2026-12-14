@@ -87,7 +87,8 @@ class SlopeAttributeHTTPTests(unittest.TestCase):
             scope = {'snapshot_id':snapshot,'slope_id':slope_id}
             preview = request(endpoint, {'operation':'preview',**scope})
             group = preview['groups'][0]
-            self.assertTrue(group['problem'])
+            self.assertFalse(group['slope_id'])
+            self.assertTrue(any(t['id']==slope_id and t['origin'] for t in group['targets']))
             scope['targets'] = {group['id']:{'slope_id':slope_id,'reason':'同一处原件'}}
             matched = request(endpoint,{'operation':'preview',**scope})
             group = matched['groups'][0]
@@ -155,11 +156,14 @@ class SlopeAttributeHTTPTests(unittest.TestCase):
                 initial = request(notes)
                 saved = request(notes, {'version': initial['version'], 'observer': '记录人', 'part': '坡脚',
                     'description': '独立上报', 'observed_at': '2020-03-04', 'operation': 'save_adopted',
-                    'confirmed': True, 'decision': 'adopt', 'status': 'adopted', 'field_code': 'height'})
+                    'confirmed': True, 'decision': 'adopt', 'status': 'adopted', 'field_code': 'height', 'raw_value': 6, 'unit':'m'})
                 current = request(path + '?slope_id=' + sid)
                 row = next(r for r in current['records'] if r['status'] == 'pending')
                 self.assertTrue(row['is_field_report'])
-                self.assertEqual(row['field_code'], 'remarks')
+                self.assertEqual(row['field_code'], 'height')
+                self.assertEqual(row['raw_value'],6)
+                self.assertFalse(row['admissible'])
+                self.assertFalse(row['assessment_eligible'])
                 action = {**actor, 'operation': 'handle_report', 'slope_id': sid, 'version': saved['version'],
                           'decision': decision, 'record_id': row['record_id'], 'record_revision': row['revision']}
                 for bad, status in (({'version': initial['version']}, 409), ({'confirmed': False}, 400),

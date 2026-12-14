@@ -65,7 +65,7 @@ def _origin(record):
         pages = sorted({r['physical_page'] for r in source['references']})
         source = [source['source_hash'], source['binding_id'], source['binding_revision'],
                   source['snapshot_id'], source['source_record_id'], pages]
-    return lib.digest([source, record['item_key'], record['fact_scope']])
+    return lib.digest([source,record.get('subject_id'),record['item_key'],record['fact_scope']])
 
 
 def _endpoint(kind, records, objects):
@@ -115,7 +115,7 @@ def catalog(paths):
         rows = db.execute('''
             SELECT s.id, s.revision, EXISTS (
                 SELECT 1 FROM attribute_records v WHERE v.slope_id=s.id
-                AND v.status='adopted' AND v.field_code IN (?,?,?,?,?,?)
+                AND v.status='adopted' AND v.entry_kind='dossier' AND v.field_code IN (?,?,?,?,?,?)
             ) AS has_coordinates
             FROM slopes s ORDER BY s.id''', tuple(_FIELDS)).fetchall()
         for row in rows:
@@ -124,7 +124,7 @@ def catalog(paths):
                 inputs = inputs or lib.DetailInputs(db, paths)
                 detail = lib.detail(paths, slope_id=row['id'], db=db, inputs=inputs, compact=True)
                 records = attrs._stored(db, row['id'])
-                coordinates = [v for v in records if v['field_code'] in _FIELDS]
+                coordinates = [v for v in records if v['entry_kind']=='dossier' and v['status']=='adopted' and v['field_code'] in _FIELDS]
                 view = attrs._view(paths, detail, coordinates, inputs.compiled, checks)
                 objects = {s['id']: s['snapshot']['object'] for s in detail['sources']}
                 points, reason = _points(view['adopted_records'], objects=objects)

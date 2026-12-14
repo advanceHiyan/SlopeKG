@@ -15,8 +15,9 @@ class IdentityConflict(ValueError):
     """A stale revision, duplicate business key, or unacknowledged conflict."""
 
 
-FIELDS = ('namespace', 'external_id', 'route_code', 'side', 'start_station_m', 'end_station_m')
-LABELS = dict(zip(FIELDS, ('编号所属范围', '外部边坡编号', '路线', '左右侧', '起点桩号（米）', '终点桩号（米）')))
+FIELDS = ('namespace', 'external_id', 'route_code', 'side', 'start_station_m', 'end_station_m',
+          'start_station_raw', 'end_station_raw', 'station_system')
+LABELS = dict(zip(FIELDS, ('编号所属范围', '外部边坡编号', '路线', '左右侧', '起点桩号（米）', '终点桩号（米）', '起点原文', '终点原文', '里程体系')))
 MATCHING_VERSION = 'slope-identity-proposals/2'
 
 
@@ -86,6 +87,19 @@ def validate_attributes(value):
         raise ValueError('请同时填写起点和终点桩号，或同时留空')
     if result.get('start_station_m', 0) > result.get('end_station_m', 0):
         raise ValueError('起点桩号不能大于终点桩号')
+    for key in ('start_station_', 'end_station_'):
+        if key+'raw' in result and key+'m' in result:
+            raw = normalized(result[key+'raw'])
+            station = re.fullmatch(r'K(\d+)\+(\d{1,3}(?:\.\d+)?)', raw)
+            if station:
+                meters = float(station[1] + station[2].partition('.')[0].zfill(3) +
+                               ('.'+station[2].partition('.')[2] if '.' in station[2] else ''))
+            elif re.fullmatch(r'\d+(?:\.\d+)?', raw):
+                meters = float(raw)
+            else:
+                raise ValueError('桩号原文无法确定米数，请保留原文并移除推算位置')
+            if meters != result[key+'m']:
+                raise ValueError('桩号原文与米数不一致，请核对原件')
     return result
 
 
@@ -147,7 +161,8 @@ def save_profile(db, slope_id, body):
     if not changes:
         return old
     db.execute("""UPDATE slopes SET name=?,revision=?,scope_revision=?,namespace=?,external_id=?,
-                  route_code=?,side=?,start_station_m=?,end_station_m=? WHERE id=?""",
+                  route_code=?,side=?,start_station_m=?,end_station_m=?,
+                  start_station_raw=?,end_station_raw=?,station_system=? WHERE id=?""",
                (name.strip(), new_revision, new_revision if change_scope else old['scope_revision'],
                 *(attrs.get(k) for k in FIELDS), slope_id))
     event = {'at': now(), 'actor': actor, 'reason': reason, 'changes': changes}
@@ -263,6 +278,9 @@ def source_identity(db, binding, cache=None):
                     continue
                 add('namespace', scope.strip(), original, raw.get('id'))
             if field in {'start_station_m', 'end_station_m'}:
+                add(field[:-1]+'raw', val, original, raw.get('id'))
+                if raw.get('station_system'):
+                    add('station_system', raw['station_system'], original, raw.get('id'))
                 station = re.fullmatch(r'K(\d+)\+(\d{1,3}(?:\.\d+)?)', normalized(val))
                 if station:
                     val = int(station[1])*1000 + float(station[2])
@@ -309,6 +327,12 @@ def source_identity(db, binding, cache=None):
                     raise ValueError()
             except (ValueError, TypeError):
                 attrs.pop(key, None)
+    if any(label+'在本来源中有不同表述' in message for message in conflicts
+           for label in ('里程体系','起点原文','终点原文')) or any(
+            key in attrs and not re.fullmatch(r'(?:K\d+\+\d{1,3}(?:\.\d+)?|\d+(?:\.\d+)?)', normalized(attrs[key]))
+            for key in ('start_station_raw','end_station_raw')):
+        attrs.pop('start_station_m',None)
+        attrs.pop('end_station_m',None)
     label = normalized(obj.get('label'))
     mixed = ('左侧' in label and '右侧' in label and not re.search('左右侧|双侧|两侧|对侧|左侧[、和及与/]右侧|右侧[、和及与/]左侧', label)
              and _same_range(label, attrs))
@@ -354,7 +378,10 @@ def compare(attrs, target):
             and attrs.get('external_id') and target.get('external_id')
             and normalized(attrs['external_id']) != normalized(target['external_id'])):
         conflicts.append('同一编号所属范围内的外部边坡编号不同：'+str(attrs['external_id'])+' / '+str(target['external_id']))
-    if all(k in a for a in (attrs, target) for k in ('start_station_m','end_station_m')):
+    if normalized(attrs.get('station_system') or attrs.get('route_code')) != normalized(
+            target.get('station_system') or target.get('route_code')) and (attrs.get('station_system') or target.get('station_system')):
+        conflicts.append('里程体系不同或缺少可比基准')
+    elif all(k in a for a in (attrs, target) for k in ('start_station_m','end_station_m')):
         a, b, c, d = (float(attrs['start_station_m']), float(attrs['end_station_m']),
                        float(target['start_station_m']), float(target['end_station_m']))
         if a == c and b == d:
@@ -366,7 +393,7 @@ def compare(attrs, target):
     return reasons, conflicts
 
 
-def proposals(db, source, *, target_id=''):
+def proposals(db, source, *, target_id='', include_all=False):
     attrs, name = source['attributes'], normalized(source['label'])
     rows = []
     for slope in db.execute('SELECT * FROM slopes ORDER BY id'):
@@ -387,7 +414,7 @@ def proposals(db, source, *, target_id=''):
         key = (normalized(attrs.get('namespace')), normalized(attrs.get('external_id')))
         if all(key) and any((k['namespace'], k['external_id']) == key for k in target['keys']):
             score = 100;reasons.append('已登记的外部编号及所属范围一致')
-        if slope['id'] == target_id or score:
+        if include_all or slope['id'] == target_id or score:
             position = ('route_code', 'side', 'start_station_m', 'end_station_m')
             missing = [LABELS[k] for k in position if k not in attrs or k not in target['attributes']]
             if conflicts or source.get('conflicts'):

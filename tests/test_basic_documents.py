@@ -283,7 +283,8 @@ class BasicReceiptTests(TestCase):
         self.assertEqual((material['attribute_code'], material['admission']),('material.cohesion','candidate'))
         self.assertEqual((material['raw']['item_key'],material['raw']['unit']),('砂岩','kPa'))
         self.assertEqual((dimension['raw']['scope'], dimension['raw']['role']),('设计单级 · A1','design'))
-        self.assertEqual((dimension['attribute_code'], dimension['admission']),('slope_height_m','candidate'))
+        # The legacy source retains its design geometry, but the shared current-state field must reject it.
+        self.assertEqual((dimension['attribute_code'], dimension['admission']),('slope_height_m','withheld'))
 
     def test_same_filename_with_new_original_cannot_reuse_an_old_document_assertion(self):
         self.add('slope_height_m',28,source_sha256='0'*64,document_id='a',source_object={'station':SITE})

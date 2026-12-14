@@ -223,7 +223,8 @@ class SlopeIdentityTests(unittest.TestCase):
         saved=lib.ingest(self.paths,run)
         binding=next(b for b in lib.detail(self.paths,snapshot_id=saved['snapshots'][0]['id'])['sources'] if b['label']=='K101+010-K101+110段边坡')
         observed=identity.preview(self.paths,binding_id=binding['id'])['source']
-        self.assertEqual(observed['attributes'],{'route_code':'G347','side':'右侧','start_station_m':101010.0,'end_station_m':101110.0})
+        self.assertEqual(observed['attributes'],{'route_code':'G347','side':'右侧','start_station_m':101010.0,'end_station_m':101110.0,
+                    'start_station_raw':'K101+010','end_station_raw':'K101+110'})
         self.assertEqual(observed['alternatives'],[])
         self.assertFalse(observed['conflicts'])
         doc['facts'].append(dict(base,id='conflict',object='slope',field='左右侧',field_code='side',value='左侧'))
@@ -255,7 +256,8 @@ class SlopeIdentityTests(unittest.TestCase):
         source,=lib.detail(self.paths,snapshot_id=saved['snapshots'][0]['id'])['sources']
         observed=identity.preview(self.paths,binding_id=source['id'])['source']
         self.assertEqual(observed['attributes'],{'route_code':'G351','side':'左侧',
-                                               'start_station_m':20200.5,'end_station_m':20350.0})
+                                               'start_station_m':20200.5,'end_station_m':20350.0,
+                    'start_station_raw':'K20+200.50','end_station_raw':'K20+350'})
         self.assertFalse(observed['conflicts'])
         self.assertEqual(observed['alternatives'][0]['value'],'A-01')
         self.assertIsNone(source['snapshot']['object']['facts'][-1]['attribute_code'])

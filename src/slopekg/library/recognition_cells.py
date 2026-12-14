@@ -5,6 +5,7 @@ table are separate from proposals and never become assessment inputs.
 """
 import re
 import unicodedata
+from decimal import Decimal
 
 from . import attribute_contract as fields, quantities
 from ..assessment.evidence_contract import normalize_fact_scope, SCENARIOS, ROLES
@@ -70,15 +71,100 @@ def check_scope(code, scope):
     declared = scenario.get('code')
     if declared and declared not in SCENARIOS:
         raise ValueError('工况编码无效，不能推断未说明的工况')
+    if scenario['status'] == 'not_applicable' and code in ('stability.factor','stability.requirement'):
+        raise ValueError('稳定计算或校核工况未说明时应留空，不能标为不适用')
     if scenario['status'] == 'known':
         single = explicit_scenario(scenario['raw'])
         if single and declared and declared != single:
             raise ValueError('工况编码与原文不符，请区分天然、正常、降雨、暴雨、饱和及地震工况')
         if single:
             scenario['code'] = single
-    expected = {'stability.factor':'computed','stability.requirement':'requirement'}.get(code)
+        elif re.fullmatch(r'(现状|现在|现有|现况|校核|设计|治理前|治理后)(工况|状态|条件)?',
+                          re.sub(r'\s+', '', scenario['raw'])):
+            # A phase or a verification case is not a natural/rainstorm load.
+            # Retain the literal heading and result, but do not supply a guessed code.
+            scenario['code'] = ''
+        elif declared and declared != 'other':
+            # "24h 暴雨" refines a single load. "暴雨+地震" does not.
+            terms = {v for k,v in _SINGLE_SCENARIO.items() if k in scenario['raw']}
+            if len(terms) > 1 or (terms and declared not in terms) or re.search(r'[+＋]', scenario['raw']):
+                raise ValueError('工况不能合并或替换。复合工况保留完整原词，scenario 用 other')
+    if code == 'design_note':
+        if scope.get('stage') != 'design' or scope.get('role') != 'design':
+            raise ValueError('拟设计内容须标 stage=design、role=design，实况另行记录')
+    elif 'design' in (scope.get('stage'), scope.get('role')):
+        raise ValueError('设计或建议不能填写实况。现实坡的方案归 design_note，纯拟建坡或公共要求留在资料层')
+    expected = {'stability.factor':'computed', 'stability.requirement':'requirement',
+                'stability.conclusion':'judgement'}.get(code)
     if expected and scope.get('role') != expected:
-        raise ValueError('稳定计算结果和要求值须分栏，分别标注 computed 和 requirement')
+        raise ValueError('稳定计算、要求和原文判定须分栏，分别标记 computed、requirement、judgement')
+
+
+def _check_evidence(code, raw, quotes):
+    """Reject incompatible source meanings, never relabel a source by keyword."""
+    text = '\n'.join(re.sub(r'\s+', '', q) for q in quotes)
+    if code.startswith(('start_coordinate.', 'end_coordinate.')):
+        if re.search(r'控制点|水准点|导线点|测站|钻孔|监测点', text) and not re.search(r'边坡[起止终]点', text):
+            raise ValueError('不能拿测点或钻孔作边坡端点，请另引明确的坡端点依据')
+    if code.startswith('collapses.'):
+        if not re.search(r'滑[塌坍]|slumping', text, re.I):
+            raise ValueError('实际滑塌须引用明确的滑塌原文。崩塌、落石、垮塌与滑坡分别按原意记录，不能替代滑塌')
+        if raw is True and re.search(r'(未发生|无|未见|暂无|有可能|可能发生|可能|易发生)(?:明显|实际)?滑[塌坍]', text):
+            raise ValueError('否定或预测不能证明实际滑塌，请核查对应灾次与时间')
+    if code.startswith('river_relation.'):
+        if not re.search(r'[江河溪]|river|stream', text, re.I):
+            raise ValueError('须有本坡与河流关系的直接依据，路基外侧或对岸的水库不能证明本坡临河')
+        if re.search(r'路基外侧|公路外侧|道路外侧|路对面|道路另一侧|对岸|项目沿线', text) and not re.search(
+                r'(本坡|坡脚|坡体|边坡).{0,12}[江河溪]', text):
+            raise ValueError('道路另一侧的地物不能证明本坡临河，需引用本坡的关系依据')
+    if code == 'rock.joint_set_count' and re.search(r'条[/／]m|每米|条[/／]米', text, re.I) and '组' not in text:
+        raise ValueError('节理密度不等于组数，请保留密度单位并核实结构面')
+    if code == 'stability.factor' and re.search(r'要求值|应不?[大小高低]于|设计要求|容许值', text):
+        if not re.search(r'计算值|计算结果|实际值|实算|计算得', text):
+            raise ValueError('现有引文仅支持要求值，请核实计算结果列和要求列，分开引用')
+    if code in ('slope_gradient','slope_height_m','slope_length_m','road_grade',
+                'facility_function','facility_dimensions') or code.startswith('protection_engineering.'):
+        proposal = r'原设计|拟[新扩改]?建|拟设|拟采用|计划建设|拟开挖|建议[增新修设]|设计坡[高度率比]'
+        actual = r'既有|已有|已建|已实施|实测|调查时|现状|原有|已设|目前|竣工|已完工'
+        if re.search(proposal, text):
+            clauses = re.split('[。；，,\n]', text)
+            for value in raw if isinstance(raw, list) else [raw]:
+                marker = re.escape(str(value))
+                if re.fullmatch(r'\d+(?:\.\d+)?', marker.replace('\\.', '.')):
+                    marker = rf'(?<![\d.]){marker}(?![\d.])'
+                relevant = [c for c in clauses if re.search(marker, c)]
+                if not re.search(actual, text) or (relevant and all(
+                        re.search(proposal, c) and not re.search(actual, c) for c in relevant)):
+                    raise ValueError('所引为原设计、拟建或建议。请单列 design_note，实况另引既有或建成证据')
+
+
+def _check_qualifiers(raw, parsed, quotes):
+    """A single unambiguous number cannot shed an adjacent qualifier in transit."""
+    if not isinstance(parsed, dict) or 'value' not in parsed:
+        return
+    number = re.search(quantities._NUM, unicodedata.normalize('NFKC', str(raw).replace('−','-')))
+    if not number:
+        return
+    target = Decimal(number[0])
+    prefixes = []
+    for quote in quotes:
+        text = unicodedata.normalize('NFKC', quote.replace('−','-'))
+        for found in re.finditer(quantities._NUM, text):
+            if Decimal(found[0]) == target:
+                prefixes.append(re.sub(r'\s+', '', text[:found.start()][-25:]))
+    if len(prefixes) != 1:
+        return
+    prefix = prefixes[0]
+    if re.search(r'(约为?|≈)$', prefix) and not parsed.get('about'):
+        raise ValueError('引文为近似值，请保留“约”')
+    stat = re.search(r'(最大|最小|平均)(?:值|坡高|高度|坡度|坡长|长度|宽度|厚度)?(?:为|约为?|≈)?$', prefix)
+    if stat and parsed.get('stat') != stat[1]:
+        raise ValueError('请按引文保留统计限定“'+stat[1]+'”')
+    for op in sorted(quantities._TESTS, key=len, reverse=True):
+        if prefix.endswith(op):
+            if parsed.get('op') != quantities._TESTS[op]:
+                raise ValueError('请按引文保留上下限或比较符“'+op+'”')
+            break
 
 
 def _date(raw):
@@ -102,6 +188,9 @@ def _scope(row, report, slope_id):
     condition, scenario = _string(row,'condition'), _string(row,'scenario')
     if scenario == 'unknown':
         scenario = ''
+    status = 'known' if condition else 'unknown'
+    if scenario == 'not_applicable':
+        scenario, status = '', 'not_applicable'
     role = _string(row,'role')
     if role == 'meta':
         role = 'unknown'
@@ -110,9 +199,11 @@ def _scope(row, report, slope_id):
     return normalize_fact_scope({
         'subject': {'part_raw': _string(row,'scope')},
         'observation_time': _date(_string(row,'time')), 'report_time': _date(report),
-        'scenario': {'raw':condition,'code':scenario, 'status':'known' if condition else 'unknown'},
-        'stage': _string(row,'stage'), 'role': role, 'mode':_string(row,'mode'),
-        'symbol':_string(row,'symbol'),
+        'scenario': {'raw':condition,'code':scenario, 'status':status},
+        'role': role,
+        **{name: _string(row,name) for name in (
+            'stage','scope_kind','topic','mode','method','parameter_kind','measure_kind','symbol')},
+        **({'measurement': row['measurement']} if 'measurement' in row else {}),
     }, object_id=slope_id)
 
 
@@ -136,5 +227,8 @@ def cell(row, spec, *, slope_id, quotes, report='', kind=''):
             raise ValueError('测量控制点不能填到边坡起终点')
     check_scope(code, scope)
     parsed = fields.normalize_value(spec,raw,unit)
+    _check_evidence(code, raw, quotes)
     quantities.check_excerpt(spec, raw, quotes, unit)
+    if spec['data_type'] == 'number':
+        _check_qualifiers(raw, parsed['normalized_value'], quotes)
     return {'field_code':code, 'raw_value':raw, 'unit':unit, 'item_key':key, 'fact_scope':scope, **parsed}

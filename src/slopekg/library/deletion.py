@@ -481,7 +481,10 @@ def preview(paths, target):
                 block('其他记录使用了边坡的关联资料：'+item['label'],item['target'])
         plan['effects'].append(f'删除边坡档案、{len(attributes)} 条属性及其核对历史')
         if bindings:plan['effects'].append('解除所属资料的边坡关联，保留识别草稿和来源任务；随后可连同草稿删除任务')
-        for table in ('attribute_changes','attribute_records','slope_identity_events','slope_identity_keys','slopes'):
+        count = sum(r['slope_id'] in ids for r in lib.get('slope_subjects',[]))
+        if count:
+            plan['effects'].append(f'删除档案中的 {count} 个局部对象')
+        for table in ('attribute_changes','attribute_records','slope_subjects','slope_identity_events','slope_identity_keys','slopes'):
             for row in lib.get(table,[]):
                 if row.get('slope_id') in ids or table=='slopes' and row['id'] in ids:library_row(table,row)
         for row in lib.get('bindings',[]):
@@ -494,6 +497,10 @@ def preview(paths, target):
     elif target['kind']=='attribute':
         if not any(r['record_id']==target['id'] for r in lib.get('attribute_records',[])):
             raise KeyError('属性记录不存在')
+        for related in attribute_refs:
+            if related['record_id']!=target['id'] and references(payload(related),{target['id']}):
+                block('现场原始上报与采用项或其修改历史相互引用，不能单独删除，请撤回现值或按档案核对',
+                      ref('attribute',related['record_id']))
         dependent_assessments({target['id']})
         for table in ('attribute_changes','attribute_records'):
             for row in lib.get(table,[]):
@@ -672,8 +679,8 @@ def _finish(paths, file, operation):
                 db.execute('PRAGMA foreign_keys=ON')
                 db.execute('PRAGMA secure_delete=ON')
                 for row in releases:
-                    db.execute('UPDATE bindings SET slope_id=NULL,revision=? WHERE id=?',(row['revision'],row['id']))
-                order=['attribute_changes','attribute_records','records','history','bindings','snapshots','intakes','sources','slope_identity_events','slope_identity_keys','slopes']
+                    db.execute('UPDATE bindings SET slope_id=NULL,subject_id=NULL,revision=? WHERE id=?',(row['revision'],row['id']))
+                order=['attribute_changes','attribute_records','records','history','bindings','snapshots','intakes','sources','slope_subjects','slope_identity_events','slope_identity_keys','slopes']
                 for row in sorted(changes,key=lambda r:order.index(r['table']) if r['table'] in order else -1):
                     where=' AND '.join('"'+k+'"=?' for k in row['where'])
                     db.execute('DELETE FROM "'+row['table']+'" WHERE '+where,tuple(row['where'].values()))

@@ -66,22 +66,42 @@ def _database(paths):
     db.row_factory = sqlite3.Row
     try:
         db.execute('PRAGMA foreign_keys=ON')
-        db.executescript('''
-          CREATE TABLE IF NOT EXISTS slopes(id TEXT PRIMARY KEY, name TEXT NOT NULL,
+        # Never initialize over a v1 dossier, including when only opening a page.
+        tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if tables and ('slope_subjects' not in tables or db.execute('PRAGMA user_version').fetchone()[0]!=2):
+            raise ValueError('档案库结构与当前程序不匹配，请在独立工作区验证后切换，原库未作修改')
+        db.executescript(('BEGIN;' if tables else 'BEGIN; PRAGMA user_version=2;')+'''
+          CREATE TABLE IF NOT EXISTS slopes(id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL,
             created_at TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0,
             scope_revision INTEGER NOT NULL DEFAULT 0 CHECK(scope_revision BETWEEN 0 AND revision),
             namespace TEXT, external_id TEXT, route_code TEXT, side TEXT CHECK(side IN ('左侧','右侧')),
             start_station_m REAL, end_station_m REAL,
+            start_station_raw TEXT CHECK(length(trim(start_station_raw))>0),
+            end_station_raw TEXT CHECK(length(trim(end_station_raw))>0),
+            station_system TEXT CHECK(length(trim(station_system))>0),
             CHECK((namespace IS NULL)=(external_id IS NULL)),
             CHECK((start_station_m IS NULL)=(end_station_m IS NULL)),
             CHECK(start_station_m>=0 AND end_station_m>=start_station_m));
+          CREATE TABLE IF NOT EXISTS slope_subjects(
+            id TEXT PRIMARY KEY NOT NULL CHECK(length(trim(id))>0), slope_id TEXT NOT NULL REFERENCES slopes(id),
+            parent_id TEXT CHECK(parent_id<>id), kind TEXT NOT NULL CHECK(length(trim(kind))>0),
+            label TEXT NOT NULL CHECK(length(trim(label))>0), anchor TEXT CHECK(length(trim(anchor))>0),
+            revision INTEGER NOT NULL DEFAULT 1, scope_revision INTEGER NOT NULL DEFAULT 1,
+            CHECK(scope_revision BETWEEN 1 AND revision), UNIQUE(slope_id,id),
+            FOREIGN KEY(slope_id,parent_id) REFERENCES slope_subjects(slope_id,id) DEFERRABLE INITIALLY DEFERRED);
+          CREATE INDEX IF NOT EXISTS subjects_parent ON slope_subjects(slope_id,parent_id);
+          CREATE UNIQUE INDEX IF NOT EXISTS subjects_anchor
+            ON slope_subjects(slope_id,coalesce(parent_id,''),kind,anchor) WHERE anchor IS NOT NULL;
           CREATE TABLE IF NOT EXISTS sources(hash TEXT PRIMARY KEY, name TEXT NOT NULL, size INTEGER NOT NULL,
             managed INTEGER NOT NULL CHECK(managed IN (0,1)));
           CREATE TABLE IF NOT EXISTS snapshots(id TEXT PRIMARY KEY, route TEXT NOT NULL, run_id TEXT NOT NULL,
             source_hash TEXT NOT NULL REFERENCES sources(hash), created_at TEXT NOT NULL, payload TEXT NOT NULL);
-          CREATE TABLE IF NOT EXISTS bindings(id TEXT PRIMARY KEY, source_hash TEXT NOT NULL REFERENCES sources(hash),
+          CREATE TABLE IF NOT EXISTS bindings(id TEXT PRIMARY KEY NOT NULL, source_hash TEXT NOT NULL REFERENCES sources(hash),
             label TEXT NOT NULL, slope_id TEXT REFERENCES slopes(id), revision INTEGER NOT NULL DEFAULT 0,
-            group_id TEXT NOT NULL REFERENCES bindings(id) DEFERRABLE INITIALLY DEFERRED);
+            subject_id TEXT, group_id TEXT NOT NULL REFERENCES bindings(id) DEFERRABLE INITIALLY DEFERRED,
+            CHECK(subject_id IS NULL OR slope_id IS NOT NULL),
+            FOREIGN KEY(slope_id,subject_id) REFERENCES slope_subjects(slope_id,id));
+          CREATE INDEX IF NOT EXISTS bindings_subject ON bindings(subject_id,slope_id);
           CREATE TABLE IF NOT EXISTS records(id TEXT PRIMARY KEY, snapshot_id TEXT NOT NULL REFERENCES snapshots(id),
             binding_id TEXT NOT NULL UNIQUE REFERENCES bindings(id), payload TEXT NOT NULL);
           CREATE TABLE IF NOT EXISTS history(id INTEGER PRIMARY KEY, binding_id TEXT NOT NULL REFERENCES bindings(id),
@@ -100,6 +120,7 @@ def _database(paths):
           CREATE INDEX IF NOT EXISTS history_binding ON history(binding_id);
           CREATE INDEX IF NOT EXISTS snapshots_run ON snapshots(route,run_id);
           CREATE INDEX IF NOT EXISTS intakes_run ON intakes(route,run_id);
+          COMMIT;
         ''')
         from .slope_identity import schema
         schema(db)
@@ -226,6 +247,16 @@ def _admission(fact, issues):
     return 'candidate' if not issues and fact['attribute_mapping_status'] == 'mapped' else 'withheld'
 
 
+def _contract_identity(run, doc):
+    # Freeze what the model actually saw. A later field edit cannot supply
+    # a missing historical definition or silently replace a known one.
+    manifest = run.get('attribute_contract') or {}
+    return {'dictionary_fingerprint':doc.get('dictionary_fingerprint') or run.get('dictionary_fingerprint')
+            or manifest.get('fingerprint'),
+            'structure_hash':doc.get('structure_hash') or run.get('structure_hash')
+            or manifest.get('structure_hash')}
+
+
 def _snapshot_key(run, doc, route, run_id):
     """Replaying the same recognized content after a rename has exactly one identity."""
     content = {key: doc[key] for key in (
@@ -234,6 +265,7 @@ def _snapshot_key(run, doc, route, run_id):
         'archived_figures', 'errors') if key in doc}
     return digest({'route': route, 'run_id': run_id, 'document': content,
                    'status': run.get('processing_status'), 'errors': run.get('errors', []),
+                   **_contract_identity(run, doc),
                    'image_policy': run.get('image_policy')})
 
 
@@ -425,6 +457,7 @@ def _ingest_document(paths, run, doc, route, run_id, *, db, source, snapshot_id,
                 'attribute_mapping_status': fact['attribute_mapping_status']})
     payload = {'document_id': doc['id'], 'name': source.name, 'source_sha256': sha,
         'source_document_id': doc.get('source_document_id', ''), 'source_summary': summary,
+        **_contract_identity(run, doc),
         'route': route, 'run_id': run_id, 'status': doc.get('status', run.get('processing_status')),
         'recognized_at': run.get('started_at', run.get('built_at', '')),
         'document_date': doc.get('document_date', ''),
@@ -622,7 +655,9 @@ def detail(paths, *, slope_id='', binding_id='', snapshot_id='', db=None, compac
             from .figure_catalog import suggest_case_figures
             suggest_case_figures(db, document, sources, identity_cache)
         from .slope_identity import profile
-        return {'slope': dict(slope) if slope else None, 'sources': sources, 'document':document,
+        from .slope_subjects import catalog as subjects
+        return {'subjects': subjects(db,slope_id) if slope else [],
+                'slope': dict(slope) if slope else None, 'sources': sources, 'document':document,
                 'identity': profile(db, slope_id) if slope else None}
 
 
@@ -708,9 +743,16 @@ def bind_in_transaction(db, paths, body, *, members=None, inputs=None):
             raise IdentityConflict('身份存在冲突：'+'；'.join(conflicts)+'。请核对原页并填写处理依据后明确确认')
         decision.update(action='confirm_source_identity', matches=candidate['reasons'], conflicts=conflicts,
                         conflict_reason=body.get('conflict_reason', ''), target_revision=identity['revision'])
+    operation = uuid.uuid4().hex
+    if old['slope_id'] and old['slope_id']!=target:
+        from .slope_attributes import detach
+        detach(db,paths,old['slope_id'],{s['id'] for s in related},actor,reason,operation)
     for item in related:
-        db.execute('UPDATE bindings SET slope_id=?,revision=revision+1 WHERE id=?', (target, item['id']))
+        local_id = item['subject_id'] if target and target == item['slope_id'] else None
+        db.execute('UPDATE bindings SET slope_id=?,subject_id=?,revision=revision+1 WHERE id=?',
+                   (target, local_id, item['id']))
         history = {'at': now(), 'actor': actor, 'reason': reason, 'from_slope': item['slope_id'],
+                   'operation_id':operation, 'from_subject': item['subject_id'], 'to_subject': local_id,
                    'to_slope': target, 'revision': item['revision']+1, **decision,
                    'related_objects': len(related)}
         db.execute('INSERT INTO history(binding_id,created_at,payload) VALUES(?,?,?)', (item['id'], now(), encoded(history)))

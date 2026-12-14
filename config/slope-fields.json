@@ -1,6 +1,6 @@
 {
   "schema_name": "slope_attributes",
-  "schema_version": "1.0.0",
+  "schema_version": "2.0.0",
   "sections": [
     {
       "code": "location_info",
@@ -10,44 +10,68 @@
           "code": "route_name",
           "label_zh": "路线名称",
           "data_type": "string",
-          "description": "该坡所在公路的名称。路线编号另填，项目名称或勘察单位名称不放在这里。"
+          "description": "该坡所在公路的名称。路线编号另填，项目名称或勘察单位名称不放在这里。",
+          "applies_to": "坡级现值",
+          "repeat_by": "每坡一个当前值",
+          "example": "南德线",
+          "exclude": "承建公司名"
         },
         {
           "code": "route_code",
           "label_zh": "路线编号",
           "data_type": "string",
           "description": "填适用于本段的路线编号，如 G209。保留字母和前导零，区分旧线、支线及改线。",
-          "identity": true
+          "identity": true,
+          "applies_to": "现实坡身份",
+          "repeat_by": "每坡一个当前值",
+          "example": "G347",
+          "exclude": "X205 是旧线路，不能与新线合并"
         },
         {
           "code": "slope_name",
           "label_zh": "边坡名称",
           "data_type": "string",
-          "description": "填这一处边坡的正式名称，可沿用已有档案名。资料中的灾点别名保留在出处中，不替换原名。",
-          "identity": true
+          "description": "仅采用正式坡名。无正式名时由路线、桩段、侧别生成展示标题，不反填正式名称。",
+          "identity": true,
+          "applies_to": "现实坡身份",
+          "repeat_by": "每坡一个当前值",
+          "example": "北山一号边坡",
+          "exclude": "一炷香是危岩体名"
         },
         {
           "code": "slope_code",
           "label_zh": "外部边坡编号",
           "data_type": "string",
           "description": "填管理方给这处坡的编号和所属编号范围。章节号和危岩块号不能代替。",
-          "identity": true
+          "identity": true,
+          "applies_to": "现实坡身份",
+          "repeat_by": "每坡一个当前值",
+          "example": "某管理处2025版G347台账 BP-012",
+          "exclude": "钻孔号ZK01或无编号体系的别名"
         },
         {
           "code": "start_station",
           "label_zh": "起点桩号",
           "data_type": "string",
-          "description": "填同一路线、同一里程体系下这处边坡的起点。原件有断链或支线前缀时保留，避免与项目起点混用。",
+          "description": "填同一路线、同一里程体系下这处边坡的起点。原件有断链或支线前缀时保留，避免与项目起点混用。仅边坡边界明确时用于身份。事件影响段、合同段或灾点定位留给对应对象。保留原文、前缀、里程体系与断链，系统米值用于筛选。",
           "format_hint": "Kxx+xxx",
-          "identity": true
+          "identity": true,
+          "applies_to": "现实坡身份",
+          "repeat_by": "每坡一个当前值",
+          "example": "K2402+458",
+          "exclude": "设计起点或影响段起点"
         },
         {
           "code": "end_station",
           "label_zh": "止点桩号",
           "data_type": "string",
-          "description": "填与本坡起点配对的终点桩号。简写桩号仅在能确定里程前缀时展开。资料缺终点时不按坡长反推。",
+          "description": "填与本坡起点配对的终点桩号。简写桩号仅在能确定里程前缀时展开。资料缺终点时不按坡长反推。只收同一边坡止点，地质分析段终点不自动升级为坡界。保留原文、前缀、里程体系与断链，起止属于同一路线。",
           "format_hint": "Kxx+xxx",
-          "identity": true
+          "identity": true,
+          "applies_to": "现实坡身份",
+          "repeat_by": "每坡一个当前值",
+          "example": "K2402+500",
+          "exclude": "文件名的合同段终点"
         },
         {
           "code": "side",
@@ -62,97 +86,111 @@
           "input_labels": {
             "左": "左侧",
             "右": "右侧"
-          }
+          },
+          "applies_to": "现实坡身份",
+          "repeat_by": "每坡一个当前值",
+          "example": "右侧",
+          "exclude": "河岸、图纸右边"
         },
         {
-          "code": "start_coordinate",
-          "label_zh": "起点坐标",
-          "data_type": "object",
-          "fields": [
-            {
-              "code": "x_or_longitude",
-              "label_zh": "X或经度",
-              "data_type": "number",
-              "description": "填明确属于坡起点的平面 X 或经度。和第二轴、坐标系配套记录，保留轴名、单位与精度。测量控制点不代填。",
-              "units": [
-                "°",
-                "m"
-              ],
-              "unit_constraints": {
-                "°": {
-                  "minimum": -180,
-                  "maximum": 180
-                }
-              }
-            },
-            {
-              "code": "y_or_latitude",
-              "label_zh": "Y或纬度",
-              "data_type": "number",
-              "description": "填同一坡起点的平面 Y 或纬度。只与同一测点的另一轴配对，不能把高程当纬度。",
-              "units": [
-                "°",
-                "m"
-              ],
-              "unit_constraints": {
-                "°": {
-                  "minimum": -90,
-                  "maximum": 90
-                }
-              }
-            },
-            {
-              "code": "crs",
-              "label_zh": "坐标参考系",
-              "data_type": "string",
-              "description": "填起点坐标采用的参考系。平面坐标按原件保留投影、分带和轴序信息。未说明时不猜坐标系，不直接落图。"
+          "code": "start_coordinate.x_or_longitude",
+          "label_zh": "起点坐标 / X或经度",
+          "data_type": "number",
+          "description": "填明确属于坡起点的平面 X 或经度。和第二轴、坐标系配套记录，保留轴名、单位与精度。测量控制点不代填。",
+          "units": [
+            "°",
+            "m"
+          ],
+          "unit_constraints": {
+            "°": {
+              "minimum": -180,
+              "maximum": 180
             }
-          ]
+          },
+          "applies_to": "坡起点",
+          "repeat_by": "每端点×基准一组，成对",
+          "example": "111.125 °",
+          "exclude": "控制点经度"
         },
         {
-          "code": "end_coordinate",
-          "label_zh": "止点坐标",
-          "data_type": "object",
-          "fields": [
-            {
-              "code": "x_or_longitude",
-              "label_zh": "X或经度",
-              "data_type": "number",
-              "description": "填明确属于坡终点的平面 X 或经度。核对桩号、轴名和单位，不能复制起点、中心点或控制点。",
-              "units": [
-                "°",
-                "m"
-              ],
-              "unit_constraints": {
-                "°": {
-                  "minimum": -180,
-                  "maximum": 180
-                }
-              }
-            },
-            {
-              "code": "y_or_latitude",
-              "label_zh": "Y或纬度",
-              "data_type": "number",
-              "description": "填同一坡终点的平面 Y 或纬度，保留原精度。与另一轴和终点所用坐标系配套。",
-              "units": [
-                "°",
-                "m"
-              ],
-              "unit_constraints": {
-                "°": {
-                  "minimum": -90,
-                  "maximum": 90
-                }
-              }
-            },
-            {
-              "code": "crs",
-              "label_zh": "坐标参考系",
-              "data_type": "string",
-              "description": "填终点实际使用的参考系。起止点共用同一套参考系须有依据，不能依数值大小猜测。"
+          "code": "start_coordinate.y_or_latitude",
+          "label_zh": "起点坐标 / Y或纬度",
+          "data_type": "number",
+          "description": "填同一坡起点的平面 Y 或纬度。只与同一测点的另一轴配对，不能把高程当纬度。",
+          "units": [
+            "°",
+            "m"
+          ],
+          "unit_constraints": {
+            "°": {
+              "minimum": -90,
+              "maximum": 90
             }
-          ]
+          },
+          "applies_to": "坡起点",
+          "repeat_by": "每端点×基准一组，成对",
+          "example": "31.125 °",
+          "exclude": "区域中心纬度"
+        },
+        {
+          "code": "start_coordinate.crs",
+          "label_zh": "起点坐标 / 坐标参考系",
+          "data_type": "string",
+          "description": "填起点坐标采用的参考系。平面坐标按原件保留投影、分带和轴序信息。未说明时不猜坐标系，不直接落图。",
+          "applies_to": "坡起点",
+          "repeat_by": "每端点×基准一组，成对",
+          "example": "CGCS2000 经纬度",
+          "exclude": "仅凭小数格式推坐标系"
+        },
+        {
+          "code": "end_coordinate.x_or_longitude",
+          "label_zh": "止点坐标 / X或经度",
+          "data_type": "number",
+          "description": "填明确属于坡终点的平面 X 或经度。核对桩号、轴名和单位，不能复制起点、中心点或控制点。",
+          "units": [
+            "°",
+            "m"
+          ],
+          "unit_constraints": {
+            "°": {
+              "minimum": -180,
+              "maximum": 180
+            }
+          },
+          "applies_to": "坡止点",
+          "repeat_by": "每端点×基准一组，成对",
+          "example": "111.127 °",
+          "exclude": "中间监测点"
+        },
+        {
+          "code": "end_coordinate.y_or_latitude",
+          "label_zh": "止点坐标 / Y或纬度",
+          "data_type": "number",
+          "description": "填同一坡终点的平面 Y 或纬度，保留原精度。与另一轴和终点所用坐标系配套。",
+          "units": [
+            "°",
+            "m"
+          ],
+          "unit_constraints": {
+            "°": {
+              "minimum": -90,
+              "maximum": 90
+            }
+          },
+          "applies_to": "坡止点",
+          "repeat_by": "每端点×基准一组，成对",
+          "example": "31.127 °",
+          "exclude": "起点纬度复制"
+        },
+        {
+          "code": "end_coordinate.crs",
+          "label_zh": "止点坐标 / 坐标参考系",
+          "data_type": "string",
+          "description": "填终点实际使用的参考系。起止点共用同一套参考系须有依据，不能依数值大小猜测。",
+          "applies_to": "坡止点",
+          "repeat_by": "每端点×基准一组，成对",
+          "example": "CGCS2000 经纬度",
+          "exclude": "借用另一张图坐标系"
         },
         {
           "code": "road_slope_relation",
@@ -162,13 +200,17 @@
           "enum": [
             "上行",
             "下行"
-          ]
+          ],
+          "applies_to": "坡与对应路段",
+          "repeat_by": "每对象每时段一值",
+          "example": "上行",
+          "exclude": "上边坡"
         },
         {
           "code": "road_grade",
           "label_zh": "公路等级",
           "data_type": "enum",
-          "description": "填该路段的公路技术等级。表头明确为公路等级时，“二级”可记为二级公路。不得套用边坡风险等级。",
+          "description": "填该路段的公路技术等级。表头明确为公路等级时，“二级”可记为二级公路。不得套用边坡风险等级。本项写道路实际等级。拟建或仅有原设计时归“拟设计内容”，不得回填本项。",
           "enum": [
             "高速公路",
             "一级公路",
@@ -181,13 +223,21 @@
             "二级": "二级公路",
             "三级": "三级公路",
             "四级": "四级公路"
-          }
+          },
+          "applies_to": "坡与对应路段",
+          "repeat_by": "每对象每时段一值",
+          "example": "二级公路",
+          "exclude": "升级目标替现状"
         },
         {
           "code": "maintenance_unit_name",
           "label_zh": "管养单位名称",
           "data_type": "string",
-          "description": "填承担本段管养职责的单位。勘察、施工、设计或委托单位只有明确承担管养时才可填。"
+          "description": "填承担本段管养职责的单位。勘察、施工、设计或委托单位只有明确承担管养时才可填。",
+          "applies_to": "坡与对应路段",
+          "repeat_by": "每对象每时段一值",
+          "example": "某公路养护站",
+          "exclude": "委托排险单位"
         },
         {
           "code": "construction_year",
@@ -197,32 +247,41 @@
           "constraints": {
             "minimum": 1900,
             "maximum_expression": "current_year"
-          }
+          },
+          "applies_to": "坡与对应路段",
+          "repeat_by": "每对象每时段一值",
+          "example": "2012",
+          "exclude": "勘察、设计或排险年份"
         },
         {
-          "code": "administrative_division",
-          "label_zh": "行政区划",
-          "data_type": "object",
-          "fields": [
-            {
-              "code": "province",
-              "label_zh": "省/自治区/直辖市",
-              "data_type": "string",
-              "description": "填边坡所在地的省级行政区。路段跨省时按本工点核实，不按出具报告的单位地址填写。"
-            },
-            {
-              "code": "city",
-              "label_zh": "市",
-              "data_type": "string",
-              "description": "填所在地的市、自治州等地级行政区，保留完整地名。只有路段信息时核对其适用范围。"
-            },
-            {
-              "code": "county_or_district",
-              "label_zh": "县/区",
-              "data_type": "string",
-              "description": "填本工点所在县、区或同级行政区。乡镇和村名留作位置补充，不替代县区。"
-            }
-          ]
+          "code": "administrative_division.province",
+          "label_zh": "行政区划 / 省/自治区/直辖市",
+          "data_type": "string",
+          "description": "填边坡所在地的省级行政区。路段跨省时按本工点核实，不按出具报告的单位地址填写。",
+          "applies_to": "坡所在行政区",
+          "repeat_by": "每对象每时段一值",
+          "example": "湖北省",
+          "exclude": "编制单位地址"
+        },
+        {
+          "code": "administrative_division.city",
+          "label_zh": "行政区划 / 市",
+          "data_type": "string",
+          "description": "填所在地的市、自治州等地级行政区，保留完整地名。只有路段信息时核对其适用范围。",
+          "applies_to": "坡所在行政区",
+          "repeat_by": "每对象每时段一值",
+          "example": "宜昌市",
+          "exclude": "图签所在地"
+        },
+        {
+          "code": "administrative_division.county_or_district",
+          "label_zh": "行政区划 / 县/区",
+          "data_type": "string",
+          "description": "填本工点所在县、区或同级行政区。乡镇和村名留作位置补充，不替代县区。",
+          "applies_to": "坡所在行政区",
+          "repeat_by": "每对象每时段一值",
+          "example": "远安县",
+          "exclude": "未经核对的同名县"
         }
       ]
     },
@@ -234,37 +293,49 @@
           "code": "slope_type",
           "label_zh": "边坡类型",
           "data_type": "enum",
-          "description": "按资料说明区分路堤、路堑。不能只根据上、下边坡字样或灾害类型反推。",
+          "description": "按资料说明区分路堤、路堑。不能只根据上、下边坡字样或灾害类型反推。天然山体未明示路堤或路堑时不强分。拟开挖后形成的坡只留原件。",
           "enum": [
             "路堤",
             "路堑"
-          ]
+          ],
+          "applies_to": "整坡",
+          "repeat_by": "每对象每时段一值",
+          "example": "路堑",
+          "exclude": "将开挖形成的坡"
         },
         {
           "code": "slope_height_m",
           "label_zh": "坡高",
           "data_type": "number",
-          "description": "记录整坡或指定部位的坡高。“最大坡高约 28 m”同时保留最大和约。危岩块高、挡墙高、海拔及路堑深度不直接代填。",
+          "description": "按整坡、段、剖面或已建分级分别记垂高，保留最大、约和范围。 拟建或仅有原设计时归“拟设计内容”，不得回填本项。",
           "unit": "m",
           "constraints": {
             "minimum": 0
-          }
+          },
+          "applies_to": "整坡／段／剖面",
+          "repeat_by": "部位×方向或口径×统计量",
+          "example": "最大坡高约28 m",
+          "exclude": "单块危岩高60 m"
         },
         {
           "code": "slope_length_m",
           "label_zh": "坡长",
           "data_type": "number",
-          "description": "记录原件明确属于这处坡的长度及方向。沿线长度与坡面斜长要分清，项目里程、灾点长度、危岩块长不能直接代填。",
+          "description": "记录原件明确属于这处坡的长度及方向。沿线长度与坡面斜长要分清，项目里程、灾点长度、危岩块长不能直接代填。沿线长度、坡面斜长、水平投影、方向未明分开。方向未明时保留原话，禁止直接比较。 未给整坡长度时，旁列已知灾点或单体长度并链接原页，不复制。",
           "unit": "m",
           "constraints": {
             "minimum": 0
-          }
+          },
+          "applies_to": "整坡／段／剖面",
+          "repeat_by": "部位×方向或口径×统计量",
+          "example": "沿线坡长60 m（表达示例）",
+          "exclude": "将任意灾点长度或工点跨度直接代入"
         },
         {
           "code": "slope_gradient",
           "label_zh": "坡度",
           "data_type": "number",
-          "description": "记录指定坡面或坡段的坡度和表达方式，按部位分行。约数和范围照录，坡比保留两端，不能把节理倾角当坡度。",
+          "description": "记录指定坡面或坡段的坡度和表达方式，按部位分行。约数和范围照录，坡比保留两端，不能把节理倾角当坡度。坡面P与岩层S分开，坡比注明竖向与水平次序。 拟建或仅有原设计时归“拟设计内容”，不得回填本项。",
           "units": [
             "°",
             "坡比",
@@ -278,18 +349,40 @@
             "%": {
               "minimum": 0
             }
-          }
+          },
+          "applies_to": "整坡／段／剖面",
+          "repeat_by": "部位×方向或口径×统计量",
+          "example": "下部岩质坡40°",
+          "exclude": "岩层倾角70°"
         },
         {
           "code": "slope_aspect_deg",
           "label_zh": "坡面倾向",
           "data_type": "number",
-          "description": "仅填坡面的倾向角。成对产状的倾角单独记为坡度，层面和节理面另记。",
+          "description": "仅填坡面的倾向角。成对产状的倾角单独记为坡度，层面和节理面另记。P记坡面，结构面走单独的产状。",
           "unit": "°",
           "constraints": {
             "minimum": 0,
             "maximum": 360
-          }
+          },
+          "applies_to": "整坡／段／剖面",
+          "repeat_by": "部位×方向或口径×统计量",
+          "example": "右侧山体170～220°",
+          "exclude": "J1倾向182°"
+        },
+        {
+          "code": "free_face_height_m",
+          "data_type": "number",
+          "unit": "m",
+          "constraints": {
+            "minimum": 0
+          },
+          "label_zh": "临空面高度",
+          "description": "标明临空面的上下界和坡段，只收垂直高差。",
+          "applies_to": "指定临空面",
+          "repeat_by": "部位×方向或口径×统计量",
+          "example": "临空面高12 m",
+          "exclude": "整坡或护墙高"
         },
         {
           "code": "material_nature",
@@ -300,19 +393,109 @@
             "土质",
             "岩质",
             "土岩混合"
-          ]
+          ],
+          "applies_to": "整坡／段／剖面",
+          "repeat_by": "每对象每时段一值",
+          "example": "岩质",
+          "exclude": "某试样为白云岩"
         },
         {
           "code": "lithology",
           "label_zh": "地层岩性",
           "data_type": "string",
-          "description": "记录对应层位、部位的岩土特征及原文地层代号。岩组和材料参数另列。"
+          "description": "记录对应层位、部位的岩土特征及原文地层代号。岩组和材料参数另列。",
+          "applies_to": "整坡／段／剖面",
+          "repeat_by": "每对象每时段一值",
+          "example": "厚层状白云岩",
+          "exclude": "项目全区地层混填"
+        },
+        {
+          "code": "geologic_structure",
+          "data_type": "string",
+          "label_zh": "岩土体结构",
+          "description": "记结构类型和所在层段，保留分类原词。",
+          "applies_to": "坡段或岩土体",
+          "repeat_by": "每对象每时段一值",
+          "example": "块状结构",
+          "exclude": "把岩性或顺向坡当作结构"
+        },
+        {
+          "code": "fault_distance_m",
+          "data_type": "number",
+          "unit": "m",
+          "constraints": {
+            "minimum": 0
+          },
+          "label_zh": "至断层距离",
+          "description": "注明断层标识、参照点、量距方式和测绘尺度，仅收有依据的距离。",
+          "applies_to": "坡或分区内的坡段",
+          "repeat_by": "参照断层或评价单元×统计口径",
+          "example": "距F1地表迹线300 m",
+          "exclude": "区内有断层即填零"
+        },
+        {
+          "code": "fault_density",
+          "data_type": "number",
+          "unit": "条/单元",
+          "constraints": {
+            "minimum": 0
+          },
+          "label_zh": "断裂密度",
+          "description": "记录调查单元、断裂统计量、面积口径及地图版本，须有明确覆盖关系。",
+          "applies_to": "评价分区与适用坡",
+          "repeat_by": "参照断层或评价单元×统计口径",
+          "example": "A单元断裂3条/单元",
+          "exclude": "拿J1每米条数代替"
+        },
+        {
+          "code": "valley_density",
+          "data_type": "number",
+          "unit": "条/单元",
+          "constraints": {
+            "minimum": 0
+          },
+          "label_zh": "沟谷密度",
+          "description": "仅收对该单元给定的沟谷密度和统计范围，记录沟谷定义。",
+          "applies_to": "评价分区与适用坡",
+          "repeat_by": "参照断层或评价单元×统计口径",
+          "example": "A单元沟谷5条/单元",
+          "exclude": "按沟谷数量估值"
+        },
+        {
+          "code": "toe_erosion",
+          "data_type": "string",
+          "label_zh": "坡脚冲刷与侵蚀",
+          "description": "说明坡脚临水部位、冲刷掏蚀或明确未见及时间。",
+          "applies_to": "指定坡脚",
+          "repeat_by": "每对象每时段一值",
+          "example": "坡脚局部掏空",
+          "exclude": "公路跨河"
+        },
+        {
+          "code": "groundwater",
+          "data_type": "string",
+          "label_zh": "地下水与现场湿润状况",
+          "description": "分部位记地下水层位、补排和水位，另按现地观测记录土体干湿、泉点或积水及日期。不得由未见渗出推定干燥。",
+          "applies_to": "水文单元或坡段",
+          "repeat_by": "每对象每时段一值",
+          "example": "基岩裂隙水",
+          "exclude": "未见渗出即无地下水"
+        },
+        {
+          "code": "human_activity",
+          "data_type": "string",
+          "label_zh": "人类工程活动",
+          "description": "记录有依据的开挖、爆破、堆载等实际活动及时间，不推断致灾因果。",
+          "applies_to": "坡或作用部位",
+          "repeat_by": "每对象每时段一值",
+          "example": "坡脚已开挖",
+          "exclude": "拟挖方"
         },
         {
           "code": "slope_structure",
           "label_zh": "斜坡结构",
           "data_type": "enum",
-          "description": "记录岩层和坡面相对关系所描述的斜坡结构。某组节理顺坡，不等于整坡为顺向坡。",
+          "description": "记录岩层和坡面相对关系所描述的斜坡结构。某组节理顺坡，不等于整坡为顺向坡。新增切向坡，原词与横向坡不合并。",
           "when": {
             "field": "material_nature",
             "in": [
@@ -324,90 +507,105 @@
             "顺向坡",
             "斜向坡",
             "横向坡",
-            "逆向坡"
-          ]
+            "逆向坡",
+            "切向坡"
+          ],
+          "applies_to": "整坡／段／剖面",
+          "repeat_by": "每对象每时段一值",
+          "example": "切向坡",
+          "exclude": "默转为横向坡"
         },
         {
-          "code": "river_relation",
-          "label_zh": "边坡与河流位置",
-          "data_type": "object",
-          "fields": [
-            {
-              "code": "is_river_adjacent",
-              "label_zh": "是否临河",
-              "data_type": "boolean",
-              "description": "记录本坡是否临河。项目沿线有河流不等于本坡临河，未提及就留空。"
-            },
-            {
-              "code": "bank_side",
-              "label_zh": "所在河岸",
-              "data_type": "enum",
-              "description": "填边坡在所临河段的左岸或右岸。不能用路线左右侧代替河岸方向。",
-              "when": {
-                "field": "river_relation.is_river_adjacent",
-                "in": [
-                  true
-                ]
-              },
-              "enum": [
-                "左岸",
-                "右岸"
-              ]
-            },
-            {
-              "code": "river_reach_geometry",
-              "label_zh": "临河地形",
-              "data_type": "enum",
-              "description": "描述本坡所临河段的岸线形态。弯道内外侧、坡面凹凸或冲刷程度不能直接代填。",
-              "when": {
-                "field": "river_relation.is_river_adjacent",
-                "in": [
-                  true
-                ]
-              },
-              "enum": [
-                "凹岸",
-                "凸岸",
-                "直线段"
-              ]
-            }
-          ]
+          "code": "river_relation.is_river_adjacent",
+          "label_zh": "边坡与河流位置 / 是否临河",
+          "data_type": "boolean",
+          "description": "记录本坡是否临河。项目沿线有河流不等于本坡临河，未提及就留空。临河须有该坡与水体关系证据。路线另一侧水库不算。",
+          "applies_to": "临河坡段",
+          "repeat_by": "每对象每时段一值",
+          "example": "该坡脚紧邻河道",
+          "exclude": "公路另一侧有水库"
         },
         {
-          "code": "vegetation_condition",
-          "label_zh": "植被情况",
-          "data_type": "object",
-          "fields": [
-            {
-              "code": "density",
-              "label_zh": "植被疏密程度",
-              "data_type": "enum",
-              "description": "填坡面植被疏密程度及观察范围。局部裸露不能推出整坡无植被。",
-              "enum": [
-                "茂密",
-                "稀疏",
-                "无"
-              ]
-            },
-            {
-              "code": "has_deformation_sign",
-              "label_zh": "植被是否存在变形迹象",
-              "data_type": "boolean",
-              "description": "填植被是否出现与变形相关的迹象。仅说明植被茂密、枯萎或有树木不够。"
-            },
-            {
-              "code": "deformation_description",
-              "label_zh": "植被变形迹象说明",
-              "data_type": "string",
-              "description": "写明出现迹象的位置和表现，如某处树干倾斜或错列。推测的变形原因与所见现象分开。",
-              "when": {
-                "field": "vegetation_condition.has_deformation_sign",
-                "in": [
-                  true
-                ]
-              }
-            }
-          ]
+          "code": "river_relation.bank_side",
+          "label_zh": "边坡与河流位置 / 所在河岸",
+          "data_type": "enum",
+          "description": "填边坡在所临河段的左岸或右岸。不能用路线左右侧代替河岸方向。",
+          "when": {
+            "field": "river_relation.is_river_adjacent",
+            "in": [
+              true
+            ]
+          },
+          "enum": [
+            "左岸",
+            "右岸"
+          ],
+          "applies_to": "临河坡段",
+          "repeat_by": "每对象每时段一值",
+          "example": "左岸",
+          "exclude": "路线左侧"
+        },
+        {
+          "code": "river_relation.river_reach_geometry",
+          "label_zh": "边坡与河流位置 / 临河地形",
+          "data_type": "enum",
+          "description": "描述本坡所临河段的岸线形态。弯道内外侧、坡面凹凸或冲刷程度不能直接代填。",
+          "when": {
+            "field": "river_relation.is_river_adjacent",
+            "in": [
+              true
+            ]
+          },
+          "enum": [
+            "凹岸",
+            "凸岸",
+            "直线段"
+          ],
+          "applies_to": "临河坡段",
+          "repeat_by": "每对象每时段一值",
+          "example": "凹岸",
+          "exclude": "山谷的凹坡"
+        },
+        {
+          "code": "vegetation_condition.density",
+          "label_zh": "植被情况 / 植被疏密程度",
+          "data_type": "enum",
+          "description": "填坡面植被疏密程度及观察范围。局部裸露不能推出整坡无植被。",
+          "enum": [
+            "茂密",
+            "稀疏",
+            "无"
+          ],
+          "applies_to": "坡或分区",
+          "repeat_by": "每对象每时段一值",
+          "example": "稀疏",
+          "exclude": "较发育强转为茂密"
+        },
+        {
+          "code": "vegetation_condition.has_deformation_sign",
+          "label_zh": "植被情况 / 植被是否存在变形迹象",
+          "data_type": "boolean",
+          "description": "填植被是否出现与变形相关的迹象。仅说明植被茂密、枯萎或有树木不够。",
+          "applies_to": "坡或分区",
+          "repeat_by": "每对象每时段一值",
+          "example": "树干弯曲且记录为变形",
+          "exclude": "只有灌木稀疏"
+        },
+        {
+          "code": "vegetation_condition.deformation_description",
+          "label_zh": "植被情况 / 植被变形迹象说明",
+          "data_type": "string",
+          "description": "写明出现迹象的位置和表现，如某处树干倾斜或错列。推测的变形原因与所见现象分开。",
+          "when": {
+            "field": "vegetation_condition.has_deformation_sign",
+            "in": [
+              true
+            ]
+          },
+          "applies_to": "坡或分区",
+          "repeat_by": "每对象每时段一值",
+          "example": "坡顶树干整体倾斜",
+          "exclude": "建筑物倾斜"
         },
         {
           "code": "engineering_geological_group",
@@ -431,26 +629,28 @@
             "冻土",
             "黄土",
             "风积砂"
-          ]
+          ],
+          "applies_to": "坡或分区",
+          "repeat_by": "每对象每时段一值",
+          "example": "卵砾类土",
+          "exclude": "仅凭岩名自定岩组"
         },
         {
           "code": "protection_engineering.has_protection",
           "label_zh": "是否有防护工程",
           "data_type": "boolean",
-          "description": "记录调查时是否已有防护工程，并注明适用部位。拟采取的工程措施不能证明已经建成。"
+          "description": "记录调查时是否已有防护工程，并注明适用部位。拟采取的工程措施不能证明已经建成。 拟建或仅有原设计时归“拟设计内容”，不得回填本项。",
+          "applies_to": "整坡或坡段",
+          "repeat_by": "每对象每时段一值",
+          "example": "已有锚杆框架",
+          "exclude": "邻段矿堆下设挡墙"
         },
         {
           "code": "protection_engineering.drainage_facility_types",
           "label_zh": "排水设施类型",
           "data_type": "array<enum>",
-          "description": "记录现场已有排水设施的种类和位置。设计新增、拆除和既有分开，保留原设施名称。",
+          "description": "按实际排水设施填写，独立于防护总项，未写大类也可填。有明细时按已知排水实物汇总，原文只有总表时可记录有界总表，不推造设施。 拟建或仅有原设计时归“拟设计内容”，不得回填本项。",
           "unique_items": true,
-          "when": {
-            "field": "protection_engineering.has_protection",
-            "in": [
-              true
-            ]
-          },
           "enum": [
             "边沟",
             "截水沟",
@@ -460,143 +660,260 @@
             "渗井及排水隧洞",
             "斜仰排水孔",
             "其他"
-          ]
+          ],
+          "applies_to": "整坡或段，按时段汇总",
+          "repeat_by": "每对象一组，组内去重",
+          "example": "现有边沟、排水沟",
+          "exclude": "拟建截水沟"
         },
         {
-          "code": "protection_engineering.protection_facilities",
-          "label_zh": "防护设施类型",
-          "data_type": "array<object>",
-          "item_fields": [
-            {
-              "code": "category",
-              "label_zh": "防护设施大类",
-              "data_type": "enum",
-              "description": "一处设施一行，记其防护用途大类。多个部位同类设施仍可分别记录。",
-              "when": {
-                "field": "protection_engineering.has_protection",
-                "in": [
-                  true
-                ]
-              },
-              "enum": [
-                "坡面防护",
-                "沿河防护",
-                "支挡设施"
-              ]
-            },
-            {
-              "code": "subtype",
-              "label_zh": "防护设施子类",
-              "data_type": "string",
-              "description": "填同一设施的具体形式，如挂网喷护。尚无统一子类时保留原文，不把材料规格当类型。",
-              "when": {
-                "field": "protection_engineering.has_protection",
-                "in": [
-                  true
-                ]
-              }
-            }
-          ]
+          "code": "protection_engineering.protection_facilities.category",
+          "label_zh": "防护设施类型 / 防护设施大类",
+          "data_type": "enum",
+          "description": "按设施分行，含排水和其他，保留具体名称。 拟建或仅有原设计时归“拟设计内容”，不得回填本项。",
+          "enum": [
+            "坡面防护",
+            "沿河防护",
+            "支挡设施",
+            "排水设施",
+            "其他"
+          ],
+          "repeat_path": "protection_engineering.protection_facilities",
+          "applies_to": "设施或已治理部位",
+          "repeat_by": "每对象每时段一值",
+          "example": "支挡设施",
+          "exclude": "把功能正常当成设施类型",
+          "subject_kind": "facility"
+        },
+        {
+          "code": "protection_engineering.protection_facilities.subtype",
+          "label_zh": "防护设施类型 / 防护设施子类",
+          "data_type": "string",
+          "description": "填同一设施的具体形式，如挂网喷护。尚无统一子类时保留原文，不把材料规格当类型。可以先记录明确的具体名称，不能因缺大类丢掉实物。 拟建或仅有原设计时归“拟设计内容”，不得回填本项。",
+          "repeat_path": "protection_engineering.protection_facilities",
+          "applies_to": "设施或已治理部位",
+          "repeat_by": "每对象每时段一值",
+          "example": "浆砌片石挡墙",
+          "exclude": "对策建议",
+          "subject_kind": "facility"
+        },
+        {
+          "code": "facility_function",
+          "data_type": "string",
+          "repeat_path": "protection_engineering.protection_facilities",
+          "label_zh": "设施功能状态",
+          "description": "按具体功能记录有效、部分失效等原判与失效表现。无明确功能评价时留空，不能凭损毁程度推断。 拟建或仅有原设计时归“拟设计内容”，不得回填本项。",
+          "applies_to": "逐座设施",
+          "repeat_by": "每对象每时段一值",
+          "example": "挡墙仍能支挡",
+          "exclude": "墙身完好即功能正常",
+          "subject_kind": "facility"
+        },
+        {
+          "code": "facility_dimensions",
+          "data_type": "number",
+          "unit": "m",
+          "constraints": {
+            "minimum": 0
+          },
+          "repeat_path": "protection_engineering.protection_facilities",
+          "label_zh": "既有设施尺寸",
+          "description": "只收已存在设施的明确尺寸。高度、长度、宽度、厚度、间距分别成行。 拟建或仅有原设计时归“拟设计内容”，不得回填本项。",
+          "applies_to": "逐座设施×构件×尺寸名",
+          "repeat_by": "设施×构件×尺寸名",
+          "example": "墙高3～5 m",
+          "exclude": "拟建墙高或路基沉陷长",
+          "subject_kind": "facility"
         },
         {
           "code": "protection_engineering.description",
-          "label_zh": "治理措施与规格",
+          "label_zh": "已实施措施与规格",
           "data_type": "string",
-          "description": "记录该处措施的布置和规格。设计、建议与已实施必须分行并保留阶段，不能由方案反推现场。"
+          "description": "仅写已实施的治理措施、时间和规格。拟建或仅有原设计时归“拟设计内容”，不得回填本项。",
+          "applies_to": "设施或已治理部位",
+          "repeat_by": "按事项或模式，可多行",
+          "example": "已清除危岩",
+          "exclude": "建议挂网替代完工",
+          "cardinality": "many"
         },
         {
-          "code": "disaster_history",
-          "label_zh": "是否发生过灾害",
-          "data_type": "object",
-          "fields": [
-            {
-              "code": "has_disaster",
-              "label_zh": "发生记录",
-              "data_type": "boolean",
-              "description": "记录本坡是否有实际灾害发生史。明确发生、明确未发生、未说明分开。隐患分类或预测风险不算发生。"
-            },
-            {
-              "code": "disaster_types",
-              "label_zh": "灾害类型",
-              "data_type": "array<enum>",
-              "description": "填实际发生过的灾种，多种可以并存。仅被调查为危岩体的对象不直接记成已发生崩塌。",
-              "when": {
-                "field": "disaster_history.has_disaster",
-                "in": [
-                  true
-                ]
-              },
-              "enum": [
-                "崩塌",
-                "滑坡",
-                "泥石流",
-                "塌陷",
-                "局部变形",
-                "其他"
-              ]
-            },
-            {
-              "code": "latest_occurrence_date",
-              "label_zh": "灾害最近发生时间",
-              "data_type": "date",
-              "description": "填有依据的最近一次灾害发生时间，保留原精度。只写雨季或某年时不补造月日。",
-              "when": {
-                "field": "disaster_history.has_disaster",
-                "in": [
-                  true
-                ]
-              }
-            },
-            {
-              "code": "occurrence_frequency",
-              "label_zh": "灾害发生频次",
-              "data_type": "string",
-              "description": "记录时段和次数或原文频度。“雨季反复发生”保留文字，不推算每年次数。",
-              "when": {
-                "field": "disaster_history.has_disaster",
-                "in": [
-                  true
-                ]
-              }
-            }
-          ]
+          "code": "disaster_history.has_disaster",
+          "label_zh": "是否发生过灾害 / 发生记录",
+          "data_type": "boolean",
+          "description": "记录本坡是否有实际灾害发生史。明确发生、明确未发生、未说明分开。隐患分类或预测风险不算发生。",
+          "applies_to": "灾次或有界综述",
+          "repeat_by": "每对象每时段一值",
+          "example": "曾多次崩塌",
+          "exclude": "有发生可能"
         },
         {
-          "code": "maintenance_history",
-          "label_zh": "是否养护",
-          "data_type": "object",
-          "fields": [
-            {
-              "code": "has_maintenance",
-              "label_zh": "养护记录",
-              "data_type": "boolean",
-              "description": "记录实际开展过的养护。建议、预算和计划不能证明已经实施。"
-            },
-            {
-              "code": "maintenance_content",
-              "label_zh": "养护内容",
-              "data_type": "string",
-              "description": "写明哪一次养护在什么部位做了什么。施工计划、现有设施和实际养护记录分开。",
-              "when": {
-                "field": "maintenance_history.has_maintenance",
-                "in": [
-                  true
-                ]
-              }
-            },
-            {
-              "code": "latest_maintenance_date",
-              "label_zh": "最近养护时间",
-              "data_type": "date",
-              "description": "填最近一次可核实的养护实施时间，保留时间精度。报告签发或验收日期不直接替代。",
-              "when": {
-                "field": "maintenance_history.has_maintenance",
-                "in": [
-                  true
-                ]
-              }
-            }
-          ]
+          "code": "disaster_history.disaster_types",
+          "label_zh": "是否发生过灾害 / 灾害类型",
+          "data_type": "array<enum>",
+          "description": "填实际发生过的灾种，多种可以并存。仅被调查为危岩体的对象不直接记成已发生崩塌。同一事件按事件记录。仅有坡级综述时标为综述，保留其他原词。滑塌、崩落、落石、垮塌保留原词，不将垮塌推作滑塌。",
+          "when": {
+            "field": "disaster_history.has_disaster",
+            "in": [
+              true
+            ]
+          },
+          "enum": [
+            "崩塌",
+            "滑坡",
+            "泥石流",
+            "塌陷",
+            "局部变形",
+            "滑塌",
+            "崩落",
+            "落石",
+            "垮塌",
+            "其他"
+          ],
+          "applies_to": "灾次或有界综述",
+          "repeat_by": "每对象一组，组内去重",
+          "example": "崩塌",
+          "exclude": "自重作用下滑塌风险"
+        },
+        {
+          "code": "disaster_history.latest_occurrence_date",
+          "label_zh": "最近已知灾害时间",
+          "data_type": "date",
+          "description": "按截至时点和覆盖范围填写，未完整登记时不得声称最后一次。",
+          "when": {
+            "field": "disaster_history.has_disaster",
+            "in": [
+              true
+            ]
+          },
+          "applies_to": "灾次或有界综述",
+          "repeat_by": "每对象每时段一值",
+          "example": "2014-09-02（截至该表）",
+          "exclude": "报告出图日"
+        },
+        {
+          "code": "disaster_history.occurrence_frequency",
+          "label_zh": "是否发生过灾害 / 灾害发生频次",
+          "data_type": "string",
+          "description": "记录时段和次数或原文频度。“雨季反复发生”保留文字，不推算每年次数。",
+          "when": {
+            "field": "disaster_history.has_disaster",
+            "in": [
+              true
+            ]
+          },
+          "applies_to": "灾次或有界综述",
+          "repeat_by": "每对象每时段一值",
+          "example": "2010年以来多次",
+          "exclude": "据两行记录自算年频率"
+        },
+        {
+          "code": "disaster_history.event_date",
+          "data_type": "datetime",
+          "repeat_path": "disaster_history.event",
+          "label_zh": "灾次发生时间",
+          "description": "按原件精度记录事件日期、时分或时间段，允许只给年月，禁止用公文日期替换。",
+          "applies_to": "一次事件",
+          "repeat_by": "每对象每时段一值",
+          "example": "2014-09-02 20:30，盐池p10",
+          "exclude": "报告日期",
+          "subject_kind": "event"
+        },
+        {
+          "code": "disaster_history.event_location",
+          "data_type": "string",
+          "repeat_path": "disaster_history.event",
+          "label_zh": "灾次位置",
+          "description": "一次事件的发生点或影响段分别记，注明位置性质和线路。多次综述仅留有界出处。",
+          "applies_to": "一次事件",
+          "repeat_by": "发生点／影响段×里程体系",
+          "example": "庙沟沟口东侧 K1124+760～800",
+          "exclude": "直接用全坡起止桩",
+          "subject_kind": "event"
+        },
+        {
+          "code": "disaster_history.event_volume_m3",
+          "data_type": "number",
+          "unit": "m³",
+          "constraints": {
+            "minimum": 0
+          },
+          "repeat_path": "disaster_history.event",
+          "label_zh": "灾次方量",
+          "description": "记录该次落石或崩滑量，保留约数、上限或累计口径。多次合计只留有界汇总证据，不拆给单次。",
+          "applies_to": "一次事件",
+          "repeat_by": "每对象每时段一值",
+          "example": "2014-09-02 约1200 m³",
+          "exclude": "用存量或挖方量",
+          "subject_kind": "event"
+        },
+        {
+          "code": "disaster_history.affected_length_m",
+          "data_type": "number",
+          "unit": "m",
+          "constraints": {
+            "minimum": 0
+          },
+          "label_zh": "影响长度（灾点或灾次）",
+          "description": "区分灾点总表与单次事件，保留方向与影响对象，不作坡长。",
+          "applies_to": "灾点或一次事件，须区分",
+          "repeat_by": "每对象每时段一值",
+          "example": "神农架5.5灾点影响长55 m",
+          "exclude": "改为坡长或一次事件长度",
+          "subject_kind": "hazard_site"
+        },
+        {
+          "code": "disaster_history.severity",
+          "data_type": "string",
+          "label_zh": "严重程度（灾点或灾次）",
+          "description": "分清灾点总表和单次后果。保留原等级、对象和评价口径，禁止上推整坡或套设施。",
+          "applies_to": "灾点或一次事件，须区分",
+          "repeat_by": "每对象每时段一值",
+          "example": "神农架5.5灾点严重",
+          "exclude": "按挡墙受损等级记录",
+          "subject_kind": "hazard_site"
+        },
+        {
+          "code": "maintenance_history.has_maintenance",
+          "label_zh": "是否养护 / 养护记录",
+          "data_type": "boolean",
+          "description": "记录实际开展过的养护。建议、预算和计划不能证明已经实施。",
+          "applies_to": "坡或养护部位",
+          "repeat_by": "每对象每时段一值",
+          "example": "有日常养护记录",
+          "exclude": "已设计治理"
+        },
+        {
+          "code": "maintenance_history.maintenance_content",
+          "label_zh": "是否养护 / 养护内容",
+          "data_type": "string",
+          "description": "写明哪一次养护在什么部位做了什么。施工计划、现有设施和实际养护记录分开。",
+          "when": {
+            "field": "maintenance_history.has_maintenance",
+            "in": [
+              true
+            ]
+          },
+          "applies_to": "坡或养护部位",
+          "repeat_by": "按事项或模式，可多行",
+          "example": "清理既有边沟",
+          "exclude": "施工放样",
+          "cardinality": "many"
+        },
+        {
+          "code": "maintenance_history.latest_maintenance_date",
+          "label_zh": "是否养护 / 最近养护时间",
+          "data_type": "date",
+          "description": "填最近一次可核实的养护实施时间，保留时间精度。报告签发或验收日期不直接替代。",
+          "when": {
+            "field": "maintenance_history.has_maintenance",
+            "in": [
+              true
+            ]
+          },
+          "applies_to": "坡或养护部位",
+          "repeat_by": "每对象每时段一值",
+          "example": "2022-03",
+          "exclude": "系统上传日"
         },
         {
           "code": "technical_condition_grade",
@@ -616,34 +933,41 @@
             3,
             4,
             5
-          ]
+          ],
+          "applies_to": "整坡",
+          "repeat_by": "每对象每时段一值",
+          "example": "3 类",
+          "exclude": "中风险或三级公路"
         },
         {
           "code": "seismic_fortification_level",
-          "label_zh": "抗震设防等级",
-          "data_type": "enum",
-          "description": "记录本工点适用的抗震设防要求，保留原文烈度或加速度及其单位。不能用地震震级代替。",
-          "enum": [
-            "<0.05g或6度以下",
-            "0.05g或6度",
-            "0.10g、0.15g或7度",
-            "0.20g、0.30g或8度",
-            "≥0.40g或9度及以上"
-          ]
+          "data_type": "string",
+          "label_zh": "抗震设防要求（保留原口径）",
+          "description": "原件的烈度、加速度和明确设防要求分角色。只有要求明示或适用性获证时填本项，原五档只作检索，禁止猜换。",
+          "applies_to": "坡或明确适用的设施",
+          "repeat_by": "每对象每时段一值",
+          "example": "该挡墙明确要求设防烈度6度",
+          "exclude": "项目区地震加速度0.05g直接写给各坡"
         },
         {
           "code": "flood_control_standard",
           "label_zh": "防洪标准",
           "data_type": "enum",
-          "description": "填明确适用于该处工程的防洪标准。某次暴雨频率、洪水水位和排水设计流量不直接代填。",
+          "description": "填明确适用于该处工程的防洪标准。某次暴雨频率、洪水水位和排水设计流量不直接代填。补齐甲方原表200、300年档，保留20年及其他明确值。",
           "enum": [
             "10年一遇",
             "20年一遇",
             "30年一遇",
             "50年一遇",
             "100年一遇",
+            "200年一遇",
+            "300年一遇",
             "其他"
-          ]
+          ],
+          "applies_to": "坡或明确适用的设施",
+          "repeat_by": "每对象每时段一值",
+          "example": "200年一遇",
+          "exclude": "设计暴雨重现期"
         }
       ]
     },
@@ -655,464 +979,571 @@
           "code": "traffic_condition",
           "label_zh": "断通情况",
           "data_type": "enum",
-          "description": "按指定时点记录该段实际通行情况。施工拟封闭、历史中断和当前状况分别记录。",
+          "description": "按指定时点记录该段实际通行情况。施工拟封闭、历史中断和当前状况分别记录。增加便道通行。按线路和日期区分老路与改道。",
           "enum": [
             "交通中断",
             "半幅通过",
-            "双向通行"
-          ]
+            "双向通行",
+            "便道通行"
+          ],
+          "applies_to": "坡与对应路段",
+          "repeat_by": "每对象每时段一值",
+          "example": "便道通行",
+          "exclude": "旧线中断当现状"
         },
         {
-          "code": "cracks",
-          "label_zh": "裂缝",
-          "data_type": "object",
-          "fields": [
-            {
-              "code": "exists",
-              "label_zh": "有无裂缝",
-              "data_type": "boolean",
-              "description": "按部位和时间记录是否发现裂缝。路肩有裂缝与其余路面未见裂缝可以同时成立。"
-            },
-            {
-              "code": "items",
-              "label_zh": "裂缝列表",
-              "data_type": "array<object>",
-              "item_fields": [
-                {
-                  "code": "location",
-                  "label_zh": "位置",
-                  "data_type": "string",
-                  "description": "标明这一条裂缝的桩段、部位或相对位置。不同裂缝分别记录，防止宽度与长度串行。",
-                  "when": {
-                    "field": "cracks.exists",
-                    "in": [
-                      true
-                    ]
-                  }
-                },
-                {
-                  "code": "width_mm",
-                  "label_zh": "宽度",
-                  "data_type": "number",
-                  "description": "填这条裂缝的张开宽度和限定。原文 5～20 cm 对应 50～200 mm，错台高差和危岩体宽度另记。",
-                  "unit": "mm",
-                  "when": {
-                    "field": "cracks.exists",
-                    "in": [
-                      true
-                    ]
-                  },
-                  "constraints": {
-                    "minimum": 0
-                  }
-                },
-                {
-                  "code": "offset_mm",
-                  "label_zh": "错台高差",
-                  "data_type": "number",
-                  "description": "记录该处两侧的错台高差。与同一位置的裂缝张开宽度分开，保留最大等限定。",
-                  "unit": "mm",
-                  "when": {
-                    "field": "cracks.exists",
-                    "in": [
-                      true
-                    ]
-                  },
-                  "constraints": {
-                    "minimum": 0
-                  }
-                },
-                {
-                  "code": "length_m",
-                  "label_zh": "长度",
-                  "data_type": "number",
-                  "description": "填这条裂缝的延伸长度。节理延伸长度、构造面尺度和受影响的道路长度不能代填。",
-                  "unit": "m",
-                  "when": {
-                    "field": "cracks.exists",
-                    "in": [
-                      true
-                    ]
-                  },
-                  "constraints": {
-                    "minimum": 0
-                  }
-                },
-                {
-                  "code": "orientation",
-                  "label_zh": "产状",
-                  "data_type": "object",
-                  "fields": [
-                    {
-                      "code": "dip_direction",
-                      "label_zh": "倾向",
-                      "data_type": "string",
-                      "description": "填这条裂缝面的倾向，保留方位文字或角度。不能借用其他结构面、走向或坡面的方向。",
-                      "when": {
-                        "field": "cracks.exists",
-                        "in": [
-                          true
-                        ]
-                      }
-                    },
-                    {
-                      "code": "dip_angle_deg",
-                      "label_zh": "倾角",
-                      "data_type": "number",
-                      "description": "填同一裂缝面的倾角。成对产状须核对倾向与倾角的次序，不能把倾向数值抄入。",
-                      "unit": "degree",
-                      "constraints": {
-                        "minimum": 0,
-                        "maximum": 90
-                      },
-                      "when": {
-                        "field": "cracks.exists",
-                        "in": [
-                          true
-                        ]
-                      }
-                    }
-                  ]
-                },
-                {
-                  "code": "morphology",
-                  "label_zh": "形态",
-                  "data_type": "string",
-                  "description": "描述这条裂缝的延伸形态和分布特征。不能用岩体整体破碎程度代替。",
-                  "when": {
-                    "field": "cracks.exists",
-                    "in": [
-                      true
-                    ]
-                  }
-                },
-                {
-                  "code": "filling_condition",
-                  "label_zh": "充填情况",
-                  "data_type": "string",
-                  "description": "描述缝内填充物及充填状况。没有提及与明确无充填分开。",
-                  "when": {
-                    "field": "cracks.exists",
-                    "in": [
-                      true
-                    ]
-                  }
-                },
-                {
-                  "code": "penetration_degree",
-                  "label_zh": "贯通度",
-                  "data_type": "string",
-                  "description": "记录这条裂缝是否贯通及其程度。无法确定贯通范围时保留原描述，不能只按长度推断。",
-                  "when": {
-                    "field": "cracks.exists",
-                    "in": [
-                      true
-                    ]
-                  }
-                }
-              ]
-            }
-          ]
+          "code": "cracks.exists",
+          "label_zh": "裂缝 / 有无裂缝",
+          "data_type": "boolean",
+          "description": "按部位和时间记录是否发现裂缝。路肩有裂缝与其余路面未见裂缝可以同时成立。",
+          "applies_to": "有界调查范围",
+          "repeat_by": "每对象每时段一值",
+          "example": "有后壁裂缝",
+          "exclude": "潜在拉裂面"
         },
         {
-          "code": "collapses",
-          "label_zh": "滑塌",
-          "data_type": "object",
-          "fields": [
-            {
-              "code": "exists",
-              "label_zh": "有无滑塌",
-              "data_type": "boolean",
-              "description": "记录该处是否实际观察到滑塌。报告提出可能滑塌或项目涉及崩塌隐患时，不直接判为已滑塌。"
-            },
-            {
-              "code": "items",
-              "label_zh": "滑塌列表",
-              "data_type": "array<object>",
-              "item_fields": [
-                {
-                  "code": "location",
-                  "label_zh": "位置",
-                  "data_type": "string",
-                  "description": "填同一次滑塌的桩号、部位和位置描述，与对应方量和范围配套。",
-                  "when": {
-                    "field": "collapses.exists",
-                    "in": [
-                      true
-                    ]
-                  }
-                },
-                {
-                  "code": "volume_m3",
-                  "label_zh": "方量",
-                  "data_type": "number",
-                  "description": "记录这次滑塌的体积。保留估算、上下限和原单位。面积、长度和工程开挖量不能当滑塌方量。",
-                  "unit": "m3",
-                  "when": {
-                    "field": "collapses.exists",
-                    "in": [
-                      true
-                    ]
-                  },
-                  "constraints": {
-                    "minimum": 0
-                  }
-                },
-                {
-                  "code": "extent",
-                  "label_zh": "范围",
-                  "data_type": "string",
-                  "description": "填这次滑塌实际波及的区域或尺寸，保留各轴含义。危岩块尺寸和拟治理范围不能代填。",
-                  "when": {
-                    "field": "collapses.exists",
-                    "in": [
-                      true
-                    ]
-                  }
-                }
-              ]
-            }
-          ]
+          "code": "cracks.items.location",
+          "label_zh": "裂缝 / 位置",
+          "data_type": "string",
+          "description": "标明这一条裂缝的桩段、部位或相对位置。不同裂缝分别记录，防止宽度与长度串行。",
+          "when": {
+            "field": "cracks.exists",
+            "in": [
+              true
+            ]
+          },
+          "repeat_path": "cracks.items",
+          "applies_to": "指定部位的裂缝",
+          "repeat_by": "每对象每时段一值",
+          "example": "5.5 路肩纵缝",
+          "exclude": "另一工点路面裂缝",
+          "subject_kind": "crack"
         },
         {
-          "code": "uplifts",
-          "label_zh": "隆起",
-          "data_type": "object",
-          "fields": [
-            {
-              "code": "exists",
-              "label_zh": "有无隆起",
-              "data_type": "boolean",
-              "description": "记录本次是否观察到隆起。原始地形起伏、可能隆起和明确出现隆起分开。"
-            },
-            {
-              "code": "items",
-              "label_zh": "隆起列表",
-              "data_type": "array<object>",
-              "item_fields": [
-                {
-                  "code": "location",
-                  "label_zh": "位置",
-                  "data_type": "string",
-                  "description": "标明某一处隆起的具体位置，随该行记录规模、性质和相对部位。",
-                  "when": {
-                    "field": "uplifts.exists",
-                    "in": [
-                      true
-                    ]
-                  }
-                },
-                {
-                  "code": "scale",
-                  "label_zh": "规模",
-                  "data_type": "enum",
-                  "description": "采用报告对这处隆起规模的明确描述。仅有尺寸时保留尺寸，不自行定大中小。",
-                  "when": {
-                    "field": "uplifts.exists",
-                    "in": [
-                      true
-                    ]
-                  },
-                  "enum": [
-                    "大",
-                    "中",
-                    "小"
-                  ]
-                },
-                {
-                  "code": "nature",
-                  "label_zh": "性质",
-                  "data_type": "enum",
-                  "description": "填报告对该处隆起性质的判断。只看到隆起现象时，不根据位置猜机制。",
-                  "when": {
-                    "field": "uplifts.exists",
-                    "in": [
-                      true
-                    ]
-                  },
-                  "enum": [
-                    "挤压式",
-                    "卸荷回弹式",
-                    "冻胀"
-                  ]
-                },
-                {
-                  "code": "relative_position",
-                  "label_zh": "相对位置",
-                  "data_type": "array<enum>",
-                  "description": "填隆起相对于所述坡体的部位，可有多项。按报告参照方向记录，不能与公路左右侧混用。",
-                  "unique_items": true,
-                  "when": {
-                    "field": "uplifts.exists",
-                    "in": [
-                      true
-                    ]
-                  },
-                  "enum": [
-                    "后缘",
-                    "前缘",
-                    "左侧",
-                    "右侧",
-                    "坡面"
-                  ]
-                }
-              ]
-            }
-          ]
+          "code": "cracks.items.width_mm",
+          "label_zh": "裂缝 / 宽度",
+          "data_type": "number",
+          "description": "填这条裂缝的张开宽度和限定。原文 5～20 cm 对应 50～200 mm，错台高差和危岩体宽度另记。 同一实物和同一观测已证实时引用主值，禁止多写。",
+          "unit": "mm",
+          "when": {
+            "field": "cracks.exists",
+            "in": [
+              true
+            ]
+          },
+          "constraints": {
+            "minimum": 0
+          },
+          "repeat_path": "cracks.items",
+          "applies_to": "指定部位的裂缝",
+          "repeat_by": "每对象每时段一值",
+          "example": "宽5～20 cm → 50～200 mm",
+          "exclude": "最大错台20 cm",
+          "subject_kind": "crack"
         },
         {
-          "code": "piping_or_seepage",
-          "label_zh": "管涌、渗水",
-          "data_type": "object",
-          "fields": [
-            {
-              "code": "exists",
-              "label_zh": "有无管涌/渗水",
-              "data_type": "boolean",
-              "description": "记录是否出现管涌或渗水，沿用合并字段并保留原称呼。局部渗水也要记录部位，雨季描述不等于有渗水。"
-            },
-            {
-              "code": "items",
-              "label_zh": "管涌/渗水列表",
-              "data_type": "array<object>",
-              "item_fields": [
-                {
-                  "code": "location",
-                  "label_zh": "位置",
-                  "data_type": "string",
-                  "description": "填这处管涌或渗水的位置，按露头或部位分别记录。排水设计位置不能代填。",
-                  "when": {
-                    "field": "piping_or_seepage.exists",
-                    "in": [
-                      true
-                    ]
-                  }
-                },
-                {
-                  "code": "scale",
-                  "label_zh": "规模",
-                  "data_type": "enum",
-                  "description": "记录原文对这处管涌或渗水规模的判断。流量、湿润面积等实测量保留原单位，不猜等级。",
-                  "when": {
-                    "field": "piping_or_seepage.exists",
-                    "in": [
-                      true
-                    ]
-                  },
-                  "enum": [
-                    "大",
-                    "中",
-                    "小"
-                  ]
-                },
-                {
-                  "code": "turbidity",
-                  "label_zh": "浑浊程度",
-                  "data_type": "string",
-                  "description": "填该处出水的浑浊情况，允许保留定性原文。含泥、清澈与未描述要区分。",
-                  "when": {
-                    "field": "piping_or_seepage.exists",
-                    "in": [
-                      true
-                    ]
-                  }
-                }
-              ]
-            }
-          ]
+          "code": "cracks.items.offset_mm",
+          "label_zh": "裂缝 / 错台高差",
+          "data_type": "number",
+          "description": "记录该处两侧的错台高差。与同一位置的裂缝张开宽度分开，保留最大等限定。",
+          "unit": "mm",
+          "when": {
+            "field": "cracks.exists",
+            "in": [
+              true
+            ]
+          },
+          "constraints": {
+            "minimum": 0
+          },
+          "repeat_path": "cracks.items",
+          "applies_to": "指定部位的裂缝",
+          "repeat_by": "每对象每时段一值",
+          "example": "最大20 cm → 200 mm，保留最大",
+          "exclude": "将缝宽上限20 cm当成错台",
+          "subject_kind": "crack"
         },
         {
-          "code": "facility_damages",
-          "label_zh": "设施损毁",
-          "data_type": "object",
-          "fields": [
-            {
-              "code": "exists",
-              "label_zh": "有无设施损毁",
-              "data_type": "boolean",
-              "description": "记录既有设施是否实际出现损毁。同坡多设施或不同时点可不同。无设施与设施完好应分开。"
-            },
-            {
-              "code": "items",
-              "label_zh": "设施损毁列表",
-              "data_type": "array<object>",
-              "item_fields": [
-                {
-                  "code": "location",
-                  "label_zh": "位置",
-                  "data_type": "string",
-                  "description": "记录损毁发生的位置，指向具体设施。拟建位置或整段防护范围不能代填。",
-                  "when": {
-                    "field": "facility_damages.exists",
-                    "in": [
-                      true
-                    ]
-                  }
-                },
-                {
-                  "code": "damaged_protection_facility_type",
-                  "label_zh": "受损防护设施类型",
-                  "data_type": "object",
-                  "fields": [
-                    {
-                      "code": "category",
-                      "label_zh": "防护设施大类",
-                      "data_type": "enum",
-                      "description": "填本次受损设施的防护大类。只引用该受损对象，不把全坡所有设施都列为受损。",
-                      "when": {
-                        "field": "facility_damages.exists",
-                        "in": [
-                          true
-                        ]
-                      },
-                      "enum": [
-                        "坡面防护",
-                        "沿河防护",
-                        "支挡设施"
-                      ]
-                    },
-                    {
-                      "code": "subtype",
-                      "label_zh": "防护设施子类",
-                      "data_type": "string",
-                      "description": "填本次受损设施的具体形式，与受损位置和大类配对。没有合适分类时保留原称呼。",
-                      "when": {
-                        "field": "facility_damages.exists",
-                        "in": [
-                          true
-                        ]
-                      }
-                    }
-                  ]
-                },
-                {
-                  "code": "severity",
-                  "label_zh": "严重程度",
-                  "data_type": "string",
-                  "description": "记录这处设施的损毁程度及范围。原文有描述就保留，不拿整坡总体变形等级套用。",
-                  "when": {
-                    "field": "facility_damages.exists",
-                    "in": [
-                      true
-                    ]
-                  }
-                }
-              ]
-            }
-          ]
+          "code": "cracks.items.length_m",
+          "label_zh": "裂缝 / 长度",
+          "data_type": "number",
+          "description": "填这条裂缝的延伸长度。节理延伸长度、构造面尺度和受影响的道路长度不能代填。",
+          "unit": "m",
+          "when": {
+            "field": "cracks.exists",
+            "in": [
+              true
+            ]
+          },
+          "constraints": {
+            "minimum": 0
+          },
+          "repeat_path": "cracks.items",
+          "applies_to": "指定部位的裂缝",
+          "repeat_by": "每对象每时段一值",
+          "example": "长4.2 m",
+          "exclude": "岩块长轴",
+          "subject_kind": "crack"
+        },
+        {
+          "code": "cracks.items.orientation.dip_direction",
+          "label_zh": "裂缝 / 产状 / 倾向",
+          "data_type": "string",
+          "description": "文字方位与数值方向均可，只有明确数值方位角可比较。 同一实物和同一观测已证实时引用主值，禁止多写。",
+          "when": {
+            "field": "cracks.exists",
+            "in": [
+              true
+            ]
+          },
+          "repeat_path": "cracks.items",
+          "applies_to": "指定部位的裂缝",
+          "repeat_by": "每对象每时段一值",
+          "example": "北偏东15°",
+          "exclude": "走向15°",
+          "subject_kind": "crack"
+        },
+        {
+          "code": "cracks.items.orientation.dip_angle_deg",
+          "label_zh": "裂缝 / 产状 / 倾角",
+          "data_type": "number",
+          "description": "填同一裂缝面的倾角。成对产状须核对倾向与倾角的次序，不能把倾向数值抄入。 同一实物和同一观测已证实时引用主值，禁止多写。",
+          "unit": "degree",
+          "constraints": {
+            "minimum": 0,
+            "maximum": 90
+          },
+          "when": {
+            "field": "cracks.exists",
+            "in": [
+              true
+            ]
+          },
+          "repeat_path": "cracks.items",
+          "applies_to": "指定部位的裂缝",
+          "repeat_by": "每对象每时段一值",
+          "example": "裂缝面倾角83°",
+          "exclude": "坡角",
+          "subject_kind": "crack"
+        },
+        {
+          "code": "cracks.items.morphology",
+          "label_zh": "裂缝 / 形态",
+          "data_type": "string",
+          "description": "描述这条裂缝的延伸形态和分布特征。不能用岩体整体破碎程度代替。",
+          "when": {
+            "field": "cracks.exists",
+            "in": [
+              true
+            ]
+          },
+          "repeat_path": "cracks.items",
+          "applies_to": "指定部位的裂缝",
+          "repeat_by": "每对象每时段一值",
+          "example": "弧形",
+          "exclude": "仅记张开",
+          "subject_kind": "crack"
+        },
+        {
+          "code": "cracks.items.filling_condition",
+          "label_zh": "裂缝 / 充填情况",
+          "data_type": "string",
+          "description": "描述缝内填充物及充填状况。没有提及与明确无充填分开。 同一实物和同一观测已证实时引用主值，禁止多写。",
+          "when": {
+            "field": "cracks.exists",
+            "in": [
+              true
+            ]
+          },
+          "repeat_path": "cracks.items",
+          "applies_to": "指定部位的裂缝",
+          "repeat_by": "每对象每时段一值",
+          "example": "碎石充填",
+          "exclude": "附近土层",
+          "subject_kind": "crack"
+        },
+        {
+          "code": "cracks.items.penetration_degree",
+          "label_zh": "裂缝 / 贯通度",
+          "data_type": "string",
+          "description": "记录这条裂缝是否贯通及其程度。无法确定贯通范围时保留原描述，不能只按长度推断。",
+          "when": {
+            "field": "cracks.exists",
+            "in": [
+              true
+            ]
+          },
+          "repeat_path": "cracks.items",
+          "applies_to": "指定部位的裂缝",
+          "repeat_by": "每对象每时段一值",
+          "example": "贯通",
+          "exclude": "宽度大即贯通",
+          "subject_kind": "crack"
+        },
+        {
+          "code": "collapses.exists",
+          "label_zh": "滑塌 / 有无实际滑塌",
+          "data_type": "boolean",
+          "description": "必须是已发生的滑塌。崩塌、崩落、笼统垮塌和未来可能滑塌均不算。",
+          "applies_to": "有界调查范围",
+          "repeat_by": "每对象每时段一值",
+          "example": "后缘发生滑塌",
+          "exclude": "危岩崩塌或笼统垮塌"
+        },
+        {
+          "code": "collapses.items.location",
+          "label_zh": "滑塌 / 位置",
+          "data_type": "string",
+          "description": "取同一滑塌事件的位置，不另存。",
+          "when": {
+            "field": "collapses.exists",
+            "in": [
+              true
+            ]
+          },
+          "repeat_path": "collapses.items",
+          "applies_to": "指定部位的滑塌",
+          "repeat_by": "每对象每时段一值",
+          "example": "坡脚左部滑塌",
+          "exclude": "崩塌位置",
+          "subject_kind": "collapse"
+        },
+        {
+          "code": "collapses.items.volume_m3",
+          "label_zh": "滑塌 / 方量",
+          "data_type": "number",
+          "description": "取同一滑塌事件的方量，不另存。",
+          "unit": "m3",
+          "when": {
+            "field": "collapses.exists",
+            "in": [
+              true
+            ]
+          },
+          "constraints": {
+            "minimum": 0
+          },
+          "repeat_path": "collapses.items",
+          "applies_to": "指定部位的滑塌",
+          "repeat_by": "每对象每时段一值",
+          "example": "约12 m³",
+          "exclude": "落石1.5 m³",
+          "subject_kind": "collapse"
+        },
+        {
+          "code": "collapses.items.extent",
+          "label_zh": "滑塌 / 范围",
+          "data_type": "string",
+          "description": "填这次滑塌实际波及的区域或尺寸，保留各轴含义。危岩块尺寸和拟治理范围不能代填。",
+          "when": {
+            "field": "collapses.exists",
+            "in": [
+              true
+            ]
+          },
+          "repeat_path": "collapses.items",
+          "applies_to": "指定部位的滑塌",
+          "repeat_by": "每对象每时段一值",
+          "example": "横向宽约2 m",
+          "exclude": "影响通车宽度",
+          "subject_kind": "collapse"
+        },
+        {
+          "code": "uplifts.exists",
+          "label_zh": "隆起 / 有无隆起",
+          "data_type": "boolean",
+          "description": "记录本次是否观察到隆起。原始地形起伏、可能隆起和明确出现隆起分开。",
+          "applies_to": "有界调查范围",
+          "repeat_by": "每对象每时段一值",
+          "example": "前缘地表隆起",
+          "exclude": "地势高"
+        },
+        {
+          "code": "uplifts.items.location",
+          "label_zh": "隆起 / 位置",
+          "data_type": "string",
+          "description": "标明某一处隆起的具体位置，随该行记录规模、性质和相对部位。",
+          "when": {
+            "field": "uplifts.exists",
+            "in": [
+              true
+            ]
+          },
+          "repeat_path": "uplifts.items",
+          "applies_to": "指定部位的隆起",
+          "repeat_by": "每对象每时段一值",
+          "example": "坡脚",
+          "exclude": "裂缝位置",
+          "subject_kind": "uplift"
+        },
+        {
+          "code": "uplifts.items.scale",
+          "label_zh": "隆起 / 规模",
+          "data_type": "enum",
+          "description": "采用报告对这处隆起规模的明确描述。仅有尺寸时保留尺寸，不自行定大中小。",
+          "when": {
+            "field": "uplifts.exists",
+            "in": [
+              true
+            ]
+          },
+          "enum": [
+            "大",
+            "中",
+            "小"
+          ],
+          "repeat_path": "uplifts.items",
+          "applies_to": "指定部位的隆起",
+          "repeat_by": "每对象每时段一值",
+          "example": "中",
+          "exclude": "凭高度设等级",
+          "subject_kind": "uplift"
+        },
+        {
+          "code": "uplifts.items.nature",
+          "label_zh": "隆起 / 性质",
+          "data_type": "enum",
+          "description": "填报告对该处隆起性质的判断。只看到隆起现象时，不根据位置猜机制。",
+          "when": {
+            "field": "uplifts.exists",
+            "in": [
+              true
+            ]
+          },
+          "enum": [
+            "挤压式",
+            "卸荷回弹式",
+            "冻胀"
+          ],
+          "repeat_path": "uplifts.items",
+          "applies_to": "指定部位的隆起",
+          "repeat_by": "每对象每时段一值",
+          "example": "挤压式",
+          "exclude": "把鼓胀一律判冻胀",
+          "subject_kind": "uplift"
+        },
+        {
+          "code": "uplifts.items.relative_position",
+          "label_zh": "隆起 / 相对位置",
+          "data_type": "array<enum>",
+          "description": "填隆起相对于所述坡体的部位，可有多项。按报告参照方向记录，不能与公路左右侧混用。",
+          "unique_items": true,
+          "when": {
+            "field": "uplifts.exists",
+            "in": [
+              true
+            ]
+          },
+          "enum": [
+            "后缘",
+            "前缘",
+            "左侧",
+            "右侧",
+            "坡面"
+          ],
+          "repeat_path": "uplifts.items",
+          "applies_to": "指定部位的隆起",
+          "repeat_by": "每对象一组，组内去重",
+          "example": "前缘、左侧",
+          "exclude": "路线左幅",
+          "subject_kind": "uplift"
+        },
+        {
+          "code": "piping_or_seepage.exists",
+          "label_zh": "管涌、渗水 / 有无管涌/渗水",
+          "data_type": "boolean",
+          "description": "记录是否出现管涌或渗水，沿用合并字段并保留原称呼。局部渗水也要记录部位，雨季描述不等于有渗水。按管涌和渗水分行，只有明确否定该种现象才记否。",
+          "applies_to": "有界调查范围",
+          "repeat_by": "管涌或渗水×调查部位×时点",
+          "example": "勘察期未见渗水，只记渗水为否",
+          "exclude": "同时断言无管涌"
+        },
+        {
+          "code": "piping_or_seepage.items.location",
+          "label_zh": "管涌、渗水 / 管涌/渗水 / 位置",
+          "data_type": "string",
+          "description": "填这处管涌或渗水的位置，按露头或部位分别记录。排水设计位置不能代填。",
+          "when": {
+            "field": "piping_or_seepage.exists",
+            "in": [
+              true
+            ]
+          },
+          "repeat_path": "piping_or_seepage.items",
+          "applies_to": "指定渗水点段",
+          "repeat_by": "管涌或渗水×调查部位×时点",
+          "example": "第二级马道",
+          "exclude": "地下水埋深",
+          "subject_kind": "seepage"
+        },
+        {
+          "code": "piping_or_seepage.items.scale",
+          "label_zh": "管涌、渗水 / 管涌/渗水 / 规模",
+          "data_type": "enum",
+          "description": "记录原文对这处管涌或渗水规模的判断。流量、湿润面积等实测量保留原单位，不猜等级。",
+          "when": {
+            "field": "piping_or_seepage.exists",
+            "in": [
+              true
+            ]
+          },
+          "enum": [
+            "大",
+            "中",
+            "小"
+          ],
+          "repeat_path": "piping_or_seepage.items",
+          "applies_to": "指定渗水点段",
+          "repeat_by": "管涌或渗水×调查部位×时点",
+          "example": "小",
+          "exclude": "自设流量分档",
+          "subject_kind": "seepage"
+        },
+        {
+          "code": "piping_or_seepage.items.turbidity",
+          "label_zh": "管涌、渗水 / 管涌/渗水 / 浑浊程度",
+          "data_type": "string",
+          "description": "填该处出水的浑浊情况，允许保留定性原文。含泥、清澈与未描述要区分。",
+          "when": {
+            "field": "piping_or_seepage.exists",
+            "in": [
+              true
+            ]
+          },
+          "repeat_path": "piping_or_seepage.items",
+          "applies_to": "指定渗水点段",
+          "repeat_by": "管涌或渗水×调查部位×时点",
+          "example": "水体浑浊",
+          "exclude": "地下水类别",
+          "subject_kind": "seepage"
+        },
+        {
+          "code": "facility_damages.exists",
+          "label_zh": "设施损毁 / 有无设施损毁",
+          "data_type": "boolean",
+          "description": "记录既有设施是否实际出现损毁。同坡多设施或不同时点可不同。无设施与设施完好应分开。",
+          "applies_to": "有界调查范围",
+          "repeat_by": "每对象每时段一值",
+          "example": "墙身开裂",
+          "exclude": "没有挡墙"
+        },
+        {
+          "code": "facility_damages.items.location",
+          "label_zh": "设施损毁 / 位置",
+          "data_type": "string",
+          "description": "记录损毁发生的位置，指向具体设施。拟建位置或整段防护范围不能代填。",
+          "when": {
+            "field": "facility_damages.exists",
+            "in": [
+              true
+            ]
+          },
+          "repeat_path": "facility_damages.items",
+          "applies_to": "指定受损设施",
+          "repeat_by": "每对象每时段一值",
+          "example": "挡墙中段",
+          "exclude": "整段灾害里程",
+          "subject_kind": "facility"
+        },
+        {
+          "code": "facility_damages.items.damaged_protection_facility_type.category",
+          "label_zh": "设施损毁 / 受损防护设施类型 / 防护设施大类",
+          "data_type": "enum",
+          "description": "与实物共用类型集合，受损对象须有自身依据。同一设施类型由设施明细显示，损毁事实关联该设施。",
+          "when": {
+            "field": "facility_damages.exists",
+            "in": [
+              true
+            ]
+          },
+          "enum": [
+            "坡面防护",
+            "沿河防护",
+            "支挡设施",
+            "排水设施",
+            "其他"
+          ],
+          "repeat_path": "facility_damages.items",
+          "applies_to": "指定受损设施",
+          "repeat_by": "每对象每时段一值",
+          "example": "支挡设施",
+          "exclude": "排水沟硬归沿河",
+          "subject_kind": "facility"
+        },
+        {
+          "code": "facility_damages.items.damaged_protection_facility_type.subtype",
+          "label_zh": "设施损毁 / 受损防护设施类型 / 防护设施子类",
+          "data_type": "string",
+          "description": "引用同一受损设施形式，缺损毁记录不自动复制。同一设施形式由设施明细显示，损毁事实关联该设施。",
+          "when": {
+            "field": "facility_damages.exists",
+            "in": [
+              true
+            ]
+          },
+          "repeat_path": "facility_damages.items",
+          "applies_to": "指定受损设施",
+          "repeat_by": "每对象每时段一值",
+          "example": "重力式挡墙",
+          "exclude": "破坏方式",
+          "subject_kind": "facility"
+        },
+        {
+          "code": "facility_damages.items.severity",
+          "label_zh": "设施损毁 / 严重程度",
+          "data_type": "string",
+          "description": "记录这处设施的损毁程度及范围。原文有描述就保留，不拿整坡总体变形等级套用。受损后果与功能表现分别记录。",
+          "when": {
+            "field": "facility_damages.exists",
+            "in": [
+              true
+            ]
+          },
+          "repeat_path": "facility_damages.items",
+          "applies_to": "指定受损设施",
+          "repeat_by": "每对象每时段一值",
+          "example": "墙身局部开裂",
+          "exclude": "灾点严重程度",
+          "subject_kind": "facility"
         },
         {
           "code": "overall_slope_deformation_severity",
-          "label_zh": "边坡总体变形严重程度",
+          "label_zh": "整坡变形损毁程度",
           "data_type": "enum",
-          "description": "填报告对整坡变形严重程度的明确分级。单一病害等级、块体稳定性或综合风险结论不能替代。",
+          "description": "甲方原名损毁严重程度的对象待核准。暂仅收明示整坡的分级。",
           "enum": [
             "基本完好",
             "轻微破坏",
             "中等破坏",
             "严重破坏",
             "毁坏"
-          ]
+          ],
+          "applies_to": "整坡",
+          "repeat_by": "每对象每时段一值",
+          "example": "中等破坏",
+          "exclude": "局部危岩失稳"
+        },
+        {
+          "code": "deformation_signs",
+          "data_type": "string",
+          "label_zh": "其他实测变形迹象",
+          "description": "仅收尚无专类的可观察变形，带部位、形态、趋势和日期。",
+          "applies_to": "坡段或具体设施",
+          "repeat_by": "每对象每时段一值",
+          "example": "路基沉陷",
+          "exclude": "裂缝宽度或风险判断",
+          "cardinality": "many"
+        },
+        {
+          "code": "rockfall_evidence",
+          "data_type": "string",
+          "label_zh": "崩落及掉块迹象",
+          "description": "记录可观察的剥落、掉块和新鲜崩痕。已发生的独立灾次另记事件。",
+          "applies_to": "岩壁或危岩体",
+          "repeat_by": "每对象每时段一值",
+          "example": "岩壁新鲜崩痕",
+          "exclude": "将裸岩视作已落石",
+          "cardinality": "many"
         }
       ]
     },
@@ -1121,183 +1552,364 @@
       "label_zh": "对象与稳定性",
       "fields": [
         {
-          "code": "body",
-          "label_zh": "灾点与危岩体",
-          "data_type": "array<object>",
-          "item_fields": [
-            {
-              "code": "location",
-              "label_zh": "位置",
-              "data_type": "string",
-              "description": "记录灾点或块体的桩段、坡位与范围。按具体对象分行，多个工点内同名块体不可合并。"
-            },
-            {
-              "code": "length_m",
-              "label_zh": "长度",
-              "data_type": "number",
-              "description": "原件明确属于灾点或单体的长度。保留方向和近似，不借用整坡长度或工程里程。",
-              "unit": "m",
-              "constraints": {
-                "minimum": 0
-              }
-            },
-            {
-              "code": "width_m",
-              "label_zh": "宽度",
-              "data_type": "number",
-              "description": "对应灾点或块体的宽度，不是裂缝张开宽度。",
-              "unit": "m",
-              "constraints": {
-                "minimum": 0
-              }
-            },
-            {
-              "code": "height_m",
-              "label_zh": "高度",
-              "data_type": "number",
-              "description": "记录块体或灾点的高度，坡高、海拔另列。",
-              "unit": "m",
-              "constraints": {
-                "minimum": 0
-              }
-            },
-            {
-              "code": "thickness_m",
-              "label_zh": "厚度",
-              "data_type": "number",
-              "description": "记录该块体的厚度。与高度、宽度及喷护厚度分开。",
-              "unit": "m",
-              "constraints": {
-                "minimum": 0
-              }
-            },
-            {
-              "code": "failure_mode",
-              "label_zh": "破坏形式",
-              "data_type": "string",
-              "description": "属于这一处灾点或单体的破坏形式。原文判断与已经发生的事件分开。"
-            }
-          ]
+          "code": "body.location",
+          "label_zh": "灾点与危岩体 / 位置",
+          "data_type": "string",
+          "description": "记录灾点或块体的桩段、坡位与范围。按具体对象分行，多个工点内同名块体不可合并。",
+          "repeat_path": "body",
+          "applies_to": "灾点或危岩体",
+          "repeat_by": "每对象每时段一值",
+          "example": "一炷香 K1125+295～330",
+          "exclude": "影响公路全长",
+          "subject_kind": "body"
         },
         {
-          "code": "plane",
-          "label_zh": "岩层与结构面",
-          "data_type": "array<object>",
-          "item_fields": [
-            {
-              "code": "direction_deg",
-              "label_zh": "倾向",
-              "data_type": "number",
-              "description": "明确到同一层面或节理组，保留编号。坡面方向和裂缝方向不在此填。",
-              "unit": "°",
-              "constraints": {
-                "minimum": 0,
-                "maximum": 360
-              }
-            },
-            {
-              "code": "dip_deg",
-              "label_zh": "倾角",
-              "data_type": "number",
-              "description": "同一结构面的倾角，允许区间。成对产状核对次序，不能用坡度代替。",
-              "unit": "°",
-              "constraints": {
-                "minimum": 0,
-                "maximum": 90
-              }
-            },
-            {
-              "code": "density",
-              "label_zh": "分布密度",
-              "data_type": "number",
-              "description": "这一组结构面单位长度内的条数，不是节理组数。",
-              "unit": "条/m",
-              "constraints": {
-                "minimum": 0
-              }
-            },
-            {
-              "code": "length_m",
-              "label_zh": "延伸长度",
-              "data_type": "number",
-              "description": "对应结构面的延伸长度。保留厘米、米原单位与区间，不能当作坡长。",
-              "unit": "m",
-              "constraints": {
-                "minimum": 0
-              }
-            }
-          ]
+          "code": "body.length_m",
+          "label_zh": "灾点与危岩体 / 长度",
+          "data_type": "number",
+          "description": "收灾点整体或单块原文明示长度。保留方向未明、近似和对象层级，不能把工点整体数值分摊给W1、W2。",
+          "unit": "m",
+          "constraints": {
+            "minimum": 0
+          },
+          "repeat_path": "body",
+          "applies_to": "灾点或危岩体",
+          "repeat_by": "每对象每时段一值",
+          "example": "G209勘察p16，崩塌体及危岩体整体长约60 m",
+          "exclude": "自动给W1、W2各填60 m",
+          "subject_kind": "body"
         },
         {
-          "code": "material",
-          "label_zh": "岩土参数",
-          "data_type": "array<object>",
-          "item_fields": [
-            {
-              "code": "unit_weight",
-              "label_zh": "重度",
-              "data_type": "number",
-              "description": "记录材料或结构面的重度，保留岩性、层位及天然或饱和等状态。质量密度不能直接代替。",
-              "unit": "kN/m3",
-              "constraints": {
-                "minimum": 0
-              }
-            },
-            {
-              "code": "cohesion",
-              "label_zh": "黏聚力",
-              "data_type": "number",
-              "description": "记录对应材料和状态下的黏聚力，保留取值依据和计算部位。",
-              "unit": "kPa",
-              "constraints": {
-                "minimum": 0
-              }
-            },
-            {
-              "code": "friction_angle",
-              "label_zh": "内摩擦角",
-              "data_type": "number",
-              "description": "记录相应材料、状态的内摩擦角，不能拿坡面或裂缝倾角代替。",
-              "unit": "°",
-              "constraints": {
-                "minimum": 0,
-                "maximum": 90
-              }
-            }
-          ]
+          "code": "body.width_m",
+          "label_zh": "灾点与危岩体 / 宽度",
+          "data_type": "number",
+          "description": "对应灾点或块体的宽度，不是裂缝张开宽度。",
+          "unit": "m",
+          "constraints": {
+            "minimum": 0
+          },
+          "repeat_path": "body",
+          "applies_to": "灾点或危岩体",
+          "repeat_by": "每对象每时段一值",
+          "example": "横宽约3 m",
+          "exclude": "第三尺寸29 m实为厚度",
+          "subject_kind": "body"
         },
         {
-          "code": "stability",
-          "label_zh": "稳定性",
-          "data_type": "array<object>",
-          "item_fields": [
-            {
-              "code": "factor",
-              "label_zh": "计算系数",
-              "data_type": "number",
-              "description": "记录该对象、剖面、方法与工况的稳定或安全系数计算结果。保留原文符号，治理后设计另列，不能与要求值混用。",
-              "unit": "1",
-              "constraints": {
-                "minimum": 0
-              }
-            },
-            {
-              "code": "requirement",
-              "label_zh": "校核要求",
-              "data_type": "number",
-              "description": "仅记录对应对象、工况下的要求值，保留原比较符和原符号。不得将计算结果当作要求，未标明时不猜标准。",
-              "unit": "1",
-              "constraints": {
-                "minimum": 0
-              }
-            },
-            {
-              "code": "conclusion",
-              "label_zh": "原文判定",
-              "data_type": "string",
-              "description": "报告对该对象、工况和阶段的稳定性判断。单体不能替整坡，工程原判与本次研判分开。"
-            }
-          ]
+          "code": "body.height_m",
+          "label_zh": "灾点与危岩体 / 高度",
+          "data_type": "number",
+          "description": "记录块体或灾点的高度，坡高、海拔另列。",
+          "unit": "m",
+          "constraints": {
+            "minimum": 0
+          },
+          "repeat_path": "body",
+          "applies_to": "灾点或危岩体",
+          "repeat_by": "每对象每时段一值",
+          "example": "60 m",
+          "exclude": "山体高40～200 m",
+          "subject_kind": "body"
+        },
+        {
+          "code": "body.thickness_m",
+          "label_zh": "灾点与危岩体 / 厚度",
+          "data_type": "number",
+          "description": "记录该块体的厚度。与高度、宽度及喷护厚度分开。",
+          "unit": "m",
+          "constraints": {
+            "minimum": 0
+          },
+          "repeat_path": "body",
+          "applies_to": "灾点或危岩体",
+          "repeat_by": "每对象每时段一值",
+          "example": "29 m",
+          "exclude": "地层厚度",
+          "subject_kind": "body"
+        },
+        {
+          "code": "body.failure_mode",
+          "label_zh": "灾点与危岩体 / 破坏形式",
+          "data_type": "string",
+          "description": "属于这一处灾点或单体的破坏形式。原文判断与已经发生的事件分开。同一块体可以有不同破坏模式，分开记录。",
+          "repeat_path": "body",
+          "applies_to": "灾点或危岩体",
+          "repeat_by": "按事项或模式，可多行",
+          "example": "模式一整体倾倒",
+          "exclude": "整坡稳定等级",
+          "subject_kind": "body"
+        },
+        {
+          "code": "body.volume_m3",
+          "data_type": "number",
+          "unit": "m³",
+          "constraints": {
+            "minimum": 0
+          },
+          "repeat_path": "body",
+          "label_zh": "单体体积",
+          "description": "现存体积带量算口径或原文估算依据。不能用外包尺寸直接相乘。",
+          "applies_to": "灾点或块体",
+          "repeat_by": "每对象每时段一值",
+          "example": "危岩体积约30 m³",
+          "exclude": "已掉落方量",
+          "subject_kind": "body"
+        },
+        {
+          "code": "body.shape",
+          "data_type": "string",
+          "repeat_path": "body",
+          "label_zh": "单体形态",
+          "description": "记该单体的几何外形及分布特征。",
+          "applies_to": "灾点或块体",
+          "repeat_by": "每对象每时段一值",
+          "example": "近似圆柱状",
+          "exclude": "张裂倾倒",
+          "subject_kind": "body"
+        },
+        {
+          "code": "body.size_class",
+          "data_type": "string",
+          "repeat_path": "body",
+          "label_zh": "单体规模等级",
+          "description": "保留原分级和采用的标准，缺标准时仅作资料原判。",
+          "applies_to": "灾点或块体",
+          "repeat_by": "每对象每时段一值",
+          "example": "报告定为小型",
+          "exclude": "以大风险代大规模",
+          "subject_kind": "body"
+        },
+        {
+          "code": "plane.direction_deg",
+          "label_zh": "岩层与结构面 / 倾向",
+          "data_type": "number",
+          "description": "明确到同一层面或节理组，保留编号。坡面方向和裂缝方向不在此填。同段同组两角配对。坡面P不进结构面。 同一实物和同一观测已证实时引用主值，禁止多写。",
+          "unit": "°",
+          "constraints": {
+            "minimum": 0,
+            "maximum": 360
+          },
+          "repeat_path": "plane",
+          "applies_to": "结构面或面组",
+          "repeat_by": "每对象每时段一值",
+          "example": "J1 182°",
+          "exclude": "P为坡面",
+          "subject_kind": "plane"
+        },
+        {
+          "code": "plane.dip_deg",
+          "label_zh": "岩层与结构面 / 倾角",
+          "data_type": "number",
+          "description": "同一结构面的倾角，允许区间。成对产状核对次序，不能用坡度代替。同名S跨段不合并，保留与倾向的配对。 同一实物和同一观测已证实时引用主值，禁止多写。",
+          "unit": "°",
+          "constraints": {
+            "minimum": 0,
+            "maximum": 90
+          },
+          "repeat_path": "plane",
+          "applies_to": "结构面或面组",
+          "repeat_by": "每对象每时段一值",
+          "example": "J1 70°",
+          "exclude": "前段S为6°，后段S为15°，不能混",
+          "subject_kind": "plane"
+        },
+        {
+          "code": "plane.density",
+          "label_zh": "岩层与结构面 / 分布密度",
+          "data_type": "number",
+          "description": "这一组结构面单位长度内的条数，不是节理组数。",
+          "unit": "条/m",
+          "constraints": {
+            "minimum": 0
+          },
+          "repeat_path": "plane",
+          "applies_to": "结构面或面组",
+          "repeat_by": "每对象每时段一值",
+          "example": "J2 2条/m",
+          "exclude": "按间距直接取倒数",
+          "subject_kind": "plane"
+        },
+        {
+          "code": "plane.length_m",
+          "label_zh": "岩层与结构面 / 延伸长度",
+          "data_type": "number",
+          "description": "对应结构面的延伸长度。保留厘米、米原单位与区间，不能当作坡长。",
+          "unit": "m",
+          "constraints": {
+            "minimum": 0
+          },
+          "repeat_path": "plane",
+          "applies_to": "结构面或面组",
+          "repeat_by": "每对象每时段一值",
+          "example": "沿迹线3 m",
+          "exclude": "不同面组的垂向高度",
+          "subject_kind": "plane"
+        },
+        {
+          "code": "plane.aperture_mm",
+          "data_type": "number",
+          "unit": "mm",
+          "constraints": {
+            "minimum": 0
+          },
+          "repeat_path": "plane",
+          "label_zh": "结构面张开宽度",
+          "description": "同一面的法向开度，保留风化状态和量测位置。",
+          "applies_to": "结构面或面组",
+          "repeat_by": "同面×量测高度或上中下部×时点",
+          "example": "J1 张开2 cm → 20 mm",
+          "exclude": "路面裂缝或组间距",
+          "subject_kind": "plane"
+        },
+        {
+          "code": "plane.filling",
+          "data_type": "string",
+          "repeat_path": "plane",
+          "label_zh": "结构面充填",
+          "description": "记录充填物、胶结性或明确未充填。 同一实物和同一观测已证实时引用主值，禁止多写。",
+          "applies_to": "结构面或面组",
+          "repeat_by": "同面×量测高度或上中下部×时点",
+          "example": "L1 泥质充填",
+          "exclude": "围岩名称",
+          "subject_kind": "plane"
+        },
+        {
+          "code": "plane.spacing_m",
+          "data_type": "number",
+          "unit": "m",
+          "constraints": {
+            "minimum": 0
+          },
+          "repeat_path": "plane",
+          "label_zh": "结构面间距",
+          "description": "同组相邻面的间距，注明量测方向和统计方法。",
+          "applies_to": "面组",
+          "repeat_by": "每对象每时段一值",
+          "example": "间距20 cm → 0.2 m",
+          "exclude": "张开2 cm",
+          "subject_kind": "plane"
+        },
+        {
+          "code": "material.unit_weight",
+          "label_zh": "岩土参数 / 重度",
+          "data_type": "number",
+          "description": "记录材料或结构面的重度，保留岩性、层位及天然或饱和等状态。质量密度不能直接代替。g/cm³即使表头写重度也先回原表，禁止直接赋予力值单位。",
+          "unit": "kN/m3",
+          "constraints": {
+            "minimum": 0
+          },
+          "repeat_path": "material",
+          "applies_to": "材料／层位／面",
+          "repeat_by": "层或试样×状态×取值用途",
+          "example": "W5 天然23.5 kN/m³",
+          "exclude": "2.7 g/cm³直接当重度",
+          "subject_kind": "material"
+        },
+        {
+          "code": "material.cohesion",
+          "label_zh": "岩土参数 / 黏聚力",
+          "data_type": "number",
+          "description": "记录对应材料和状态下的黏聚力，保留取值依据和计算部位。",
+          "unit": "kPa",
+          "constraints": {
+            "minimum": 0
+          },
+          "repeat_path": "material",
+          "applies_to": "材料／层位／面",
+          "repeat_by": "层或试样×状态×取值用途",
+          "example": "结构面天然110 kPa",
+          "exclude": "饱和100 kPa串用",
+          "subject_kind": "material"
+        },
+        {
+          "code": "material.friction_angle",
+          "label_zh": "岩土参数 / 内摩擦角",
+          "data_type": "number",
+          "description": "记录相应材料、状态的内摩擦角，不能拿坡面或裂缝倾角代替。",
+          "unit": "°",
+          "constraints": {
+            "minimum": 0,
+            "maximum": 90
+          },
+          "repeat_path": "material",
+          "applies_to": "材料／层位／面",
+          "repeat_by": "层或试样×状态×取值用途",
+          "example": "结构面饱和28°",
+          "exclude": "坡面倾角",
+          "subject_kind": "material"
+        },
+        {
+          "code": "material.tensile_strength",
+          "data_type": "number",
+          "unit": "kPa",
+          "constraints": {
+            "minimum": 0
+          },
+          "repeat_path": "material",
+          "label_zh": "抗拉强度",
+          "description": "注明材料、状态、试验或取值角色，区分抗拉、抗压和黏聚力。",
+          "applies_to": "试样或结构面",
+          "repeat_by": "层或试样×状态×取值用途",
+          "example": "0.23 MPa → 230 kPa",
+          "exclude": "抗压强度",
+          "subject_kind": "material"
+        },
+        {
+          "code": "material.layer_thickness_m",
+          "data_type": "number",
+          "unit": "m",
+          "constraints": {
+            "minimum": 0
+          },
+          "repeat_path": "material",
+          "label_zh": "地层厚度",
+          "description": "保留层位、量测方向、范围及代表性。",
+          "applies_to": "层位或钻孔内层",
+          "repeat_by": "层或试样×状态×取值用途",
+          "example": "黏土一般厚2～3 m",
+          "exclude": "单体厚度",
+          "subject_kind": "material"
+        },
+        {
+          "code": "stability.factor",
+          "label_zh": "稳定性 / 计算系数（含原符号）",
+          "data_type": "number",
+          "description": "记录该对象、剖面、方法与工况的稳定或安全系数计算结果。保留原文符号，治理后设计另列，不能与要求值混用。同对象、方法、断面、模式、工况和参数定义各一格，保留原符号。F、K、Fs分别追溯，不按字母猜等价。 拟建或仅有原设计时归“拟设计内容”，不得回填本项。",
+          "unit": "1",
+          "constraints": {
+            "minimum": 0
+          },
+          "repeat_path": "stability",
+          "applies_to": "坡／部位／体／剖面",
+          "repeat_by": "方法×模式×工况×参数定义或判据",
+          "example": "模式二暴雨 K=1.23",
+          "exclude": "把校核要求或K当Fs"
+        },
+        {
+          "code": "stability.requirement",
+          "label_zh": "稳定性 / 校核要求（含比较符）",
+          "data_type": "number",
+          "description": "仅记录对应对象、工况下的要求值，保留原比较符和原符号。不得将计算结果当作要求，未标明时不猜标准。要求与计算值分开，须核准适用等级、对象和工况才可比较。 拟建或仅有原设计时归“拟设计内容”，不得回填本项。",
+          "unit": "1",
+          "constraints": {
+            "minimum": 0
+          },
+          "repeat_path": "stability",
+          "applies_to": "坡／部位／体／剖面",
+          "repeat_by": "方法×模式×工况×参数定义或判据",
+          "example": "倾倒式要求1.3",
+          "exclude": "模式一算得2.62"
+        },
+        {
+          "code": "stability.conclusion",
+          "label_zh": "稳定性 / 原文稳定性判断",
+          "data_type": "string",
+          "description": "报告对该对象、工况和阶段的稳定性判断。单体不能替整坡，工程原判与本次研判分开。明确稳定性状态只进本项，与其他结论去重。",
+          "repeat_path": "stability",
+          "applies_to": "坡／部位／体／剖面",
+          "repeat_by": "方法×模式×工况×参数定义或判据",
+          "example": "模式二暴雨基本稳定",
+          "exclude": "替整坡判稳"
         }
       ]
     },
@@ -1309,7 +1921,11 @@
           "code": "monitoring.has_monitoring",
           "label_zh": "是否有监测",
           "data_type": "boolean",
-          "description": "记录在相应时间是否已有监测。设计建议、拟安装设备不能当作已经开展监测。"
+          "description": "记录在相应时间是否已有监测。设计建议、拟安装设备不能当作已经开展监测。",
+          "applies_to": "坡或监测点",
+          "repeat_by": "每对象每时段一值",
+          "example": "2013年布设仪器",
+          "exclude": "拟设置观测点"
         },
         {
           "code": "monitoring.content",
@@ -1321,7 +1937,35 @@
             "in": [
               true
             ]
-          }
+          },
+          "applies_to": "坡或监测点",
+          "repeat_by": "每对象一组，组内去重",
+          "example": "1号点缝宽",
+          "exclude": "仪器型号当观测内容"
+        },
+        {
+          "code": "monitoring.measurement",
+          "data_type": "number",
+          "units": [
+            "mm",
+            "cm",
+            "m",
+            "°"
+          ],
+          "when": {
+            "field": "monitoring.has_monitoring",
+            "in": [
+              true
+            ]
+          },
+          "repeat_path": "monitoring",
+          "label_zh": "监测 / 单次读数",
+          "description": "仅已给出的稀疏读数。注明绝对、累计或增量和基期，完整时序以受控数据引用保存。 同一实物和同一观测已证实时引用主值，禁止多写。",
+          "applies_to": "测点×测项×方向×时刻或时段",
+          "repeat_by": "测项×方向×基期×读数类别",
+          "example": "盐池p11，1号点累计变形1.6 cm → 16 mm，保留起止时间",
+          "exclude": "累计量当作绝对缝宽",
+          "subject_kind": "monitoring_point"
         },
         {
           "code": "monitoring.location_links",
@@ -1333,7 +1977,11 @@
             "in": [
               true
             ]
-          }
+          },
+          "applies_to": "坡或监测点",
+          "repeat_by": "每对象一组，组内去重",
+          "example": "已核准点位图引用",
+          "exclude": "钻孔图或任意外链"
         },
         {
           "code": "monitoring.data_links",
@@ -1345,7 +1993,45 @@
             "in": [
               true
             ]
-          }
+          },
+          "applies_to": "坡或监测点",
+          "repeat_by": "每对象一组，组内去重",
+          "example": "已核准监测月报引用",
+          "exclude": "只有文献题名就编网址"
+        }
+      ]
+    },
+    {
+      "code": "conclusion_info",
+      "label_zh": "原文结论",
+      "fields": [
+        {
+          "code": "conclusion",
+          "label_zh": "其他原文结论（分主题）",
+          "data_type": "string",
+          "description": "仅收未归入稳定性分级的其他明确判断。按对象、主题和断言分行，互补观点并存。",
+          "applies_to": "整坡或明确部位",
+          "repeat_by": "主题×断言对象×判断维度",
+          "example": "J1 与坡面关系的原判",
+          "exclude": "把稳定性分级再抄一遍",
+          "cardinality": "many"
+        }
+      ]
+    },
+    {
+      "code": "design",
+      "label_zh": "设计资料",
+      "fields": [
+        {
+          "code": "design_note",
+          "data_type": "string",
+          "label_zh": "拟设计内容",
+          "description": "只记未实施或未证实建成的设计、建议及方案结果。归属现实坡后按来源和部位分条，保留原值、工况和页证。不能填现状或给现状研判供值。",
+          "applies_to": "现实坡或可定位的部位",
+          "repeat_by": "同坡可多条，同方案同部位同事项补证",
+          "example": "原设计每级8 m，1～2级坡比1∶0.3。",
+          "exclude": "现状陡壁40 m、3-3′剖面33 m",
+          "cardinality": "many"
         }
       ]
     },
@@ -1354,16 +2040,15 @@
       "label_zh": "其他",
       "fields": [
         {
-          "code": "conclusion",
-          "label_zh": "结论",
-          "data_type": "string",
-          "description": "保存原资料对明确对象、时期和工况的结论。注明作出判断的来源，区别于系统本次专业研判。"
-        },
-        {
           "code": "remarks",
-          "label_zh": "备注",
+          "label_zh": "补充说明",
           "data_type": "string",
-          "description": "记录确有必要的补充说明。可归入专门属性的内容直接填对应项，系统错误不写入工程备注。"
+          "description": "仅收尚有工程意义的补充说明，不能代替字段、拟建备注或错误清单。",
+          "applies_to": "整坡或明确部位",
+          "repeat_by": "按事项或模式，可多行",
+          "example": "北面紧邻山体，其余三面临空",
+          "exclude": "本应填高度的数字",
+          "cardinality": "many"
         },
         {
           "code": "photos",
@@ -1372,19 +2057,75 @@
           "description": "引用这处边坡已有的照片或附件，保留对应位置和出处。本阶段不从照片推断病害或工程量。",
           "accepted_types": [
             "image/*"
-          ]
+          ],
+          "applies_to": "整坡或明确部位",
+          "repeat_by": "每对象一组，组内去重",
+          "example": "已登记的现场照片引用",
+          "exclude": "整份PDF当照片"
         },
         {
           "code": "reporter_name",
           "label_zh": "填报人",
           "data_type": "string",
-          "description": "填实际填报人。报告编制、审核、审批和资料上传人员不能自动代填。"
+          "description": "只由实际填报人确认或签署。",
+          "applies_to": "本次填报",
+          "repeat_by": "每对象每时段一值",
+          "example": "实际提交的填报人",
+          "exclude": "报告编制者"
         },
         {
           "code": "reported_at",
           "label_zh": "填报时间",
           "data_type": "datetime",
-          "description": "记录实际填报时间及原精度。观测时间、报告落款、上传时间和识别完成时间分别保留。"
+          "description": "由提交操作记录或由填报人按实际时间确认。",
+          "applies_to": "本次填报",
+          "repeat_by": "每对象每时段一值",
+          "example": "填报操作的确认时间",
+          "exclude": "文件修改时间"
+        }
+      ]
+    },
+    {
+      "code": "site_survey",
+      "label_zh": "灾点与节理调查",
+      "fields": [
+        {
+          "code": "hazard_site.type",
+          "label_zh": "灾点类型",
+          "data_type": "array<string>",
+          "subject_kind": "hazard_site",
+          "description": "按调查工点、灾点原词记录隐患类别或灾种。同一灾点的复合分类填在同一组，每个原词一项，单项也用数组。保留适用范围，不合并不同工点。分类不代表已有灾害发生史，也不推定实际滑塌。",
+          "applies_to": "调查灾点",
+          "repeat_by": "同一灾点、同次调查一组，组内去重",
+          "example": "[\"崩塌\",\"危岩体\"]",
+          "exclude": "已发生滑塌",
+          "unique_items": true
+        },
+        {
+          "code": "rock.joint_set_count",
+          "label_zh": "节理裂隙组数",
+          "data_type": "integer",
+          "subject_kind": "rock",
+          "description": "只记原文明确给出的节理或裂隙组数，保留适用岩段和调查位置。不能按结构面行数或每米密度推算。",
+          "applies_to": "调查岩段",
+          "repeat_by": "每对象每时段一值",
+          "example": "3组",
+          "exclude": "3条/m",
+          "unit": "组",
+          "constraints": {
+            "minimum": 0
+          }
+        },
+        {
+          "code": "rock.joint_development",
+          "label_zh": "节理裂隙发育程度",
+          "data_type": "string",
+          "subject_kind": "rock",
+          "description": "按同岩段记录原文对节理裂隙发育程度的描述。不得凭零散产状或组数断言，也不代表整个流域。",
+          "applies_to": "调查岩段",
+          "repeat_by": "每对象每时段一值",
+          "example": "节理裂隙较发育",
+          "exclude": "倾角45°"
         }
       ]
     }

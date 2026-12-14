@@ -15,7 +15,7 @@ import sqlite3
 from ..config import ATTRIBUTE_DICTIONARY_FILE, PATHS
 from .quantities import number
 
-CONTRACT_VERSION = 'slope-form/1'
+CONTRACT_VERSION = 'slope-form/2'
 SOURCE_ONLY = '@source'
 FORM_GAP = '@gap'
 
@@ -54,11 +54,14 @@ def compile_dictionary(dictionary, changes=()):
         if 'format_hint' in spec:
             limits['format_hint'] = spec['format_hint']
         field = {
-            'code': code, 'label': label, 'label_path': ' / '.join(labels),
+            'code': code, 'label': label.split(' / ')[-1], 'label_path': ' / '.join(labels),
             'section': section['code'], 'section_label': section.get('label_zh', section['code']),
             'data_type': dtype, 'unit': spec.get('unit', ''), 'units': spec.get('units', []),
             'enum': deepcopy(spec.get('enum', [])), 'input_labels': spec.get('input_labels', {}),
-            'repeat_path': repeat, 'collection_kind': kind, 'selectable': kind == 'attribute',
+            'repeat_path': spec.get('repeat_path', repeat),
+            'subject_kind': spec.get('subject_kind', ''), 'cardinality': spec.get('cardinality', 'one'),
+            'axes': spec.get('repeat_by', ''), 'applies_to': spec.get('applies_to', ''),
+            'example': spec.get('example', ''), 'exclude': spec.get('exclude', ''), 'collection_kind': kind, 'selectable': kind == 'attribute',
             'identity': bool(spec.get('identity')), 'constraints': limits, 'conditions': list(conditions),
             'unit_constraints': spec.get('unit_constraints', {}), 'unique_items': bool(spec.get('unique_items')),
             'display_map': spec.get('display_map', {}), 'accepted_types': spec.get('accepted_types', []),
@@ -82,7 +85,7 @@ def compile_dictionary(dictionary, changes=()):
             labels.append(parent['label_path'] + '为' + '或'.join(values))
         field['condition_label'] = '且'.join(labels)
         field['definition_hash'] = _digest({k:v for k,v in field.items()
-            if k not in ('description','description_revision','condition_label','label','label_path','section_label')})
+            if k not in ('description','description_revision','condition_label','example','exclude','label','label_path','section_label')})
     return {'version': CONTRACT_VERSION, 'dictionary_version': dictionary['schema_version'],
             'fingerprint': _digest(fields), 'structure_hash': _digest([f['definition_hash'] for f in fields]),
             'fields': fields, 'description_changes': list(reversed(changes)),
@@ -164,6 +167,8 @@ def recognition_prompt(compiled=None, paths=None):
         '未提及留空，明确否定才填否。存在明确同范围明细时同时填写相应存在性，不能依据设计推断实况。',
         '每个明细对象一行，相关字段共用 item_key，区分调查时间、阶段和工况。'
         '保留最大、约、区间和严格上下限，不补造精度。请区分坡体、路线、构件、单体和结构面。',
+        '只有实况证据才能填现状。拟建、仅有原设计、计划治理和方案效果统一归 design_note。'
+        '同一方案同一部位合并表达并附所有依据。结论按对象与主题分列。无现实归属的纯拟建对象留原文。',
         '附图或监测引用不生成属性。确实不属于此表的资料信息写 @source。'
         '原件有具体业务值、属性表确实缺栏时才写 @gap 并说明缺项。不能用这两项代替已有字段。',
     ]
@@ -180,6 +185,9 @@ def recognition_prompt(compiled=None, paths=None):
         for k, title in [('unit','单位'),('units','允许单位'),('enum','选项'),('constraints','约束'),
                          ('unit_constraints','单位限制'),('input_labels','可等价写法')]:
             if f[k]:
+                parts.append(title+_encoded(f[k]))
+        for k,title in [('applies_to','对象'),('axes','区分'),('example','示例'),('exclude','勿混入')]:
+            if f.get(k):
                 parts.append(title+_encoded(f[k]))
         if f['unique_items']:
             parts.append('同一行不重复')

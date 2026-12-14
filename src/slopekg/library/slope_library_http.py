@@ -14,8 +14,6 @@ def field_notes(paths, slope_id, body=None):
     for row in data['records']:
         if row['is_field_report']:
             notes.append(field_note(row, row['status']))
-        elif row.get('original_report'):
-            notes.append(row['original_report'])
     notes.sort(key=lambda r: (r['observed_at'], r['created_at']), reverse=True)
     return {'version': data['version'], 'slope_id': data['slope_id'],
             'identity_revision': data['identity_revision'], 'records': notes}
@@ -52,7 +50,8 @@ def route(handler, parsed, paths):
                 result = attributes.view(paths, get('slope_id'))
             else:
                 body = handler.read_json_body()
-                actions = {'save_adopted': attributes.save_adopted, 'handle_report': attributes.handle_report}
+                actions = {'save_adopted': attributes.save_adopted, 'handle_report': attributes.handle_report,
+                           'withdraw':attributes.amend,'release':attributes.amend,'update_subject':attributes.amend}
                 if not isinstance(body, dict) or body.get('operation') not in actions:
                     raise ValueError('请选择保存档案属性或处理现场上报')
                 result = actions[body['operation']](paths, body)

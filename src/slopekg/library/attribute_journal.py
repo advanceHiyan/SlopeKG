@@ -13,7 +13,7 @@ def _reference(row):
 
 def _values(row):
     return {**{k: row.get(k) for k in ('raw_value', 'unit', 'item_key', 'fact_scope', 'source',
-                                       'identity_signature', 'definition_hash')},
+                                       'identity_signature', 'report_id', 'subject_id', 'subject_scope_revision', 'definition_hash')},
             'supporting_sources': row.get('supporting_sources', []), 'candidate': _reference(row)}
 
 
@@ -23,8 +23,10 @@ def differences(before, after):
             if lib.encoded(left[k]) != lib.encoded(v)}
 
 
-def _log(db, before, after, operation):
+def _log(db, before, after, operation, decision):
     changes = differences(before, after)
+    if decision['decision']=='withdraw':
+        changes['status']={'before':'adopted','after':'withdrawn'}
     if not changes:
         raise ValueError('属性、部位和来源均未修改，无需重复保存')
     event = {'operation_id': operation, 'actor': after['recorded_by'], 'reason': after['reason'],
@@ -47,12 +49,12 @@ def field_note(row, status):
 
 
 # Plain columns are directly searchable. Only composite evidence and scope use JSON.
-_COLUMNS = ('record_id','slope_id','field_code','revision','created_at','unit',
+_COLUMNS = ('record_id','slope_id','subject_id','field_code','revision','created_at','unit',
             'item_key','recorded_by','reason','entry_kind')
 _STRUCTURED = ('raw_value','normalized_value','source','fact_scope')
 _CONTEXT = ('collection_kind','field_label','normalization_status','identity_revision',
             'identity_signature','definition_hash','dictionary_version','dictionary_fingerprint',
-            'candidate_reference','supporting_sources','original_report')
+            'candidate_reference','supporting_sources','report_id','subject_scope_revision','subject_ancestry')
 
 
 def read(row):
@@ -81,14 +83,11 @@ def save(db, record, decision, operation=None):
         if (previous['slope_id'] != sid or previous['revision'] + 1 != rev
                 or previous['field_code'] != record['field_code'] or previous['status'] != 'adopted'):
             raise ValueError('属性记录不连续或归属不一致，已取消写入')
-        _log(db, previous, record, operation or operation_id())
-        if previous['is_field_report']:
-            record['original_report'] = field_note(previous, previous['status'])
-        elif 'original_report' in previous:
-            record['original_report'] = previous['original_report']
+        _log(db, previous, record, operation or operation_id(), decision)
     elif rev != 1:
         raise ValueError('属性原记录缺失，已取消写入')
-    cell = _record_key(record) if record['collection_kind'] == 'attribute' else None
+    cell = (_record_key(record) if record['collection_kind']=='attribute' and record['entry_kind']=='dossier'
+            and decision and decision['decision']=='adopt' else None)
     fields = (*_COLUMNS, *_STRUCTURED, 'cell_key', 'decision', 'context')
     values = [*(record[k] for k in _COLUMNS), *(lib.encoded(record[k]) for k in _STRUCTURED),
               cell, lib.encoded(decision) if decision else None,
@@ -137,7 +136,7 @@ def schema(db, paths):
         actor TEXT NOT NULL, at TEXT NOT NULL, before TEXT NOT NULL, after TEXT NOT NULL,
         PRIMARY KEY(field_code,revision));
       CREATE TABLE IF NOT EXISTS attribute_records(
-        record_id TEXT PRIMARY KEY, slope_id TEXT NOT NULL REFERENCES slopes(id),
+        record_id TEXT PRIMARY KEY NOT NULL, slope_id TEXT NOT NULL REFERENCES slopes(id), subject_id TEXT,
         field_code TEXT NOT NULL REFERENCES attribute_fields, cell_key TEXT,
         revision INTEGER NOT NULL CHECK(revision>0), created_at TEXT NOT NULL,
         raw_value TEXT NOT NULL CHECK(json_valid(raw_value) AND json_type(raw_value)<>'null'),
@@ -146,11 +145,12 @@ def schema(db, paths):
         item_key TEXT NOT NULL, fact_scope TEXT NOT NULL CHECK(json_type(fact_scope)='object'),
         source TEXT NOT NULL CHECK(json_type(source)='object'),
         recorded_by TEXT NOT NULL, reason TEXT NOT NULL, entry_kind TEXT NOT NULL,
-        decision TEXT CHECK(json_extract(decision,'$.decision') IN ('adopt','reject')),
+        decision TEXT CHECK(decision IS NULL OR (json_valid(decision) AND
+              coalesce(json_extract(decision,'$.decision'),'') IN ('adopt','reject','withdraw'))),
         context TEXT NOT NULL CHECK(json_type(context)='object'),
         status TEXT GENERATED ALWAYS AS (
           CASE json_extract(decision,'$.decision')
-          WHEN 'adopt' THEN 'adopted' WHEN 'reject' THEN 'rejected' ELSE 'pending' END),
+          WHEN 'adopt' THEN 'adopted' WHEN 'reject' THEN 'rejected' WHEN 'withdraw' THEN 'withdrawn' ELSE 'pending' END),
         value_number REAL GENERATED ALWAYS AS (
           CASE WHEN json_type(normalized_value)='integer' THEN json_extract(normalized_value,'$')
                WHEN json_extract(normalized_value,'$.op') IS NULL THEN json_extract(normalized_value,'$.value') END),
@@ -165,9 +165,20 @@ def schema(db, paths):
         is_approximate INTEGER GENERATED ALWAYS AS (coalesce(json_extract(normalized_value,'$.about'),0)),
         statistic TEXT GENERATED ALWAYS AS (json_extract(normalized_value,'$.stat')),
         standard_unit TEXT GENERATED ALWAYS AS (json_extract(normalized_value,'$.unit')),
-        CHECK((entry_kind='field_report' AND field_code='remarks') OR
-              (entry_kind='dossier' AND status='adopted')),
+        CHECK(coalesce(json_extract(context,'$.collection_kind'),'') IN ('attribute','attachment','external_reference')),
+        CHECK(json_extract(fact_scope,'$.subject.canonical_object_id') IS slope_id),
+        CHECK(json_extract(fact_scope,'$.subject.subject_id') IS NULL OR
+              json_extract(fact_scope,'$.subject.subject_id') IS subject_id),
+        CHECK((entry_kind='field_report' AND status<>'withdrawn' AND
+               json_extract(context,'$.collection_kind')='attribute' AND
+               (status<>'adopted' OR (json_extract(decision,'$.target_record_id') IS NOT NULL
+                              AND json_extract(decision,'$.target_revision') IS NOT NULL))) OR
+              (entry_kind='dossier' AND status IN ('adopted','withdrawn'))),
+        CHECK((cell_key IS NOT NULL)=(entry_kind='dossier' AND status='adopted'
+              AND json_extract(context,'$.collection_kind')='attribute')),
+        FOREIGN KEY(slope_id,subject_id) REFERENCES slope_subjects(slope_id,id),
         UNIQUE(slope_id,cell_key));
+      CREATE INDEX IF NOT EXISTS attribute_records_subject ON attribute_records(slope_id,subject_id,field_code,status);
       CREATE INDEX IF NOT EXISTS attribute_records_slope ON attribute_records(slope_id,field_code,status);
       CREATE TABLE IF NOT EXISTS attribute_changes(
         id INTEGER PRIMARY KEY, record_id TEXT NOT NULL REFERENCES attribute_records,

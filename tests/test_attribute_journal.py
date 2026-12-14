@@ -95,13 +95,16 @@ class AttributeJournalTests(unittest.TestCase):
         pending = attrs.submit_report(self.paths, sid, {'version': attrs.view(self.paths, sid)['version'],
             'observer': '观察人', 'observed_at': '2026-11-20', 'part': '坡脚', 'description': '坡脚见渗水'})
         record = pending['record']
-        attrs.handle_report(self.paths, {'slope_id': sid, 'version': pending['version'], 'confirmed': True,
+        adopted = attrs.handle_report(self.paths, {'slope_id': sid, 'version': pending['version'], 'confirmed': True,
             'decision': 'adopt', 'actor': '核对人', 'reason': '现场复核',
             'record_id': record['record_id'], 'record_revision': 1})
+        self.assertNotEqual(adopted['record']['record_id'], record['record_id'])
+        self.assertEqual(adopted['report_record']['review']['target_record_id'],adopted['record']['record_id'])
+        self.assertEqual(len(adopted['adopted_records']),1)
         original = deepcopy(field_notes(self.paths, sid)['records'])
         for revision in (1, 2):
             attrs.save_adopted(self.paths, self.field(sid, field_code='remarks', unit='',
-                item_key=record['record_id'], record_id=record['record_id'], record_revision=revision,
+                record_id=adopted['record']['record_id'], record_revision=revision,
                 raw_value=f'补充说明 {revision}', source=record['source']))
         self.assertEqual(field_notes(self.paths, sid)['records'], original)
         self.assertEqual(original[0]['description'], '坡脚见渗水')

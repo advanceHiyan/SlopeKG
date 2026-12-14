@@ -81,55 +81,51 @@ def _location(src):
     return ' – '.join(x for x in (v['start_station'],v['end_station']) if x)
 
 
-def _target(db, root, src, fixed, specified):
-    """Exact identity preselects the target. Names alone never merge slopes."""
+def _target(db, root, src, origin, specified):
+    """The URL is a navigation hint. Only this source group's evidence can assign a slope."""
     linked = root.get('slope_id')
-    suggestion = linked or fixed or ''
-    proposals = identity.proposals(db, src, target_id=suggestion)
+    proposals = identity.proposals(db, src, target_id=linked or origin or '', include_all=True)
     lookup = {p['slope_id']:p for p in proposals}
-    if suggestion and suggestion not in lookup:
-        raise _CONFLICT('目标档案不存在或已清理，请重新选择')
-    reason = ''
-    problem = ''
-    options = []
     if linked:
-        if fixed and linked != fixed:
-            problem = '该位置的资料已归属其他边坡，不能覆盖指定档案'
-        elif not root['identity_ready']:
-            options = [{'id':linked,'name':lookup[linked]['name']}]
-            problem = '原件关联后位置有变化，'+ '、'.join(root['identity_issues'])
-            if isinstance(specified,dict) and specified.get('slope_id')==linked:
-                reason = attrs._text(specified.get('reason'),'确认位置的依据')
-                problem = ''
-        return linked, lookup[linked]['revision'], reason, problem, options
-    exact = [p for p in proposals if p['rank']>=90 and not p['conflicts']]
-    similar = [p for p in proposals if p['rank']>=50 and not p['conflicts']]
-    if src['conflicts']:
-        problem = '、'.join(src['conflicts'])
-    elif fixed:
-        target = lookup[fixed]
-        if target['conflicts'] or target['rank'] < 90:
-            problem = '、'.join(target['conflicts']) or '与指定档案的位置线索不足以直接对应'
-    elif len(exact)==1:
-        suggestion = exact[0]['slope_id']
-    elif similar:
-        problem = '已有相似档案，请核实是否同一处边坡'
-    if problem:
-        candidates = ([lookup[fixed]] if fixed else [p for p in proposals if p['rank']>=50])
-        options = [{'id':p['slope_id'], 'name':' · '.join(filter(None,[
-            p['name'], p['attributes'].get('route_code'), _location({'label':p['name'],'attributes':p['attributes']}),
-            p['attributes'].get('side'), '、'.join(p['conflicts'])]))} for p in candidates]
-        if not fixed and not src['conflicts'] and not exact:
-            options.append({'id':'@new','name':'属于另一处边坡，单独建档'})
+        if linked not in lookup:
+            raise _CONFLICT('原关联档案已清理，请重新读取')
+        problem = '' if root['identity_ready'] else '关联后位置有变化，'+'、'.join(root['identity_issues'])
+        reason = ''
         if specified is not None:
-            if (not isinstance(specified,dict) or specified.get('slope_id') not in {o['id'] for o in options}):
-                raise _CONFLICT('可选档案已经变化，请重新对照')
-            reason = attrs._text(specified.get('reason'), '确认位置的依据')
-            suggestion = specified['slope_id'] if specified['slope_id'] != '@new' else ''
-            problem = ''
-    elif specified is not None:
-        raise _CONFLICT('边坡身份已经明确，请刷新对照')
-    return suggestion, lookup[suggestion]['revision'] if suggestion else 0, reason, problem, options
+            if not problem or not isinstance(specified,dict) or specified.get('slope_id') != linked:
+                raise _CONFLICT('已归档的资料须从档案更正关联，请重新读取')
+            reason, problem = attrs._text(specified.get('reason'),'确认位置的依据'), ''
+        options = [{'id':linked,'name':lookup[linked]['name']}] if problem else []
+        return linked, lookup[linked]['revision'], reason, problem, options, '已关联的原件'
+
+    # Cross-slope contradictions are shown with the choice. They never preselect
+    # a target. The source itself may contradict its own location, too.
+    exact = [p for p in proposals if p['rank'] >= 90 and not p['conflicts']]
+    similar = [p for p in proposals if p['rank'] >= 50 and not p['conflicts']]
+    options = []
+    for p in proposals:
+        location = _location({'label':p['name'],'attributes':p['attributes']})
+        label = ' · '.join(dict.fromkeys(filter(None,[p['name'],p['attributes'].get('route_code'),
+                         location,p['attributes'].get('side'),'、'.join(p['conflicts'])])))
+        options.append({'id':p['slope_id'], 'name':label,'revision':p['revision'],
+                        'origin':origin==p['slope_id'], 'matching':p['rank']>=50 and not p['conflicts']})
+    problem = '、'.join(src['conflicts'])
+    target = reason = ''
+    if not problem:
+        if len(exact)==1:
+            target = exact[0]['slope_id']
+        elif similar:
+            problem = '已有相似档案，请核实是否同一处边坡'
+        options.append({'id':'@new','name':'新建档案'})
+    if specified is not None:
+        if not isinstance(specified,dict) or specified.get('slope_id') not in {o['id'] for o in options}:
+            raise _CONFLICT('可选档案已有变化，请重新对照')
+        reason = attrs._text(specified.get('reason'), '确认位置的依据')
+        target = specified['slope_id'] if specified['slope_id'] != '@new' else ''
+        problem = ''
+    match = lookup.get(target)
+    why = '、'.join([*match['reasons'],*match['conflicts']]) if match else ''
+    return target, match['revision'] if match else 0, reason, problem, options, why
 
 
 def _new_identity(src):
@@ -151,8 +147,40 @@ def _family_key(group):
     if a.get('namespace') and a.get('external_id'):
         return ('number',identity.normalized(a['namespace']), identity.normalized(a['external_id']))
     if all(k in a for k in ('route_code','side','start_station_m','end_station_m')):
-        return ('location',a['route_code'],a['side'],a['start_station_m'],a['end_station_m'])
+        return ('location',a['route_code'],a.get('station_system') or a['route_code'],a['side'],a['start_station_m'],a['end_station_m'])
     return ('separate',group['id'])
+
+
+def _distinct_sites(family):
+    """A second site from one PDF must not be silently merged by location.
+
+    Keep unambiguous matches across documents. Within one document respect
+    an existing binding first and then an explicit single choice. The other
+    sites remain visible and can be assigned separately without blocking
+    unrelated sites in the same batch.
+    """
+    documents = defaultdict(list)
+    for site in family:
+        documents[site['snapshot_id']].append(site)
+    shared = []
+    for sites in documents.values():
+        if len(sites) == 1:
+            shared.extend(sites)
+            continue
+        target = sites[0]['slope_id']
+        assigned = [s for s in sites if s['members'][s['id']]['slope_id']]
+        if target and not assigned:
+            assigned = [s for s in sites if s['reason']]
+        for site in sites:
+            if target and len(assigned) == 1 and site is assigned[0]:
+                shared.append(site)
+                continue
+            if target or not site['reason']:
+                site['problem'] = ('同一份资料中多个工点指向同一档案，请分别确认对应档案或新建档案'
+                                   if target else '同一份资料中多个工点位置相同，请核实每处的区分依据后单独建档')
+            yield [site]
+    if shared:
+        yield shared
 
 
 def _families(db, paths, body, inputs):
@@ -183,7 +211,7 @@ def _families(db, paths, body, inputs):
                 continue
             seen.add(group_id)
             src = identity.source_identity(db, root, cache)
-            target, revision, reason, problem, options = _target(db, root, src, body.get('slope_id'), targets.get(group_id))
+            target, revision, reason, problem, options, match = _target(db, root, src, body.get('slope_id'), targets.get(group_id))
             if any(r['slope_id'] != root['slope_id'] for r in members.values()):
                 problem = '同处资料归属已发生变化，请核实当前档案位置'
             try:
@@ -193,12 +221,13 @@ def _families(db, paths, body, inputs):
                 if not target:
                     problem = str(exc)
             family = {'id':group_id,'name':src['label'],'identity':proposed,'slope_id':target,
-                      'problem':problem,'targets':options,'reason':reason,'target_revision':revision,
+                      'problem':problem,'targets':options,'match':match,'reason':reason,'target_revision':revision,
                       'snapshot_id':sid, 'members':members, 'src':src}
             groups.setdefault(_family_key(family),[]).append(family)
     if set(targets)-seen:
         raise _CONFLICT('申请核对的位置已不在这次资料中')
-    return list(groups.values()), {'documents':documents,'errors':errors,'gaps':orphans,'source_count':notes}
+    families = [items for family in groups.values() for items in _distinct_sites(family)]
+    return families, {'documents':documents,'errors':errors,'gaps':orphans,'source_count':notes}
 
 
 def _gap(b, fact, reason):
@@ -238,13 +267,38 @@ def _scoped_fact(raw, obj, objects, root):
         parts.insert(0, scope.strip())
     ordered = {attrs.part_key(p):p for p in reversed(parts) if p}
     where = ' / '.join(ordered.values())
-    if not where and raw['field_code'].startswith('stability.'):
+    if not where and raw.get('scope_kind') == 'whole':
         where = '整坡'
     return {**raw, 'scope':where}
 
 
-def _read_family(families, specs, checks, group):
-    """All returned values are typed and have a traceable source. Gaps have no adopt id."""
+def _read_family(db, families, specs, checks, group, resolutions, subjects, current):
+    """Resolve owners before grouping values. Never identify a part by its label alone."""
+    from . import slope_subjects
+    links = {}
+    stored = {s['id']:s for s in subjects}
+    known = {b['id']:b for family in families for b in family['members'].values()}
+
+    def offer_links(entry, source):
+        for part in entry.get('subject_path', []):
+            bid = part.get('binding_id')
+            if not bid or known[bid].get('subject_id') or bid in links:
+                continue
+            if part['id'] in stored and bid not in resolutions:
+                continue
+            choices = []
+            for s in subjects:
+                if (s['kind'], s['parent_id']) != (part['kind'], part['parent_id']):
+                    continue
+                citations = _unique([c for row in current.values() if row.get('subject_id')==s['id']
+                                     for c in _cites(row['source'])])
+                choices.append({'id':s['id'], 'label':s['label'], 'source':citations,
+                                'revision':s['scope_revision']})
+            if choices:
+                links[bid] = {'id':bid,'name':known[bid]['label'], 'choices':choices,
+                              'source':_cites(source),'parent':part.get('parent_id')}
+
+
     cells = defaultdict(list)
     display = group['identity_source']
     names = set()
@@ -284,11 +338,15 @@ def _read_family(families, specs, checks, group):
                     ref = {'candidate_id':lib.digest([version['record_id'],index]),
                            'binding_id':binding['id'], 'snapshot_id':version['id'], 'fact_index':index}
                     entry.update(source=source,candidate_reference=ref)
+                    entry.update(slope_subjects.preview(db,group['slope_id'],binding,obj,entry,spec,
+                                                        resolutions=resolutions, members=family['members']))
+                    offer_links(entry,source)
                     cells[attrs._record_key(entry)].append(entry)
                 except (ValueError,TypeError,KeyError) as exc:
                     group['gaps'].append(_gap(binding, fact, str(exc)))
     if len(names)==1 and not group['slope_id']:
         group['name'] = next(iter(names))
+    group['subject_matches'] = list(links.values())
     group['identity_source'] = _unique(display)
     return cells
 
@@ -306,9 +364,11 @@ def _row(group, key, old, incoming, spec):
     scope = example['fact_scope']
     when = scope['observation_time']
     roles = {'observed':'调查','computed':'计算','requirement':'要求','design':'设计','judgement':'判断'}
-    detail = [when.get('raw') or when.get('start'),roles.get(scope.get('role')),scope.get('mode'),scope.get('symbol')]
+    detail = [when.get('raw') or when.get('start'),roles.get(scope.get('role')),scope.get('mode'),scope.get('method'),
+              scope.get('symbol'),scope.get('topic'),scope.get('parameter_kind'),scope.get('measure_kind')]
     rid = lib.digest([group['id'],key])
-    row = {'id':rid, 'field_code':spec['code'], 'label':spec['label_path'], 'section':spec['section_label'],
+    row = {'id':rid, 'field_code':spec['code'], 'label':spec['label_path'],
+           'description':spec.get('description',''),'subject_id':example.get('subject_id'), 'section':spec['section_label'],
            'part':' · '.join(dict.fromkeys(filter(None,[example['item_key'],scope['subject']['part_raw']]))),
            'scope':' · '.join(filter(None,detail)), 'scenario':scope['scenario']['raw'],
            'stage':scope.get('stage',''), 'old':'', 'value':'', 'source':[], 'old_source':[], 'choices':[],
@@ -339,7 +399,7 @@ def _row(group, key, old, incoming, spec):
         if not extra:
             continue
         choice_id = lib.digest([rid, value['candidate_reference']['candidate_id']]) if len(choices)>1 else rid
-        public = {'id':choice_id, 'value':_show(value['raw_value'],value['unit']),
+        public = {'id':choice_id, 'value':_show(value['raw_value'],value['unit']), 'same':bool(same),
                   'source':_unique([r for item in extra for r in _cites(item['source'])])}
         shown.append(public)
         writable[choice_id] = {'key':key, 'old':old, 'values':extra, 'same':bool(same)}
@@ -362,14 +422,26 @@ def _row(group, key, old, incoming, spec):
 def _preview(db, paths, body, inputs, checks):
     families, result = _families(db, paths, body, inputs)
     groups, actions, revisions = [], {}, []
+    resolutions = body.get('resolutions', {})
+    if not isinstance(resolutions, dict) or any(
+            not isinstance(v,dict) or set(v) != {'subject_id','reason'}
+            or not isinstance(v['subject_id'],str) or not isinstance(v['reason'],str)
+            or not v['reason'].strip() or len(v['reason'])>500 for v in resolutions.values()):
+        raise ValueError('请指定同一局部对象和对应依据')
+    used = set()
     for family in families:
         root = family[0]
         gid, target = root['id'], root['slope_id']
         data = root['identity']
+        # Several sources may support one exact identity. Two different roots
+        # in one document must not be collapsed by a target selection.
+        if target and len({item['snapshot_id'] for item in family}) < len(family):
+            raise _CONFLICT('同一份资料的两处工点指向同一档案，请分别选择对应边坡')
         group = {'id':gid, 'snapshot_id':root['snapshot_id'], 'name':root['name'],
                  'route_code':data.get('route_code',''), 'side':data.get('side',''),
                  'location':_location(root['src']), 'slope_id':target, 'slope_name':'',
-                 'problem':root['problem'],'targets':root['targets'], 'identity_source':[],
+                 'problem':root['problem'],'targets':root['targets'] if len(family)==1 else [],
+                 'match':root['match'], 'identity_source':[],
                  'rows':[], 'gaps':[], 'source_count':0}
         groups.append(group)
         current = {}
@@ -388,7 +460,14 @@ def _preview(db, paths, body, inputs, checks):
                               {key:v['revision'] for key,v in item['members'].items()}])
             if not target and identity.compare(data,item['identity'])[1]:
                 group['problem'] = '多份资料指向同一位置但编号或范围不一致，请分资料核实'
-        incoming = _read_family(family,inputs.specs,checks,group)
+        incoming = _read_family(db,family,inputs.specs,checks,group,resolutions,
+                                dossier['subjects'] if target else [],current)
+        for link in group['subject_matches']:
+            if link['id'] in resolutions:
+                chosen=resolutions[link['id']]['subject_id']
+                if chosen not in {v['id'] for v in link['choices']}:
+                    raise _CONFLICT('局部对象已变化，请重新对照')
+                used.add(link['id'])
         actions[gid] = {'family':family, 'options':{}, 'group':group}
         order = {k:i for i,k in enumerate(inputs.specs)}
         def position(k):
@@ -398,6 +477,8 @@ def _preview(db, paths, body, inputs, checks):
             old, values = current.get(key),incoming.get(key,[])
             spec = inputs.specs[(old or values[0])['field_code']]
             row, options = _row(group,key,old,values,spec)
+            if spec['code']=='design_note':
+                row['reason'] = '仅保留设计依据，不改变现状，不参与现状研判。'
             group['rows'].append(row)
             actions[gid]['options'].update(options)
         if not incoming and not target and group['identity_source'] and not group['problem']:
@@ -409,9 +490,11 @@ def _preview(db, paths, body, inputs, checks):
             actions[gid]['options'][row_id] = {'identity_only':True}
         if not group['identity_source'] and incoming:
             group['sample_source'] = _cites(next(iter(incoming.values()))[0]['source'])
+    if used != set(resolutions):
+        raise _CONFLICT('局部对象与当前边坡或所属部位不符，请重新选择')
     result['groups'] = groups
     result['source_count'] += sum(g['source_count'] for g in groups)
-    result['version'] = lib.digest([result, revisions, inputs.compiled['structure_hash'],body.get('targets',{})])
+    result['version'] = lib.digest([result, revisions, inputs.compiled['structure_hash'],body.get('targets',{}),resolutions])
     return result, actions
 
 
@@ -449,6 +532,7 @@ def _record(paths, actor, change, detail, inputs, existing, checks):
         for key in ('review','status','is_field_report','issues'):
             record.pop(key,None)
         record.update(revision=old['revision']+1,recorded_by=actor,reason='资料值相同，补充原文依据',created_at=lib.now())
+        record['subject_path'] = values[0].get('subject_path',[])
         extra = values
     else:
         first = values[0]
@@ -460,6 +544,8 @@ def _record(paths, actor, change, detail, inputs, existing, checks):
         record = attrs._build_record(paths,body,detail,inputs.compiled,existing,checks)
         record['candidate_reference'] = first['candidate_reference']
         extra = values[1:]
+    record['supporting_paths'] = [v['subject_path'] for v in extra if v.get('subject_path')
+                                  and v['subject_path'] != record.get('subject_path')]
     for v in extra:
         checked = attrs._check_pdf(paths,v['source'],detail,checks)
         record.setdefault('supporting_sources',[]).append({**checked, **v['candidate_reference']})
@@ -511,7 +597,7 @@ def _commit(db, paths, body, inputs, checks):
 def handle(paths, body):
     if not isinstance(body,dict) or body.get('operation') not in ('preview','adopt'):
         raise ValueError('请选择查看填表结果或确认采用')
-    allowed = {'operation','snapshot_id','run_id','route','slope_id','targets','document_id'}
+    allowed = {'operation','snapshot_id','run_id','route','slope_id','targets','resolutions','document_id'}
     preview = body['operation']=='preview'
     if not preview:
         allowed.update(('operation_id','actor','version','groups','confirmed'))
