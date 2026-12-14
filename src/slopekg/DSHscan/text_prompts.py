@@ -36,4 +36,4 @@ evidence 为 {physical_page,quote,locator} 或同一 PDF 内此类对象的数�
 在 coverage/report 中记录图件位置未核对。若本页含图或边界不明，列入 remaining，不能声称完整图件归档。
 可用 write_json 的 jsonl/append 分批写 facts。最后调用 check_outputs，自查事实与转写的对应，
 可修结构错误但不能为了通过校验把真实缺口改成 complete。最终只说明交付位置、完成和未完成范围。'''
-TASK += FORM_TASK.replace('原件某一段连续的逐字引文','OCR 转写中连续的逐字引文').replace('对照原页再摘录','对照 OCR 转写再摘录')
+TASK += FORM_TASK.replace('逐字引文只放连续原文','逐字引文只放连续 OCR 转写')

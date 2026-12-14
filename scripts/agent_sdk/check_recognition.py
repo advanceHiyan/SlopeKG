@@ -15,6 +15,7 @@ def check_delivery(workspace, audit):
     checked = validate_outputs(workspace, manifest, calls)
     _, checkpoint = verified_pages(workspace, manifest, checked, calls, save=True)
     recognition = {'facts': len(checked['facts']), 'objects': len(checked['objects']),
+                   'worksites': checked['site_review'],
                    'errors': checked['errors']}
     if checkpoint:
         recognition['checkpoint'] = {'verified':len(checkpoint['pages']),

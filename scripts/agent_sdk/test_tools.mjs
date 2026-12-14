@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
 import {createRequire} from 'node:module';
 import {pathToFileURL} from 'node:url';
 
@@ -17,6 +18,11 @@ try {
   await fs.mkdir(path.join(root,'outputs'));await fs.mkdir(path.join(base,'outside'));
   process.env.SLOPEKG_AGENT_WORKSPACE=root;
   process.env.SLOPEKG_AGENT_TOOL_AUDIT=path.join(base,'tool_calls.jsonl');
+  if(process.argv[2]){
+    process.env.SLOPEKG_DELIVERY_SHAPE=execFileSync(path.resolve(process.argv[2]),
+      ['-X','utf8','-B','-c',"import sys,json;sys.path.insert(0,'src');from slopekg.DSHscan.form_audit import DELIVERY_SHAPE;print(json.dumps(DELIVERY_SHAPE))"],
+      {encoding:'utf8',windowsHide:true}).trim();
+  }
   const {confined,apply,ALLOWED}=await import('./workspace_tools.mjs');
   await assert.rejects(()=>confined(root,'../outside'),/outside/);
   await assert.rejects(()=>confined(root,path.join(base,'outside')),/outside/);
@@ -45,6 +51,24 @@ try {
       selected_physical_pages:[1],files:[{kind:'source_page_image',physical_page:1,path:'inputs/page.png'}]}]}));
     const fact={id:'f',document_id:'d',object:'o',parent_object:'',field:'threatened_people',value:5,unit:'person',
       condition:'',role:'observed',status:'ok',uncertainty:'',evidence:{physical_page:1,quote:'5人',locator:'synthetic'}};
+    const write=(opts,name='write_json')=>registered.find(t=>t.name===name).execute(opts,{});
+    const valid={...fact,field_code:'threatened_people',item_key:'',scope:'',time:''};
+    const batch={path:'outputs/facts.jsonl',jsonl:true,value:[valid]};
+    const partial={fact_id:'second',object_id:'o',value:5};
+    await write(batch);
+    const original=await fs.readFile(output('facts.jsonl'),'utf8');
+    for(const extra of [{},{append:true},{replace_ids:true}]){
+      await assert.rejects(()=>write({...batch,...extra,value:[valid,partial]}),/未写入.*document_id.*role.*status/);
+    }
+    await assert.rejects(()=>write({...batch,value:[{...valid,role:'primary'}]}),/role.*status/);
+    await assert.rejects(()=>write({...batch,value:[{...valid,evidence:{quote:'5人'}}]}),/逐字引文/);
+    await assert.rejects(()=>write({path:batch.path,text:JSON.stringify(partial)},'write_text'),/未写入/);
+    await assert.rejects(()=>write({path:'outputs/objects.json',value:{objects:[{id:'o',kind:'slope'}]}}),/name.*type.*source/);
+    assert.equal(await fs.readFile(output('facts.jsonl'),'utf8'),original);
+    await write({...batch,path:'scratch/draft.jsonl',value:[partial]});
+    await write({...batch,append:true,value:[{...valid,id:'f2'}]});
+    await write({...batch,replace_ids:true,value:[{...valid,value:7}]});
+    assert.deepEqual((await fs.readFile(output('facts.jsonl'),'utf8')).trim().split('\n').map(s=>JSON.parse(s).value),[7,5]);
     const saveFact=()=>fs.writeFile(output('facts.jsonl'),JSON.stringify(fact)+'\n');
     await fs.writeFile(output('objects.json'),JSON.stringify([{id:'o',document_id:'d',type:'landslide_body'}]));
     await fs.writeFile(output('coverage.json'),JSON.stringify({pages:[page]}));

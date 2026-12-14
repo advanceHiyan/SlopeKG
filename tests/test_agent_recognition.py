@@ -253,7 +253,7 @@ class AgentContracts(unittest.TestCase):
         objects={'objects':[{'id':'o','type':'slope','document_id':'d','parent_object':'','relations':[]}]}
         fact={'id':'f','document_id':'d','object':'o','parent_object':'','field':'height','value':2,'unit':'m',
             'field_code':'slope_height_m','item_key':'','scope':'','time':'',
-            'condition':'','role':'design','evidence':{'physical_page':2,'quote':'2m','locator':'table'},'status':'ok','uncertainty':''}
+            'condition':'','role':'observed','evidence':{'physical_page':2,'quote':'2m','locator':'table'},'status':'ok','uncertainty':''}
         dump(root/'outputs/objects.json',objects)
         (root/'outputs/facts.jsonl').write_text(json.dumps(fact)+'\n',encoding='utf-8')
         dump(root/'outputs/coverage.json',{'pages':[{'document_id':'d','physical_page':2,'status':'complete','remaining':[]}]})

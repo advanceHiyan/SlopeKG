@@ -81,7 +81,8 @@ class SheetRouting(unittest.TestCase):
         run['processing_status'] = 'failed'
         self.assertEqual(resume_inputs(self.paths, run)[1][str(self.source)], [1, 2, 3])
         out = ws/'outputs'
-        dump(out/'objects.json', {'objects': [{'id':'A','document_id':doc['id']}]})
+        dump(out/'objects.json', {'objects': [{'id':'A','document_id':doc['id'],'name':'project','type':'project',
+                                              'source':{'physical_page':2,'locator':'header'}}]})
         dump(out/'coverage.json', {'pages': [{'document_id':doc['id'], 'physical_page':2,
                                               'status':'complete','image_viewed':True}]})
         dump(out/'figures.json', {'figures': []})
@@ -96,7 +97,8 @@ class SheetRouting(unittest.TestCase):
         self.assertTrue(any('not actually viewed' in e for e in errors))
         fact['evidence']['physical_page']=2
         (out/'facts.jsonl').write_text(json.dumps(fact))
-        audited=[dict(tool='view_image', args={'path':manifest['documents'][0]['files'][0]['path']},status='ok',
+        audited=[dict(tool='read_text', args={'path':'attribute-dictionary.txt'},status='ok'),
+                 dict(tool='view_image', args={'path':manifest['documents'][0]['files'][0]['path']},status='ok',
                       full_page=True,image_sha256='page',time='2026-12-11T10:00:00Z')]
         self.assertTrue(validate_outputs(ws, manifest, audited)['errors'])
         dump(ws.parent/'control/exchanges/receipts.json',[dict(status='complete',number=1,

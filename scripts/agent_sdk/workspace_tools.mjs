@@ -66,8 +66,51 @@ export async function replaceFacts(file, rows) {
   return {path:'outputs/facts.jsonl',replaced:found.size,bytes:Buffer.byteLength(result)};
 }
 
+// The host supplies the same required keys, roles and statuses as the final
+// verifier. Reject malformed batches before overwriting or appending to a
+// usable draft. Partial working notes belong in scratch/ and remain unrestricted.
+export function validateDeliveryWrite(schema, root, file, text, append=false) {
+  if (!schema) return;
+  const target = path.relative(path.join(root,'outputs'), file);
+  const name = process.platform === 'win32' ? target.toLowerCase() : target;
+  if (!['objects.json','facts.jsonl'].includes(name)) return;
+  const isFacts = name === 'facts.jsonl';
+  const keys = isFacts ? schema.facts : schema.objects;
+  function invalid(message, index) {
+    const where = index === undefined ? '' : ' 第'+(index+1)+'条';
+    const hint = isFacts
+      ? 'facts.jsonl 每行一条完整事实，write_json 时 jsonl=true。evidence 用 {physical_page,quote,locator} 或同件数组。role='
+          +schema.roles.join('/')+'，status='+schema.statuses.join('/')
+      : 'objects.json 用 {"objects":[...]}。source 写明 physical_page、locator';
+    throw Error(name+where+' 未写入，'+message+'。必需键 '+keys.join(', ')+'。'+hint+'。请按原件修正，勿猜值或删除其他行。');
+  }
+  if (!isFacts && append) invalid('完整对象表不可分段追加');
+  let rows;
+  try {
+    if (isFacts) rows=text.split(/\r?\n/).filter(x=>x.trim()).map(x=>JSON.parse(x));
+    else {
+      const data=JSON.parse(text);
+      rows=Array.isArray(data) ? data : data?.objects;
+    }
+  } catch { invalid('JSON 格式错误'); }
+  if (!Array.isArray(rows)) invalid('缺少对象数组');
+  for (const [index,row] of rows.entries()) {
+    const missing=keys.filter(k=>!Object.hasOwn(row??{},k));
+    if (missing.length) invalid('缺少 '+missing.join(', '),index);
+    if (isFacts && (!schema.roles.includes(row.role) || !schema.statuses.includes(row.status)))
+      invalid('role 或 status 取值不正确',index);
+    const refs=isFacts ? row.evidence : row.source;
+    const list=Array.isArray(refs) ? refs : [refs];
+    if (!list.length || list.some(r=>!r || typeof r.locator!=='string' || !r.locator.trim()
+        || (!Number.isInteger(r.physical_page) && (isFacts || !r.physical_pages?.length))
+        || (isFacts && (typeof r.quote!=='string' || !r.quote.trim()))))
+      invalid('原页定位或逐字引文不完整',index);
+  }
+}
+
 export async function apply(ctx) {
   const root=path.resolve(process.env.SLOPEKG_AGENT_WORKSPACE);
+  const shape=JSON.parse(process.env.SLOPEKG_DELIVERY_SHAPE||'null');
   const audit=process.env.SLOPEKG_AGENT_TOOL_AUDIT;
   const record=entry=>fs.appendFile(audit,JSON.stringify({time:new Date().toISOString(),...entry})+'\n');
   ctx.tools.guard(exec=>ALLOWED.includes(exec.name)?undefined:'This recognition agent only has task-scoped document tools');
@@ -140,18 +183,20 @@ export async function apply(ctx) {
   register('write_text','Write or append a complete text file under outputs/ or scratch/. Split large deliverables into explicit batches instead of truncating them.',
     {path:str('Output path'),text:str('Complete text for this write'),append:{type:'boolean'}},async a=>{
       const p=await confined(root,a.path,true);await fs.mkdir(path.dirname(p),{recursive:true});
+      validateDeliveryWrite(shape,root,p,a.text,a.append);
       await fs.writeFile(p,a.text,{encoding:'utf8',flag:a.append?'a':'w'});return {path:a.path,bytes:Buffer.byteLength(a.text),append:!!a.append};
     },jsonOutput,false);
   register('write_json','Write a JSON artifact, or append records to JSONL. For facts.jsonl use jsonl=true and supply an array of complete facts; append=true retains previous batches. replace_ids=true corrects only the supplied existing ids without rewriting unrelated rows.',
     {path:str('Output path'),value:{type:'json',required:true},jsonl:{type:'boolean'},append:{type:'boolean'},replace_ids:{type:'boolean'}},async a=>{
       if(a.append&&!a.jsonl)throw Error('Append is only supported for JSONL');
       const p=await confined(root,a.path,true);await fs.mkdir(path.dirname(p),{recursive:true});
+      const text=a.jsonl?(Array.isArray(a.value)?a.value:[a.value]).map(v=>JSON.stringify(v)).join('\n')+'\n':JSON.stringify(a.value,null,2)+'\n';
+      validateDeliveryWrite(shape,root,p,text,a.append);
       if(a.replace_ids){
         if(a.append||!a.jsonl||p!==path.join(root,'outputs','facts.jsonl'))
           throw Error('replace_ids requires outputs/facts.jsonl, jsonl=true and append=false');
         return replaceFacts(p,a.value);
       }
-      const text=a.jsonl?(Array.isArray(a.value)?a.value:[a.value]).map(v=>JSON.stringify(v)).join('\n')+'\n':JSON.stringify(a.value,null,2)+'\n';
       await fs.writeFile(p,text,{encoding:'utf8',flag:a.append?'a':'w'});
       const result={path:a.path,bytes:Buffer.byteLength(text),append:!!a.append};
       if(p===path.join(root,'outputs','coverage.json') && process.env.SLOPEKG_DELIVERY_CHECK_SCRIPT){

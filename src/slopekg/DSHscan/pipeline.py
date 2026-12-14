@@ -25,7 +25,7 @@ from .prompts import DELIVERY_REPAIR, SYSTEM, TASK
 from .settings import AgentSettings, VERSION
 from .trace import live_trace, read_sdk_stdout
 from . import cache as agent_cache
-from . import checkpoints
+from . import checkpoints, form_audit
 from ..models.model_client import ModelProfile, ModelError
 
 
@@ -80,7 +80,7 @@ def _check_cell(f, spec, objects, evidence, auxiliary):
     """Produce actionable diagnostics while the model can still check the original."""
     from ..library.recognition_cells import cell
     from ..library.source_groups import slope_kind
-    for key in ('field_code','scope','time','item_key'):
+    for key in form_audit.CELL_KEYS:
         if not isinstance(f.get(key),str):
             raise ValueError(key+' 必须为字符串')
     status = f['attribute_mapping_status']
@@ -94,12 +94,19 @@ def _check_cell(f, spec, objects, evidence, auxiliary):
         raise ValueError('缺少有效 field_code，按属性表填写完整编码，纯资料用 @source，确实缺栏用 @gap 并附原因')
     source = obj = objects[f['object']]
     while obj and not slope_kind(obj.get('type')):
+        if obj.get('validation_errors'):
+            raise ValueError('上级对象尚未通过归属检查，先核对对象链')
         obj = objects.get(obj.get('parent_object'))
     if not obj:
         raise ValueError('属性必须归到 type=slope 的实际工程边坡或它的子对象，检查 parent_object 链')
     if f['status'] != 'ok':
         return  # An actual uncertainty remains explicit and cannot be offered for adoption.
-    cell(f,spec,slope_id=obj['id'],kind=source.get('type'),quotes=[r['quote'] for r in evidence])
+    if f.get('scope_kind') == 'whole' and source['id'] != obj['id']:
+        raise ValueError('局部对象上的事实不能标为整坡。请核实所属对象和 scope_kind')
+    value = cell(f,spec,slope_id=obj['id'],kind=source.get('type'),quotes=[r['quote'] for r in evidence])
+    scenario = value['fact_scope']['scenario']
+    if scenario['status'] == 'known' and f.get('scenario') and not scenario['code']:
+        f['original_scenario'], f['scenario'] = f['scenario'], ''
     for e in evidence:
         page = e['physical_page']
         text = auxiliary(f['document_id'],page)
@@ -197,6 +204,9 @@ def validate_outputs(workspace, manifest, tool_calls=()):
         try:
             if sha(workspace/'attribute-dictionary.txt') != manifest['attribute_dictionary_sha256']:
                 raise ValueError('Attribute dictionary prompt fingerprint mismatch')
+            if expected and (missing := form_audit.dictionary_read(workspace, tool_calls)):
+                issue(f'请从第 {missing} 行起继续 read_text 读取 attribute-dictionary.txt，核对遗漏的字段说明',
+                      'tool_calls.jsonl', code='unread_dictionary')
         except (OSError, ValueError) as exc:
             issue('Invalid attribute dictionary prompt: '+str(exc), '../attribute-dictionary.txt')
     if library_workflow and not attribute_contract:
@@ -222,7 +232,8 @@ def validate_outputs(workspace, manifest, tool_calls=()):
     by_id = {o['id']: o for o in objects if isinstance(o.get('id'), str) and o['id'] in known}
     docs = {d['document_id'] for d in manifest['documents']}
     valid_ref = lambda ref: isinstance(ref,str) and ref in known
-    required = {'id','document_id','object','parent_object','field','value','unit','condition','role','evidence','status','uncertainty'}
+    shape = form_audit.DELIVERY_SHAPE
+    required = set(shape['facts'] if attribute_contract else form_audit.FACT_KEYS)
     for obj in objects:
         if not valid_ref(obj.get('id')):
             issue('Missing or duplicate object ID: '+str(obj.get('id')), 'objects.json',
@@ -243,16 +254,28 @@ def validate_outputs(workspace, manifest, tool_calls=()):
         for relation in relations:
             target = relation.get('target') if isinstance(relation, dict) else None
             if not valid_ref(target): issue('Invalid relation target: '+str(obj.get('id')), 'objects.json', row=obj)
+            elif by_id[target].get('document_id') != obj.get('document_id'):
+                issue('对象关系不可跨原件引用: '+str(obj.get('id')), 'objects.json', row=obj)
+        if manifest.get('attribute_contract') and not obj['validation_errors']:
+            try:
+                form_audit.check_worksite(obj, expected)
+            except ValueError as exc:
+                issue(str(exc)+': '+obj['id'], 'objects.json', code='object_source', row=obj)
         obj['validation_status'] = 'quarantined' if obj['validation_errors'] else 'valid'
+    supported = set()
     for f in facts:
         def fact_issue(message, code='invalid_fact'):
             issue(message, 'facts.jsonl', code=code, row=f, line=f['source_line'])
         if attribute_contract is not None:
             from ..library.attribute_contract import recognition_metadata
-            f.update(recognition_metadata(f, attribute_contract))
+            try:
+                f.update(recognition_metadata(f, attribute_contract))
+            except (TypeError, ValueError):
+                fact_issue('字段元数据格式有误: '+str(f.get('id')), 'invalid_metadata')
         if not isinstance(f.get('id'), str) or not f['id'] or fact_ids[f['id']] != 1:
             fact_issue('Missing or duplicate fact ID: '+str(f.get('id')), 'invalid_fact_id')
-        if required-set(f): fact_issue('Missing fact fields: '+str(f.get('id')))
+        if missing := required-set(f):
+            fact_issue(f"Missing fact fields: {f.get('id') or 'line '+str(f['source_line'])} 缺少 "+', '.join(sorted(missing)))
         if not isinstance(f.get('document_id'), str) or f['document_id'] not in docs:
             fact_issue('Unknown fact document: '+str(f.get('id')), 'unknown_fact_document')
         if not valid_ref(f.get('object')) or (f.get('parent_object') and not valid_ref(f['parent_object'])):
@@ -273,10 +296,12 @@ def validate_outputs(workspace, manifest, tool_calls=()):
             fact_issue('Invalid evidence: '+str(f.get('id')), 'invalid_evidence')
         elif any(e.get('document_id', f['document_id']) != f['document_id'] for e in evidence):
             fact_issue('Fact/evidence document mismatch: '+str(f.get('id')), 'fact_evidence_document_mismatch')
-        if f.get('status') not in ('ok','conflict','unclear','partial','inferred'):
-            fact_issue('Unknown model status: '+str(f.get('id')))
-        if f.get('role') not in ('observed','design','computed','requirement','judgement','citation','method','figure','meta'):
-            fact_issue('Unknown fact role: '+str(f.get('id')))
+        else:
+            supported.update((f['document_id'], e['physical_page']) for e in evidence)
+        if 'status' in f and f['status'] not in shape['statuses']:
+            fact_issue('Unknown model status: '+str(f.get('id'))+'，限 '+ '/'.join(shape['statuses']))
+        if 'role' in f and f['role'] not in shape['roles']:
+            fact_issue('Unknown fact role: '+str(f.get('id'))+'，限 '+ '/'.join(shape['roles']))
         elif library_workflow and f.get('role') == 'figure':
             fact_issue('Figure content must be archived, not extracted as facts: '+str(f.get('id')))
         if attribute_contract and not f['validation_errors']:
@@ -285,6 +310,7 @@ def validate_outputs(workspace, manifest, tool_calls=()):
             except (KeyError,ValueError,TypeError,OSError) as exc:
                 fact_issue('填表校验，'+str(exc)+': '+str(f['id']), 'form_cell')
         f['validation_status'] = 'quarantined' if f['validation_errors'] else 'valid'
+    site_review = form_audit.review(by_id, facts, specs, issue) if attribute_contract else []
     valid_pages = []
     for index, page in enumerate(pages):
         if not isinstance(page.get('document_id'), str) or type(page.get('physical_page')) is not int:
@@ -334,7 +360,16 @@ def validate_outputs(workspace, manifest, tool_calls=()):
                                              kind=item.get('kind', 'figure')), 'document_id': item['document_id']})
                 except (ValueError, KeyError, TypeError) as exc:
                     issue('Invalid figure archive: '+str(exc), 'figures.json', item_index=index)
+    if manifest.get('attribute_contract'):
+        supported.update((figure['document_id'], figure['page']) for figure in figures)
+        for page in valid_pages:
+            key = page['document_id'], page['physical_page']
+            if (key in expected and key not in supported and page.get('status') == 'complete'
+                    and not str(page.get('no_facts_reason') or '').strip()):
+                issue(f'{key} 声明完成却没有有效事实或图件。请核对漏项，确无可提内容的页说明 no_facts_reason',
+                      'coverage.json', code='unexplained_page')
     checked = {'errors': errors, 'facts': facts, 'objects': objects, 'coverage': coverage, 'figures': figures,
+            'site_review': site_review,
             'diagnostics': diagnostics, 'usable_facts': [f for f in facts if f['validation_status'] == 'valid'],
             'actual_image_pages': 0 if text_mode else len(current),
             'actual_ocr_pages': len(current) if text_mode else 0, 'report': report}
@@ -442,7 +477,7 @@ class AgentPipeline:
             manifest.update(reading_mode='ocr', ocr_model=self.ocr_profile.identity())
         manifest['attribute_contract_sha256'] = sha(workspace/'attribute-contract.json')
         manifest['attribute_dictionary_sha256'] = sha(workspace/'attribute-dictionary.txt')
-        manifest['attribute_contract'] = {k: attributes[k] for k in ('version', 'dictionary_version', 'fingerprint')}
+        manifest['attribute_contract'] = {k: attributes[k] for k in ('version', 'dictionary_version', 'fingerprint', 'structure_hash')}
         dump(workspace/'manifest.json', model_scope(manifest))
         for name in ('outputs','scratch'): (workspace/name).mkdir(exist_ok=True)
         return manifest
@@ -517,9 +552,12 @@ class AgentPipeline:
             result['unassigned_objects'] = [o for o in checked['objects'] if not isinstance(o.get('document_id'), str)
                                            or o['document_id'] not in document_ids]
             result['validation_diagnostics'] = checked['diagnostics']
+            result['site_review'] = checked['site_review']
             result['coverage'] = include_sheets(checked['coverage'], result['documents'])
             result['summary'].update(facts=len(facts), objects=len(checked['objects']),
-                filled=len(mapped), source_notes=sum(f.get('field_code')=='@source' for f in facts),
+                filled=len(mapped), source_notes=sum(f.get('field_code')=='@source' and not f.get('covered_by') for f in facts),
+                design_notes=sum(f.get('field_code')=='design_note' for f in mapped),
+                already_filled=sum(bool(f.get('covered_by')) for f in facts),
                 field_gaps=sum(f.get('field_code')=='@gap' for f in facts),
                 valid_facts=len(checked['usable_facts']), quarantined_facts=len(facts)-len(checked['usable_facts']),
                 actual_image_pages=checked.get('actual_image_pages', 0), actual_ocr_pages=checked.get('actual_ocr_pages',0),
@@ -655,6 +693,7 @@ class AgentPipeline:
                   'reading_mode':'ocr' if self.text_only else 'image',
                   'output_budget':self.profile.output_budget,
                   'session_id':run_id,'timeout_seconds':self.settings.timeout_seconds,
+                  'delivery_shape':form_audit.DELIVERY_SHAPE,
                   'preflight_only':preflight_only,
                   'recognition_python':sys.executable,
                   'delivery_check_script':str(self.paths.root/'scripts/agent_sdk/check_recognition.py')}

@@ -96,6 +96,17 @@ class PageCheckpointTests(TestCase):
         self.facts[1]['evidence']['quote']='changed'
         self.assertIsNone(self.resume())
 
+    def test_invalid_typed_value_only_blocks_its_own_and_linked_pages(self):
+        self.facts[-1].update(value=72)
+        record = self.checkpoint()
+        self.assertEqual([p['physical_page'] for p in record['pages']], [1,2])
+        self.assertEqual([p['physical_page'] for p in self.resume()['pages']], [1,2])
+        self.facts[-1]['evidence'] = [self.facts[1]['evidence'], self.facts[-1]['evidence']]
+        record = self.checkpoint()
+        self.assertEqual([p['physical_page'] for p in record['pages']], [1])
+        self.facts[-1]['evidence'] = {'physical_page':4,'locator':'outside','quote':'72'}
+        self.assertIsNone(self.checkpoint())
+
     def test_view_without_valid_receipt_or_extraction_cannot_certify(self):
         self.receipts[0]['truncated']=True
         self.assertEqual(self.checkpoint()['pages'],[])
@@ -214,12 +225,13 @@ class PageCheckpointTests(TestCase):
         self.pages[-1].update(status='partial',remaining=['continued row on next page'])
         out=ws/'outputs'
         dump(out/'objects.json',{'objects':[{'id':'s','name':'slope','type':'slope','document_id':d,
-            'source':{'physical_page':1},'parent_object':''}]})
+            'source':{'physical_page':1,'locator':'slope heading'},'parent_object':''}]})
         dump(out/'figures.json',{'figures':[]})
         dump(out/'coverage.json',{'pages':self.pages})
         (out/'facts.jsonl').write_text(''.join(json.dumps(f)+'\n' for f in self.facts),encoding='utf8')
         for call,file in zip(self.calls,[f for f in source['files'] if f['kind']=='source_page_image']):
             call['args']['path']=file['path']
+        self.calls.insert(0,{'tool':'read_text','args':{'path':'attribute-dictionary.txt'},'status':'ok'})
         dump(control/'exchanges/receipts.json',self.receipts)
         (control/'tool_calls.jsonl').write_text(''.join(json.dumps(a)+'\n' for a in self.calls),encoding='utf8')
         checked=validate_outputs(ws,manifest,self.calls)

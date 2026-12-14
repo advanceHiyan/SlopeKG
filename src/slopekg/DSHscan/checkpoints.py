@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 from .gateway import dump
+from .form_audit import object_pages
 
 
 def digest(value):
@@ -95,12 +96,13 @@ def _index(manifest, checked):
     facts, objects, figures = defaultdict(list), defaultdict(list), defaultdict(list)
     for item in checked['figures']:
         figures[item['document_id'],item['page']].append(item)
-    sources = {}
+    sources = defaultdict(set)
     for obj in by_id.values():
-        source = obj.get('source')
-        if isinstance(source, dict) and type(source.get('physical_page')) is int:
-            origin = obj['document_id'],source['physical_page']
-            sources[obj['id']] = origin
+        for _, page in object_pages(obj):
+            if type(page) is not int:
+                continue
+            origin = obj['document_id'], page
+            sources[obj['id']].add(origin)
             objects[origin].append(obj)
     for fact in checked['facts']:
         evidence = fact['evidence']
@@ -108,11 +110,11 @@ def _index(manifest, checked):
         keys = {(fact['document_id'],e['physical_page']) for e in evidence}
         for key in keys:
             links[key].update(keys)
-            if fact.get('status') != 'ok' or fact.get('uncertainty'):
+            if fact.get('status') != 'ok' or fact.get('uncertainty') or fact.get('validation_errors'):
                 blocked.add(key)
             facts[key].append({k:v for k,v in fact.items() if k!='source_line'})
             if fact.get('parent_object') in sources:
-                links[key].add(sources[fact['parent_object']])
+                links[key].update(sources[fact['parent_object']])
             for name in ('object','parent_object'):
                 obj_id = fact.get(name)
                 while obj_id:
@@ -135,7 +137,7 @@ def _index(manifest, checked):
             for target in targets:
                 refs[target] = by_id[target]
                 if target in sources:
-                    links[key].add(sources[target])
+                    links[key].update(sources[target])
         result[key] = digest([row, facts[key], refs, figures[key]])
     return result, links
 
@@ -173,6 +175,19 @@ def _record(signature, pages, release, expected, coverage):
     return record
 
 
+def _indexable(checked):
+    # A bad typed value has already passed document, object and page checks.
+    # Its own pages are ineligible. Independent evidence can still be reused.
+    for diag in checked['diagnostics']:
+        if diag.get('code') == 'unread_dictionary':
+            return False
+        if diag.get('code') == 'form_cell':
+            continue
+        if diag['artifact'] not in ('coverage.json','report.md','tool_calls.jsonl'):
+            return False
+    return all(x.get('id') and not x.get('validation_errors') for x in checked['objects'])
+
+
 def verified_pages(workspace, manifest, checked, calls, *, save=False):
     """Partial checkpoints tolerate absent reports and pending coverage, never bad evidence."""
     control = workspace.parent/'control'
@@ -180,10 +195,7 @@ def verified_pages(workspace, manifest, checked, calls, *, save=False):
     signature = protocol.get('checkpoint_contract')
     if not signature:
         return {}, None
-    for diag in checked['diagnostics']:
-        if diag['artifact'] not in ('coverage.json','report.md','tool_calls.jsonl'):
-            return {}, None
-    if any(not x.get('id') or x.get('validation_errors') for x in [*checked['objects'],*checked['facts']]):
+    if not _indexable(checked):
         return {}, None
     if hashlib.sha256((workspace/'manifest.json').read_bytes()).hexdigest()!=protocol['manifest_sha256']:
         return {}, None
@@ -219,16 +231,19 @@ def restore(previous, workspace, manifest, signature):
         return None
     if previous_protocol.get('manifest_sha256') != hashlib.sha256((workspace/'manifest.json').read_bytes()).hexdigest():
         return None
-    checked = validate_outputs(workspace,manifest)
-    if any(d['artifact'] not in ('coverage.json','report.md','tool_calls.jsonl') for d in checked['diagnostics']):
+    try:
+        log = (old/'tool_calls.jsonl').read_text(encoding='utf8')
+        events = [json.loads(line) for line in log.splitlines() if line.strip()]
+    except (OSError, ValueError):
+        return None
+    checked = validate_outputs(workspace,manifest,events)
+    if not _indexable(checked):
         return None
     fingerprints, links = _index(manifest,checked)
     pages = _validated(saved,signature,fingerprints,links)
     if not pages:
         return None
     try:
-        log = (old/'tool_calls.jsonl').read_text(encoding='utf8')
-        events = [json.loads(line) for line in log.splitlines() if line.strip()]
         full,_ = observations(previous/'workspace',manifest,events)
     except (OSError,ValueError,TypeError,AttributeError):
         return None
