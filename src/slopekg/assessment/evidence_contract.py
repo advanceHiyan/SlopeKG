@@ -60,6 +60,21 @@ def _time(value, field):
     return {"raw": raw, "start": start, "end": end, "precision": precision}
 
 
+def assessment_period(value):
+    """Keep the requested window as supplied. It never sets an evidence observation date."""
+    if not isinstance(value, dict):
+        raise ValueError('请选择资料对应的评价时段')
+    precision = value.get('precision', 'day')
+    if precision not in ('day', 'month', 'unknown'):
+        raise ValueError('评价时段请选择日期、月份或时间不详')
+    if precision != 'unknown' and (not value.get('start') or not value.get('end')):
+        raise ValueError('请填写评价时段的起止日期或月份')
+    period = _time({**value, 'precision': precision}, '评价时段')
+    if precision == 'day':
+        return {'start': period['start'], 'end': period['end']}
+    return period
+
+
 def normalize_fact_scope(value=None, *, object_id=None):
     """Normalize supplied metadata without deriving observation dates from a case.
 
@@ -136,7 +151,7 @@ def check_reference_scope(row, packet):
     actual_time = _bounds(actual["observation_time"])
     wanted_time = packet["scope"].get("time", {})
     if actual_time and isinstance(wanted_time, dict) and wanted_time.get("start") and wanted_time.get("end"):
-        start, end = date.fromisoformat(wanted_time["start"]), date.fromisoformat(wanted_time["end"])
+        start, end = _bounds({"precision": "day", **wanted_time})
         if actual_time[1] < start or actual_time[0] > end:
             raise ValueError("原文观测时间与评价时段不相交，不能作为同时段依据")
 

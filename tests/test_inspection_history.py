@@ -103,6 +103,7 @@ class InspectionHistoryTests(unittest.TestCase):
         with patch('slopekg.server.PATHS', self.paths):
             for url, status in [('/api/inspections/history?asset_type=桥梁', None), ('/api/inspections/history?limit=0', 400)]:
                 handler = object.__new__(SlopeKGHandler)
+                handler.command = 'GET'
                 handler.path, handler.pipeline, handler.write_json = url, Mock(), Mock()
                 handler.do_GET()
                 if status:

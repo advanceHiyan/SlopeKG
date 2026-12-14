@@ -181,6 +181,7 @@ class SlopeGroupsTests(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertFalse(rows[0]['slope_id'])
         self.assertIn('已有相似档案', ' '.join(rows[0]['issues']))
+        self.assertEqual(rows[0]['matches'][0]['position_status'], '位置一致')
         match = slope_identity.preview(self.paths, binding_id=rows[0]['id'])
         self.assertEqual(match['candidates'][0]['slope_id'], existing['id'])
         self.assertFalse(match['auto_linked'])

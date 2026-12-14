@@ -23,7 +23,7 @@ const pdfSource = () => ({kind:'document_excerpt',binding_id:'b1',source_hash:'a
   physical_page:2,quote:'原文高度 10 m',references:[{physical_page:2,quote:'原文高度 10 m'}, {physical_page:3,quote:'续表表头：坡高（m）'}]});
 const record = extra => ({record_id:'r1',revision:1,status:'pending',field_code:'geometry.height',raw_value:10,
   unit:'m',item_key:'',fact_scope:factScope(),source:fieldSource(),recorded_by:'录入乙',reason:'现场笔记',
-  issues:[],history:[],reviews:[],review_revision:0,effective_revision:null,...extra});
+  issues:[],changes:[],reviews:[],review_revision:0,effective_revision:null,...extra});
 const baseView = () => ({slope_id:'s1',version:'version-1',records:[],adopted_records:[],legacy:[],candidates:[],
   sources:[{binding_id:'b1',source_hash:'a'.repeat(64),snapshot_id:'snap1',document:'原文调查.pdf',label:'坡脚',
     identity_ready:true,pdf_url:'/api/slope-library/source?source='+ 'a'.repeat(64)}],
@@ -122,11 +122,22 @@ test('editing an existing boolean false preserves its type without turning unkno
 
 test('pending revision shows the effective older adopted value and sends an explicit revision operation',async t=>{
   const old=record({status:'adopted',raw_value:10,review_revision:1});
-  const newest=record({revision:2,raw_value:12,effective_revision:1,effective_record:old,history:[old]});
+  const newest=record({revision:2,raw_value:12,effective_revision:1,effective_record:old});
   const ui=await setup(t,{records:[newest],summary:{records:1,pending:1,adopted:1,blocked:0}});
-  assert.match(ui.host.textContent,/当前档案保留第 1 版 · 10/);
+  assert.match(ui.host.textContent,/当前采用 · 10/);
   ui.click('[data-edit-record]');ui.fill('actor','修订人');ui.fill('reason','更正录入');await ui.submit();
-  assert.equal(ui.state.requests[0].supersedes_record_id,'r1');assert.equal(ui.state.requests[0].record_revision,2);
+  assert.equal(ui.state.requests[0].record_id,'r1');assert.equal(ui.state.requests[0].record_revision,2);
+});
+
+test('change log shows only changed fields, original units and escaped reviewer text',async t=>{
+  const current=record({status:'adopted',revision:2,raw_value:12,effective_revision:2,changes:[
+    {actor:'核对人',reason:'量测 <img>',field:'坡高',unit:'m',changes:{raw_value:{before:1000,after:12},unit:{before:'cm',after:'m'}}}
+  ]});
+  const ui=await setup(t,{records:[current],adopted_records:[current]});
+  const log=ui.host.querySelector('.attr-change');
+  assert.match(log.textContent,/原值 · 1000 cm → 12 m/);
+  assert.match(log.textContent,/核对人 · 量测 <img>/);
+  assert.equal(log.querySelector('img'),null);
 });
 
 test('only an actual field report offers handling with an explicit confirmation',async t=>{

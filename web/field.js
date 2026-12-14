@@ -17,7 +17,7 @@
   const assessment = '/api/slope-assessment/';
   const notesApi = '/api/slope-library/field-notes?' + target;
   let places = [], results = [], entries = [], notes, busy = false;
-  let generation = 0, retryFrom = null;
+  let generation = 0, retryFrom = null, retryHint = '';
   function extraName(p) {
     if (!p.range) return '';
     const extra=p.name.replace(p.route,'').replace(/K\d+\+\d+(?:\.\d+)?/gi,'')
@@ -176,14 +176,17 @@
       const message = matchesDraft ? '已有相同日期、位置和描述的记录，请核对，避免重复保存。' :
         '已刷新，填写内容仍在本页。请核对已有记录后再继续填写。';
       $('notes').insertAdjacentHTML('afterbegin', '<p role="status" data-draft-status>' + message + '</p>');
+    } else if (retryHint) {
+      $('notes').insertAdjacentHTML('afterbegin', '<p role="status" data-draft-status>' + retryHint + '</p>');
     }
   }
   async function readReview() {
     const history = await request(assessment + 'hybrid-history?' + target);
-    const last = history.cases[0];
+    const last = history.cases.find(item => !item.test_run && !item.test_only);
     if (!last) return null;
     const data = await request(assessment + 'hybrid-case?' + new URLSearchParams({case_id:last.case_id}));
     if (data.case?.case_id !== last.case_id || data.case.slope_id !== id) throw Error('研判记录与本边坡不符');
+    if (data.case.test_run || data.case.test_only) return null;
     return data;
   }
   function load() {
@@ -235,16 +238,230 @@
   }
 
   const form = $('entry'), dialog = $('observation');
+  const fields = form.elements;
+  const tabPrefix = 'slopekg.field.tab.v1:', privatePrefix = 'slopekg.field.private.v1:';
+  const draftHint = $('draftStatus').textContent;
+  const hour = 3600000;
+  let draft = null, confirming = false, unlocking = false;
+  const draftMessage = text => { $('draftStatus').textContent = text; };
+  const owner = () => fields.observer.value.trim();
+  const hasText = () => !!(fields.part.value || fields.description.value);
+  const bytes = value => new TextEncoder().encode(value);
+  const encode = value => btoa(String.fromCharCode(...new Uint8Array(value)));
+  const decode = value => Uint8Array.from(atob(value), c => c.charCodeAt(0));
+
+  // Session drafts never cross to localStorage. Only the opt-in encrypted
+  // copy survives closing a tab. Expire untouched entries on the next visit.
+  for (const [storage, prefix] of [['sessionStorage',tabPrefix],['localStorage',privatePrefix]]) {
+    try {
+      const store = window[storage];
+      for (const key of Object.keys(store)) if (key.startsWith(prefix)) {
+        try { if (JSON.parse(store.getItem(key)).expires <= Date.now()) store.removeItem(key); }
+        catch (_) { /* Leave unreadable entries alone. */ }
+      }
+    } catch (_) { /* Restricted storage must not stop direct reporting. */ }
+  }
+  function slot(store,key,cipher) {
+    let raw = store.getItem(key);
+    if (raw && JSON.parse(raw).expires <= Date.now()) {
+      store.removeItem(key);
+      raw = null;
+    }
+    return {store,key,cipher,raw,owner:owner(),revision:notes.identity_revision,
+      version:notes.version,sequence:0,offered:!!raw};
+  }
+  function draftControls() {
+    fields.observer.readOnly = !!draft && !draft.offered;
+    $('restoreDraft').hidden = !draft?.offered || !!draft.cipher || confirming;
+    $('discardDraft').hidden = !draft;
+    $('discardDraft').textContent = confirming ? '确认丢弃' : '丢弃草稿';
+    $('keepDraft').hidden = !confirming;
+    $('draftOptions').hidden = !!draft?.cipher || !!draft?.offered;
+    $('save').disabled = busy || !!retryFrom || !!draft?.stale || unlocking;
+  }
+  function resetDraft() {
+    draft = null;
+    confirming = false;
+    form.reset();
+    fields.observed_at.value = fields.observed_at.max;
+    $('draftOptions').open = false;
+    $('draftSecret').value = '';
+    $('draftCheck').hidden = $('formError').hidden = true;
+    draftMessage(draftHint);
+    draftControls();
+  }
+  function offerDraft() {
+    if (draft && draft.owner === owner()) return;
+    draft = null;
+    confirming = false;
+    draftMessage(draftHint);
+    if (owner() && notes) {
+      try {
+        const entry = slot(sessionStorage,tabPrefix + JSON.stringify([id,owner()]));
+        if (entry.raw) {
+          draft = entry;
+          draftMessage('本标签页有同名草稿。请确认是本人填写后再恢复。');
+        }
+      } catch (_) { draftMessage('浏览器未允许暂存。请在离开前保存记录。'); }
+    }
+    draftControls();
+  }
+  function unchanged(entry) {
+    if (entry.store.getItem(entry.key) === entry.raw) return true;
+    entry.stale = true;
+    if (draft === entry) {
+      draftMessage('草稿已在其他页面更新或删除。请复制当前内容，关闭后再核对。');
+      draftControls();
+    }
+    return false;
+  }
+  function removeDraft(entry) {
+    if (!entry) return true;
+    entry.sequence++;
+    try {
+      if (!unchanged(entry)) return false;
+      entry.store.removeItem(entry.key);
+      return true;
+    } catch (_) { return false; }
+  }
+  async function writeDraft(entry, pending=false) {
+    const sequence = ++entry.sequence;
+    const expires = Date.now() + (entry.cipher ? 7*24 : 12)*hour;
+    const content = {id,owner:entry.owner,revision:entry.revision,version:entry.version,pending,
+      part:fields.part.value,description:fields.description.value,observed_at:fields.observed_at.value};
+    try {
+      let record = {expires,content};
+      if (entry.cipher) {
+        if (draft === entry) draftMessage('正在加密暂存…');
+        const iv = crypto.getRandomValues(new Uint8Array(12));
+        const sealed = await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:bytes(String(expires))},
+          entry.cipher,bytes(JSON.stringify(content)));
+        record = {expires,iv:encode(iv),sealed:encode(sealed)};
+      }
+      if (sequence !== entry.sequence || !unchanged(entry)) return false;
+      const raw = JSON.stringify(record);
+      entry.store.setItem(entry.key,raw);
+      entry.raw = raw;
+      if (draft === entry) draftMessage(entry.cipher ? '本机已加密暂存 7 天。关闭后需用口令找回。' :
+        '已暂存至本标签页，最长 12 小时。共享设备离开前请丢弃或改用加密暂存。');
+      return true;
+    } catch (_) {
+      if (draft === entry) draftMessage('暂存失败，请在离开前保存记录或复制内容。');
+      return false;
+    }
+  }
+  function autosave() {
+    if (!notes || busy || unlocking || !owner() || draft?.offered || draft?.stale) return;
+    if (!draft) {
+      if (!hasText()) return;
+      offerDraft();
+      if (draft?.offered) return;
+      try { draft = slot(sessionStorage,tabPrefix + JSON.stringify([id,owner()])); }
+      catch (_) { return; }
+    }
+    if (draft.owner !== owner()) return;
+    confirming = false;
+    draftControls();
+    writeDraft(draft, !!retryFrom || !$('draftCheck').hidden);
+  }
+  function restore(entry,content) {
+    if (content.id !== id || content.owner !== owner() ||
+      !['part','description','observed_at'].every(k => typeof content[k] === 'string')) throw Error();
+    draft = entry;
+    entry.offered = false;
+    entry.stale = content.revision !== notes.identity_revision;
+    for (const key of ['part','description','observed_at']) fields[key].value = content[key];
+    const duplicate = notes.records.some(r => ['part','description','observed_at'].every(k=>r[k]===content[k].trim()));
+    const check = content.pending || duplicate || content.version !== notes.version;
+    $('draftCheck').hidden = entry.stale || !check;
+    $('draftChecked').checked = false;
+    draftMessage(entry.stale ? '边坡位置已变更。原草稿仅供复制，请重新核对位置后填写。' :
+      check ? '记录有更新或可能已提交，请先核对已有记录，避免重复登记。' : '已恢复草稿，请核对后保存。');
+    draftControls();
+  }
+  $('restoreDraft').onclick = () => {
+    if (!draft?.offered || draft.owner !== owner() || !unchanged(draft)) return;
+    if (hasText()) return draftMessage('请先复制并清空当前填写的位置和描述，再恢复原草稿。');
+    try { restore(draft,JSON.parse(draft.raw).content); }
+    catch (_) { draftMessage('草稿无法读取。可丢弃后重新填写。'); }
+  };
+  $('discardDraft').onclick = () => {
+    if (!draft || busy || unlocking) return;
+    if (!confirming) { confirming = true; draftControls(); return; }
+    if (!removeDraft(draft)) return draftMessage('草稿已变化或无法删除。请关闭后重新核对。');
+    const unclaimed = draft.offered;
+    retryFrom = null;
+    if (unclaimed) {
+      draft = null;
+      confirming = false;
+      draftControls();
+      autosave();
+    } else resetDraft();
+    if (!draft) draftMessage('草稿已丢弃。');
+    $('refreshNotes').hidden = true;
+  };
+  $('keepDraft').onclick = () => { confirming = false; draftControls(); };
+
+  async function privateSlot(secret) {
+    const saltKey = 'slopekg.field.salt.v1';
+    let salt = localStorage.getItem(saltKey);
+    if (!salt) {
+      salt = encode(crypto.getRandomValues(new Uint8Array(16)));
+      localStorage.setItem(saltKey,salt);
+    }
+    const scope = bytes(JSON.stringify([salt,id,owner()]));
+    const base = await crypto.subtle.importKey('raw',bytes(secret),'PBKDF2',false,['deriveBits']);
+    const bits = await crypto.subtle.deriveBits({name:'PBKDF2',salt:scope,iterations:600000,hash:'SHA-256'},base,512);
+    const cipher = await crypto.subtle.importKey('raw',bits.slice(32),'AES-GCM',false,['encrypt','decrypt']);
+    return slot(localStorage,privatePrefix + encode(bits.slice(0,32)),cipher);
+  }
+  async function protect(recover) {
+    if (busy || unlocking || draft?.cipher || draft?.offered) return;
+    if (!owner()) return draftMessage('先填写记录人。');
+    if (recover && (draft || hasText())) return draftMessage('请先处理当前填写内容，关闭后重新输入姓名和口令找回。');
+    const secret = $('draftSecret').value;
+    if (secret.trim().length < 8) return draftMessage('草稿口令至少 8 位。');
+    if (!window.crypto?.subtle) return draftMessage('当前地址不支持加密暂存，请使用本机 localhost 或 HTTPS。');
+    $('draftSecret').value = '';
+    unlocking = true;
+    dialog.inert = true;
+    draftMessage('正在核对草稿…');
+    try {
+      const entry = await privateSlot(secret);
+      if (recover) {
+        if (!entry.raw) return draftMessage('未找到匹配草稿，请检查边坡、记录人和口令。');
+        const data = JSON.parse(entry.raw);
+        const clear = await crypto.subtle.decrypt({name:'AES-GCM',iv:decode(data.iv),additionalData:bytes(String(data.expires))},
+          entry.cipher,decode(data.sealed));
+        restore(entry,JSON.parse(new TextDecoder().decode(clear)));
+      } else {
+        if (entry.raw) return draftMessage('已有匹配的加密草稿，请先找回，避免覆盖。');
+        const prior = draft;
+        draft = entry;
+        if (!await writeDraft(entry)) { draft = prior; return; }
+        if (!removeDraft(prior)) draftMessage('已加密保存，但未能清除本标签页的旧草稿。');
+      }
+      $('draftOptions').open = false;
+    } catch (_) { draftMessage('无法读取或保存加密草稿，请检查口令和浏览器存储权限。'); }
+    finally { unlocking = false; dialog.inert = false; draftControls(); }
+  }
+  $('protectDraft').onclick = () => protect(false);
+  $('unlockDraft').onclick = () => protect(true);
+  $('draftSecret').onkeydown = e => { if (e.key === 'Enter') e.preventDefault(); };
+  form.addEventListener('input',e => {
+    if (e.target === fields.observer) offerDraft();
+    else if (e.target.name) autosave();
+  });
+  fields.observer.onchange = () => { offerDraft(); autosave(); };
+  fields.observed_at.onchange = autosave;
   $('report').onclick = () => {
     const now = new Date();
     const today = new Date(now.getTime()-now.getTimezoneOffset()*60000).toISOString().slice(0,10);
     form.elements.observed_at.max = today;
-    // Keep a failed entry only in this page's form. A new notes read must pass
-    // the same slope and identity revision checks before another submission.
     if (!retryFrom) {
-      form.reset();
-      form.elements.observed_at.value = today;
-      $('formError').hidden = true;
+      resetDraft();
+      retryHint = '';
+      $('notes').querySelector('[data-draft-status]')?.remove();
     } else if (retryFrom !== generation) {
       retryFrom = null;
       $('report').textContent = '＋ 记下新情况';
@@ -252,12 +469,27 @@
       $('formError').textContent = '已恢复填写内容。请确认未重复登记后再保存。';
     }
     $('refreshNotes').hidden = !retryFrom;
-    $('save').disabled = !!retryFrom;
+    draftControls();
     dialog.showModal();
   };
+  function leaveNote() {
+    $('draftSecret').value = '';
+    if (draft && retryFrom) {
+      retryHint = draft.cipher ? '请核对已有记录，再输入记录人和口令找回加密草稿。' :
+        '请核对已有记录，再输入相同记录人恢复本页草稿。';
+      retryFrom = null;
+    }
+    if (!retryFrom) resetDraft();
+  }
+  window.addEventListener('pagehide', () => {
+    if (dialog.open) dialog.close();
+    retryFrom = null;
+    resetDraft();
+  });
   $('refreshNotes').onclick = () => {
     if (busy || !retryFrom) return;
     dialog.close();
+    leaveNote();
     load();
     $('reports').scrollIntoView({block:'nearest'});
   };
@@ -265,11 +497,14 @@
     if (e.target.tagName !== 'BUTTON') return;
     const text = form.elements.description;
     if (!text.value.includes(e.target.textContent)) text.value = [text.value, e.target.textContent].filter(Boolean).join('，');
+    autosave();
   };
-  dialog.oncancel = e => { if (busy) e.preventDefault(); };
+  dialog.oncancel = e => { if (busy || unlocking) e.preventDefault(); else leaveNote(); };
   form.onsubmit = async e => {
     e.preventDefault();
-    if (busy || !notes || retryFrom) return;
+    if (busy || !notes || retryFrom || unlocking || draft?.stale) return;
+    if (draft && (draft.offered || draft.owner !== owner())) return draftMessage('请先恢复或丢弃本页草稿。');
+    if (!$('draftCheck').hidden && !$('draftChecked').checked) return draftMessage('请先核对最新记录并勾选确认，避免重复登记。');
     const inputs = Object.fromEntries(new FormData(form));
     const error = $('formError');
     error.hidden = false;
@@ -282,10 +517,18 @@
     for (const el of dialog.querySelectorAll('button, input, textarea')) el.disabled = true;
     $('save').textContent = '正在保存…';
     try {
+      const posting = draft;
+      if (posting) {
+        await writeDraft(posting,true);
+        if (posting.stale || posting !== draft) return;
+      }
       const data = await request(notesApi, {method:'POST', body:{...inputs, version:notes.version},timeoutMs:30000});
       if (!samePlace(data)) throw Error('现场记录回执与当前边坡不一致');
+      const removed = removeDraft(posting);
+      resetDraft();
       showNotes(data);
       $('notes').insertAdjacentHTML('afterbegin','<p class="success">已保存到项目，未对外发送。</p>');
+      if (!removed) $('notes').insertAdjacentHTML('afterbegin','<p class="error">本机草稿有变化或无法清除，请勿重复登记。</p>');
       dialog.close();
       $('reports').scrollIntoView({block:'nearest'});
     } catch (err) {
@@ -301,14 +544,18 @@
       busy = false;
       $('save').textContent = '保存现场记录';
       for (const el of dialog.querySelectorAll('button, input, textarea')) el.disabled = false;
-      $('save').disabled = !!retryFrom;
+      draftControls();
     }
   };
   document.addEventListener('click', e => {
     if (!$('tools').contains(e.target)) $('tools').open = false;
     const b = e.target.closest('button');
     if (!b) return;
-    if (b.hasAttribute('data-close') && !busy) b.closest('dialog').close();
+    if (b.hasAttribute('data-close') && !busy && !unlocking) {
+      const modal = b.closest('dialog');
+      modal.close();
+      if (modal === dialog) leaveNote();
+    }
     if (b.hasAttribute('data-refresh')) location.reload();
     if (b.hasAttribute('data-refresh-records')) load();
     if (b.hasAttribute('data-route')) { $('q').value = b.dataset.route; list(); }

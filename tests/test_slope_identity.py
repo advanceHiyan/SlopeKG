@@ -58,6 +58,39 @@ class SlopeIdentityTests(unittest.TestCase):
         self.assertEqual({v['document_date'] for v in versions},{'2025-01-01','2026-10-01'})
         self.assertEqual(len(lib.catalog(self.paths)['slopes']),1)
 
+    def test_mixed_worksite_title_requires_confirmation_and_links_only_the_same_station_range(self):
+        from pathlib import Path
+        import fitz
+        run = self.run_data()
+        doc = run['documents'][0]
+        path = Path(doc['path'])
+        doc['objects'][0]['name'] = 'G112 K8+100-K8+300右侧边坡（标题称左侧边坡）'
+        with fitz.open(path) as pdf:
+            for line in ('G112 K8+100～K8+300左侧', 'K8+100-K8+300右侧',
+                         'K8+100-K8+310右侧', 'G345 K8+100-K8+300左侧', 'K8+100-K8+300左右侧'):
+                pdf.new_page().insert_text((30,40), line, fontname='china-s')
+            pdf.saveIncr()
+        doc['source_sha256'] = lib.file_hash(path)
+        lib.ingest(self.paths,run)
+        item = self.pending()
+        source = identity.preview(self.paths, binding_id=item['id'])['source']
+        self.assertTrue(source['side_conflict'])
+        self.assertNotIn('side',source['attributes'])
+        self.assertEqual([(r['page'],r['side']) for r in source['side_evidence']], [(2,'左侧'),(3,'右侧')])
+        with self.assertRaisesRegex(identity.IdentityConflict, '左右侧'):
+            self.decide(item,name='新档案')
+        self.assertEqual(lib.catalog(self.paths)['counts']['slopes'],0)
+
+    def test_side_excerpts_exclude_other_ranges_and_ancillary_objects(self):
+        def fact(quote, name='左右侧'):
+            return dict(raw=dict(field=name), evidence=[dict(physical_page=2, quote=quote)])
+        obj = dict(facts=[fact('右侧'),fact('K9+100～K9+300 左侧'),fact('左右侧均有防护'),
+                          fact('左侧防护栏','附属设施'),fact('G345 K8+100～K8+300 左侧')])
+        attrs = identity.from_label('G112 K8+100～K8+300')
+        self.assertEqual(identity._side_references(obj,attrs),{(2,'右侧','右侧')})
+        obj['facts'].append(fact('K8+100～K8+300 左侧','工程范围'))
+        self.assertEqual({r[1] for r in identity._side_references(obj,attrs)}, {'左侧','右侧'})
+
     def test_side_conflict_requires_explicit_resolution_and_keeps_record(self):
         run=self.run_data();run['documents'][0]['objects'][0]['name']='G209 K1+000-K1+100 右侧边坡'
         lib.ingest(self.paths,run);slope=self.decide(self.pending(),name='右侧登记边坡',identity={'route_code':'G209','side':'右侧','start_station_m':1000,'end_station_m':1100})['slope']

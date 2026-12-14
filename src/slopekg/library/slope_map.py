@@ -84,7 +84,7 @@ def catalog(paths):
         inputs = None
         rows = db.execute('''
             SELECT s.id, COALESCE(p.revision, 0) AS revision, EXISTS (
-                SELECT 1 FROM attribute_versions v WHERE v.slope_id=s.id
+                SELECT 1 FROM attribute_records v WHERE v.slope_id=s.id
                 AND json_extract(v.payload, '$.field_code') IN (?,?,?,?,?,?)
             ) AS has_coordinates
             FROM slopes s LEFT JOIN slope_identity_profiles p ON p.slope_id=s.id

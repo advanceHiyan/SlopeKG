@@ -104,6 +104,11 @@
   function sheetAction(total,linked){
     return total>0&&total===linked?'整表修改':'整表核对并入库';
   }
+  function documentBatchLink(snapshotId,caseId){
+    const params=new URLSearchParams({snapshot_id:snapshotId});
+    if(caseId)params.set('case',caseId);
+    return './library-batch.html?'+params;
+  }
   function dossierLink(id,documentId,caseId){
     const params=new URLSearchParams({slope_id:id});
     if(documentId&&caseId){params.set('snapshot',documentId);params.set('case',caseId);}
@@ -124,7 +129,7 @@
     $('counts').innerHTML=[['all','处已建档边坡',catalog.slopes.length],['documents','份识别资料',catalog.snapshots.length]].map(([v,label,n])=>`<button class="button secondary ${filter===v?'selected':''}" data-filter="${v}" aria-pressed="${filter===v}"><b>${n}</b>${label}</button>`).join('');
     const tables=catalog.snapshots.filter(s=>s.recognized_slopes);
     if(tables.length)$('counts').insertAdjacentHTML('beforeend', '<details class="batch-choose"><summary class="button">按资料打开整表</summary><div>'+
-      tables.map(s=>'<a href="./library-batch.html?snapshot_id='+encodeURIComponent(s.id)+'">'+esc(s.name)+' · '+sheetAction(s.recognized_slopes,s.linked_slopes)+'</a>').join('')+'</div></details>');
+      tables.map(s=>'<a data-batch-document="'+esc(s.id)+'" href="'+esc(documentBatchLink(s.id,current?.document?.id===s.id?activeCase:views.get(s.id)?.item))+'">'+esc(s.name)+' · '+sheetAction(s.recognized_slopes,s.linked_slopes)+'</a>').join('')+'</div></details>');
     $('counts').onclick=e=>{const b=e.target.closest('[data-filter]');if(b){$('filter').value=b.dataset.filter;renderList();}};
     $('libraryState').textContent=!catalog.snapshots.length?(q.get('run')?'本任务尚未添加到资料库；识别结果仍保存在任务中。':(catalog.slopes.some(s=>s.legacy_fields)?'当前没有新增识别资料。历史资料可供查阅。':'暂无识别资料，可从识别任务添加。')):'';
   }
@@ -159,31 +164,95 @@
     if(source&&!source.identity_ready)return '已建档 · 归属需复核';
     return c.adopted_fields?`已建档 · 已入库 ${c.adopted_fields} 项属性`:'已建档 · 仅关联原文';
   }
+  function sideEvidenceHTML(source,pdf){
+    const groups=new Map();
+    for(const {page,side,quote} of source.side_evidence||[]){
+      if(!Number.isInteger(page)||page<1||!['左侧','右侧'].includes(side))continue;
+      if(!groups.has(side))groups.set(side,new Map());
+      const pages=groups.get(side);
+      if(!pages.has(page))pages.set(page,quote);
+    }
+    const warning=source.side_evidence_error?'<p>'+esc(source.side_evidence_error)+'</p>':'';
+    if(!groups.size&&!warning)return '';
+    return '<div class="library-warning" data-side-evidence>'+[...groups].map(([side,pages])=>{
+      const links=[...pages].map(([page,quote])=>{
+        const label='第 '+page+' 页';
+        return pdf?`<a target="_blank" rel="noopener" title="${esc(quote)}" href="${esc(pdf)}#page=${page}">${label} ↗</a>`:label;
+      });
+      return `<p><strong>${side}</strong> · ${links.join(' ')}</p>`;
+    }).join('')+warning+'</div>';
+  }
+  function comparePosition(source,candidate){
+    const conflicts=[...new Set([...(source.conflicts||[]),...(candidate.conflicts||[])])];
+    if(!conflicts.length&&source.side_conflict)conflicts.push('原文左右侧矛盾，请核对原件');
+    if(!conflicts.length&&candidate.position_status==='有冲突')conflicts.push('资料与档案位置有冲突，请核对原件');
+    // A name match or an older response without a status never establishes location.
+    const status=conflicts.length?'有冲突':candidate.position_status==='位置一致'?'位置一致':'待核对';
+    return {candidate,status,conflicts};
+  }
+  function positionMatches(preview){
+    return preview.candidates.map(c=>comparePosition(preview.source,c));
+  }
+  function suggestedPosition(matches){
+    const exact=matches.filter(m=>m.status==='位置一致');
+    return exact.length===1?exact[0].candidate:null;
+  }
+  function positionList(matches,interactive=false){
+    if(!matches.length)return '';
+    const groups=['位置一致','待核对','有冲突'].map(status=>({
+      status,rows:matches.filter(m=>m.status===status)
+    })).filter(group=>group.rows.length);
+    const counts=groups.map(({status,rows})=>'<span data-position="'+status+'">'+status+' '+rows.length+' 处</span>').join(' ');
+    const guidance=groups[0].status==='位置一致'?'位置一致仍需核对是否为同一处边坡。':
+      groups[0].status==='有冲突'?'请先核对原文差异，再判断是否为同一处边坡。':'请对照原文核对位置，名称相近不能确定归属。';
+    function entry({candidate:c,status,conflicts}){
+      const a=c.attributes||{};
+      const range=[station(a.start_station_m),station(a.end_station_m)];
+      const position=[a.route_code,range.every(Boolean)?range.join('～'):'',a.side].filter(Boolean).join(' ');
+      const reasons=(c.reasons||[]).join('；');
+      const content='<strong><span data-position="'+status+'">'+status+'</span> · '+esc(c.name)+'</strong>'+
+        (position?'<small>'+esc(position)+'</small>':'')+
+        (conflicts.length?'<small class="identity-conflict">'+esc(conflicts.join('；'))+'</small>':'')+
+        (reasons?'<small>'+esc(reasons)+'</small>':'');
+      return interactive?'<button type="button" class="identity-match" data-target="'+esc(c.slope_id)+'">'+content+'</button>':
+        '<div class="position-summary">'+content+'</div>';
+    }
+    const cards=groups.map(({status,rows})=>{
+      const first=rows.slice(0,2).map(entry).join('');
+      if(rows.length<=2)return first;
+      return first+'<details><summary>查看其余 '+(rows.length-2)+' 处'+status+'的档案</summary>'+
+        rows.slice(2).map(entry).join('')+'</details>';
+    }).join('');
+    return '<div class="position-list"><div class="position-counts"><strong>相似档案</strong> '+counts+'</div>'+
+      '<p class="small">'+guidance+'</p>'+cards+'</div>';
+  }
   async function previewCase(primary){
     const host=$('caseIdentity');
     if(!host||!primary)return;
     try{
       const preview=await getJson('/api/slope-library/identity?'+new URLSearchParams({binding_id:primary.id}));
       if(!host.isConnected)return;
-      const {attributes:attrs,conflicts}=preview.source;
+      const source=preview.source,{attributes:attrs,conflicts}=source;
       const keys=['route_code','start_station_m','end_station_m','side'];
-      const missing=keys.filter(key=>attrs[key]===undefined||attrs[key]===null||attrs[key]==='');
+      const missing=keys.filter(key=>!(key==='side'&&source.side_conflict)&&(attrs[key]===undefined||attrs[key]===null||attrs[key]===''));
       const warnings=[...conflicts];
       if(missing.length)warnings.push('原文待核对：'+missing.map(key=>fields[key]).join('、'));
       const index=current.sources.indexOf(primary);
-      const suggested=preview.candidates.filter(c=>!c.conflicts.length);
+      const matches=positionMatches(preview);
+      const suggested=suggestedPosition(matches);
       const pdf=primary.versions[0]?.pdf_url;
-      const pages=[...new Set((preview.source.evidence||[]).flatMap(e=>e.evidence||[])
-        .map(e=>e?.physical_page).filter(page=>Number.isInteger(page)&&page>0))].sort((a,b)=>a-b);
-      const choices=preview.candidates.length?
-        `发现 ${preview.candidates.length} 处相似档案，请先核对是否为同一处。`:'请对照原件确认路线、桩号和左右侧。';
-      host.innerHTML=`<details ${warnings.length||preview.candidates.length?'open':''}><summary>单独处理这处边坡的归属</summary>
+      const pages=[...new Set((source.evidence||[]).flatMap(e=>e.evidence||[])
+        .map(e=>e?.physical_page||e?.page).filter(page=>Number.isInteger(page)&&page>0))].sort((a,b)=>a-b);
+      const choices=matches.length?'':'请对照原件确认路线、桩号和左右侧。';
+      host.innerHTML=`<details open><summary>单独核对这处边坡并入库</summary>
         <div class="case-identity-heading"><strong>核对位置</strong><span class="small">${esc(choices)}</span></div>
-        <dl class="case-position">${keys.map(key=>`<div><dt>${esc(fields[key])}</dt><dd>${missing.includes(key)?'待核对':esc(key.endsWith('_m')?station(attrs[key]):attrs[key])}</dd></div>`).join('')}</dl>
+        <dl class="case-position">${keys.map(key=>`<div><dt>${esc(fields[key])}</dt><dd>${key==='side'&&source.side_conflict?'原文矛盾':missing.includes(key)?'待核对':esc(key.endsWith('_m')?station(attrs[key]):attrs[key])}</dd></div>`).join('')}</dl>
         ${warnings.map(w=>`<p class="identity-conflict">${esc(w)}</p>`).join('')}
+        ${sideEvidenceHTML(source,pdf)}
         ${pdf&&pages.length?`<p class="case-pages">位置依据 ${pages.map(page=>`<a target="_blank" rel="noopener" href="${esc(pdf)}#page=${page}">第 ${page} 页 ↗</a>`).join(' ')}</p>`:''}
+        ${positionList(matches)}
         <div class="action-row">
-          ${suggested.length===1&&!conflicts.length?`<button class="button" data-bind="${index}" data-choice="${esc(suggested[0].slope_id)}">核对已有档案 · ${esc(suggested[0].name)}</button>`:''}
+          ${suggested?`<button class="button" data-bind="${index}" data-choice="${esc(suggested.slope_id)}">核对已有档案 · ${esc(suggested.name)}</button>`:''}
           <button class="button secondary" data-bind="${index}" data-choice="__new">新建这处边坡</button>
           ${allSlopes.length?`<button class="button secondary" data-bind="${index}">选择已有边坡</button>`:''}
         </div></details>`;
@@ -215,6 +284,23 @@
     const count=named.length?`${named.length} 项`:'仅有未分类区域';
     return candidates+`<details class="document-common" data-figure-catalog><summary>全文图片目录（${count}）</summary>${links(named)}${extra}</details>`;
   }
+  const sharedKinds=new Set(['document','report','project','project_info','route','route_segment','road_segment','common','document_info','项目','报告','报告公共信息','路段','路线','文档']);
+  const kindNames={rock_mass:'岩体',dangerous_rock:'危岩体',unstable_rock:'危岩体',hazard_rock:'危岩体',rock_block:'岩块',
+    structural_plane:'结构面',discontinuity:'结构面',joint:'节理',joint_plane:'节理面',bedding_plane:'岩层面',
+    survey_point:'测量点',control_point:'控制点',survey_control_point:'测量控制点',monitoring_point:'监测点',
+    slope_part:'边坡部位',facility:'设施',retaining_wall:'挡墙',protection:'防护工程',geological_layer:'地层'};
+  const objectKind=s=>String(s?.versions?.[0]?.object?.kind||'').trim().toLowerCase().replace(/[\s-]+/g,'_');
+  function kindTitle(s){
+    const kind=objectKind(s);
+    return Object.hasOwn(kindNames,kind)?kindNames[kind]:/[\u4e00-\u9fff]/.test(kind)?kind:'其他关联对象';
+  }
+  function noWorksites(sources){
+    const objects=sources.filter(s=>s.versions[0]?.object?.key!=='__document__');
+    if(!objects.length)return '已保存原件，暂无可按工点核对的识别对象。可查看原件或识别任务。';
+    const other=objects.filter(s=>!sharedKinds.has(objectKind(s))).length;
+    if(!other)return `仅有 ${objects.length} 个报告或路段公共信息对象，没有单独列出的边坡工点。可展开下方公共信息核对原文。`;
+    return `有 ${other} 个对象暂未分到具体工点。请展开下方对象核对原文和归属，确认后再关联档案。`;
+  }
   function documentHTML(doc){
     const cases=doc.slope_groups||[];
     if(!cases.some(c=>c.id===activeCase)){
@@ -228,8 +314,9 @@
     const linked=cases.filter(c=>c.slope_id).length;
     const version=current.sources.flatMap(s=>s.versions).find(v=>v.id===doc.id);
     const dossiers=new Set(cases.map(c=>c.slope_id).filter(Boolean)).size;
-    let html=`<div class="document-progress"><strong>${cases.length} 个识别项</strong><span>已关联 ${dossiers} 处档案${linked<cases.length?' · 待关联 '+(cases.length-linked)+' 项':''} · 已入库 ${doc.adopted_fields||0} 项属性</span><button data-delete-source="${esc(doc.id)}" class="library-text-action">删除这份资料…</button></div>`;
-    if(cases.length)html+=`<div class="action-row"><a class="button" href="./library-batch.html?snapshot_id=${encodeURIComponent(doc.id)}">${sheetAction(cases.length,linked)}</a></div>`;
+    const progress=cases.length?`<strong>${cases.length} 个识别项</strong><span>已关联 ${dossiers} 处档案${linked<cases.length?' · 待关联 '+(cases.length-linked)+' 项':''} · 已入库 ${doc.adopted_fields||0} 项属性</span>`:'<strong>暂无独立工点</strong>';
+    let html=`<div class="document-progress">${progress}<button data-delete-source="${esc(doc.id)}" class="library-text-action">删除这份资料…</button></div>`;
+    if(cases.length)html+=`<div class="action-row"><a class="button" href="${esc(documentBatchLink(doc.id,c.id))}">${sheetAction(cases.length,linked)}</a></div>`;
     if(c){
       html+=`<nav class="case-navigation" aria-label="逐项查看识别结果"><button data-case="${esc(cases[position-1]?.id||'')}" ${position===0?'disabled':''}>← 上一项</button><label>第 ${position+1} / ${cases.length} 项<select aria-label="选择识别到的边坡" id="caseSelect">${cases.map((item,i)=>`<option value="${esc(item.id)}" ${item.id===c.id?'selected':''}>${i+1}. ${esc(item.label)} · ${esc(caseState(item))}</option>`).join('')}</select></label><button data-case="${esc(cases[position+1]?.id||'')}" ${position===cases.length-1?'disabled':''}>下一项 →</button></nav><div class="case-status"><span>${esc(caseState(c))}</span>${c.slope_id?`${dossierLink(c.slope_id,doc.id,c.id)}${fieldLink(c.slope_id)}`:''}</div>`;
       const primary=members.find(s=>s.id===c.id);
@@ -237,9 +324,9 @@
       html+=figureDirectory(version,c);
       if(primary)html+=sourceHTML(primary,true);
       const related=new Map();
-      for(const s of members.filter(s=>s.id!==c.id)){const kind=s.versions[0]?.object?.kind||'关联内容';if(!related.has(kind))related.set(kind,[]);related.get(kind).push(s);}
+      for(const s of members.filter(s=>s.id!==c.id)){const kind=kindTitle(s);if(!related.has(kind))related.set(kind,[]);related.get(kind).push(s);}
       html+=[...related].map(([kind,items])=>`<details class="related-objects"><summary>${esc(kind)}（${items.length}）</summary>${items.map(s=>sourceHTML(s)).join('')}</details>`).join('');
-    }else html+='<p>尚未识别到明确边坡，可展开下方原文内容查看。</p>'+figureDirectory(version);
+    }else html+='<p class="library-warning" data-no-worksites>'+noWorksites(common)+'</p>'+figureDirectory(version);
     if(common.length)html+=`<details class="document-common"><summary>报告公共信息及其他对象（${common.length}）</summary>${common.map(s=>`<details><summary>${esc(s.label)}</summary>${sourceHTML(s)}</details>`).join('')}</details>`;
     return html;
   }
@@ -247,7 +334,7 @@
     evidence=[];const slope=current.slope,identity=current.identity;
     const doc=current.document;const recognitionStates={partial:'部分完成',completed:'已完成',failed:'失败',interrupted:'已中断',cancelled:'已停止'};
     let html=`<header class="library-detail-heading"><h2>${esc(slope?.name||doc?.name||current.sources[0]?.label||'识别资料')}</h2><span class="library-badge">${esc(slope?(statusNames[slope.identity_status]||'边坡信息待确认'):'识别资料')}</span></header>`;
-    if(doc)html+=`<p class="small">识别执行：${esc(recognitionStates[doc.recognition_status]||doc.recognition_status||'未记录')} · ${doc.facts} 条识别值${doc.facts?'':'（仅保存原件，没有可核对的属性）'}</p>`;
+    if(doc)html+=`<p class="small">识别执行：${esc(recognitionStates[doc.recognition_status]||doc.recognition_status||'未记录')} · ${doc.facts} 条识别值</p>`;
     if(slope)html+=`<section class="identity-box archive-id"><div class="identity-title"><strong>位置</strong><div class="action-row">${fieldLink(slope.id)}<button id="editIdentity" class="button secondary">编辑边坡信息</button></div></div>${attributesHTML(identity?.attributes,true)}<details><summary>位置记录与管理</summary><button data-delete-slope="${esc(slope.id)}" class="library-text-action">删除边坡…</button><p class="small muted">系统编号：<code>${esc(slope.id)}</code></p>${(identity?.history||[]).map(h=>`<p>${esc(date(h.at))} · ${esc(h.actor)}：${esc(h.reason)}</p>`).join('')||'<p>暂无修改记录。</p>'}</details></section>`;
     if(slope){
       if(q.get('snapshot')){
@@ -269,10 +356,42 @@
     html+=doc?documentHTML(doc):current.sources.map(s=>sourceHTML(s)).join('');
     if(slope&&current.sources.length)html+='</details>';
     $('detail').innerHTML=html;
+    if(doc)for(const link of $('counts').querySelectorAll('[data-batch-document]')){
+      if(link.dataset.batchDocument===doc.id)link.href=documentBatchLink(doc.id,activeCase);
+    }
     if(doc&&$('caseIdentity'))previewCase(current.sources.find(s=>s.id===activeCase));
     if(slope&&window.SlopeKGAttributes)window.SlopeKGAttributes.mount($('detail').querySelector('[data-attribute-panel]'),slope,batchLink).then(()=>{if(location.hash==='#attributes'&&current?.slope?.id===slope.id)$('attributes')?.scrollIntoView({block:'start'});});
   }
+  const viewsKey='slopekg.library.documents.v1';
+  const views=new Map();
+  try{
+    const saved=JSON.parse(sessionStorage.getItem(viewsKey)||'[]');
+    if(Array.isArray(saved))for(const row of saved.slice(-24)){
+      if(typeof row?.id==='string'&&typeof row.item==='string')views.set(row.id,row);
+    }
+  }catch(_){/* Switching in this page still works when storage is disabled. */}
+  function rememberDocument(){
+    const id=current?.document?.id;
+    if(!id||id!==selection||!activeCase||!$('caseSelect'))return;
+    const panel=$('detail'),scroll=document.scrollingElement||document.documentElement;
+    const open=[...panel.querySelectorAll('details.related-objects,details.document-common')].flatMap((el,i)=>el.open?[i]:[]);
+    views.delete(id);
+    views.set(id,{id,item:activeCase,y:scroll.scrollTop,list:document.querySelector('.library-list').scrollTop,open});
+    if(views.size>24)views.delete(views.keys().next().value);
+    try{sessionStorage.setItem(viewsKey,JSON.stringify([...views.values()]));}catch(_){}
+  }
+  function restoreDocument(row){
+    if(!row||row.item!==activeCase)return;
+    const sections=$('detail').querySelectorAll('details.related-objects,details.document-common');
+    if(Array.isArray(row.open))for(const i of row.open)if(Number.isInteger(i)&&sections[i])sections[i].open=true;
+    if(Number.isFinite(row.list))document.querySelector('.library-list').scrollTop=row.list;
+    if(Number.isFinite(row.y))(document.scrollingElement||document.documentElement).scrollTop=row.y;
+  }
+  window.addEventListener('pagehide',rememberDocument);
   async function select(id,isBinding=false,isDocument=false){
+    rememberDocument();
+    const saved=isDocument&&views.get(id);
+    const requested=isDocument&&!selection&&q.get('case');
     const n=++generation;
     selection=id;
     selectionKind=isDocument?'source':isBinding?'binding':'slope';
@@ -286,21 +405,31 @@
       for(const param of ['slope_id','binding_id','snapshot_id'])p.delete(param);
       if(key==='slope_id'&&id!==q.get('slope_id')&&id!==sourceAssessment?.slope_id)p.delete('hybrid_case');
       p.set(key,id);
+      if(isDocument)activeCase=requested||saved?.item||'';
       renderDetail();
       if(isDocument){
+        restoreDocument(saved);
         if(activeCase)p.set('case',activeCase);else p.delete('case');
         if(id!==q.get('snapshot_id'))p.delete('document');
-      }
+      }else if(!q.get('snapshot'))p.delete('case');
       history.replaceState(null,'','?'+p+location.hash);
     }catch(e){if(n===generation)$('detail').textContent=e.message;}
   }
+  function creating(){
+    return Boolean(binding&&!binding.slope_id&&binding.versions[0]?.id&&$('bindTarget').value==='__new');
+  }
+  function merging(){
+    const target=$('bindTarget').value;
+    return Boolean(binding&&!binding.slope_id&&target&&!target.startsWith('__'));
+  }
   function targetSummary(){
     const target=$('bindTarget').value,newIdentity=target==='__new',release=target==='__unassigned';
+    $('identityMatches').querySelectorAll('[data-target]').forEach(b=>b.setAttribute('aria-current',String(b.dataset.target===target)));
     $('newIdentityFields').hidden=!newIdentity;$('conflictControls').hidden=true;$('identityDifferences').innerHTML='';
     const candidate=identityPreview?.candidates.find(c=>c.slope_id===target);
     if(candidate){
-      const conflicts=[...identityPreview.source.conflicts,...candidate.conflicts];
-      $('identityDifferences').innerHTML=`<div class="identity-box"><strong>目标：${esc(candidate.name)}</strong><small class="block">${esc(candidate.slope_id)}</small>${attributesHTML(candidate.attributes)}<p>${esc(candidate.reasons.join('；')||'没有足够的自动匹配依据，请对照原页核对。')}</p>${conflicts.length?`<p class="library-warning">${esc(conflicts.join('；'))}</p>`:''}</div>`;
+      const {status,conflicts}=comparePosition(identityPreview.source,candidate);
+      $('identityDifferences').innerHTML=`<div class="identity-box"><strong><span data-position="${status}">${status}</span> · ${esc(candidate.name)}</strong>${attributesHTML(candidate.attributes,true)}${$('identityMatches').querySelector('[aria-current="true"]')?'':`<p>${esc(candidate.reasons.join('；')||'没有足够的自动匹配依据，请对照原页核对。')}</p>`}${conflicts.length?`<p class="library-warning">${esc(conflicts.join('；'))}</p>`:''}<details><summary>档案内部编号</summary>${esc(candidate.slope_id)}</details></div>`;
       $('conflictControls').hidden=!conflicts.length;
     }else if(newIdentity){
       const attrs=readAttributes('new'),source=identityPreview?.source,conflicts=[...(source?.conflicts||[])];
@@ -309,18 +438,34 @@
       $('conflictControls').hidden=!conflicts.length;
       if(conflicts.length)$('identityDifferences').innerHTML=`<p class="library-warning">${esc(conflicts.join('；'))}</p>`;
     }else if(release)$('identityDifferences').textContent='本处将标为待建档，识别内容仍保留。';
+    window.SlopeMerge?.layout(merging()||creating(),creating());
     $('saveBinding').disabled=bindingSaving||!identityPreview||!target||(!newIdentity&&!release&&!candidate);
   }
   function configureRelated(result,initial=false){
     const control=$('includeRelated'),label=control.closest('label');
-    const others=result.related.filter(s=>s.id!==binding.id);
+    const others=result.related.filter(s=>s.id!==binding.id).map(row=>current.sources.find(s=>s.id===row.id));
     const group=current.document?.slope_groups?.find(c=>c.member_ids.includes(binding.id));
-    const outside=current.document&&others.some(s=>!group?.member_ids.includes(s.id));
+    const outside=others.some(s=>!s || (current.document&&!group?.member_ids.includes(s.id)));
     const allowed=others.length>0&&!outside;
     control.checked=allowed&&(initial||control.checked);control.disabled=!allowed;
     label.hidden=!others.length;
-    $('relatedLabel').textContent=outside?'同组还有其他边坡或未确认归属的记录，本次只处理当前对象。':
-      `一并处理此处的 ${others.length} 条相关记录（危岩体、设施等）。`;
+    const count=items=>{
+      const facts=items.map(item=>item?.versions?.[0]?.object?.facts);
+      return facts.every(Array.isArray)?facts.reduce((n,rows)=>n+rows.length,0)+' 条识别值':'识别值数量待核对';
+    };
+    $('bindSource').textContent=`当前对象 · ${binding.label} · ${count([binding])}`;
+    $('relatedLabel').textContent=outside?'同组还有其他边坡或归属未核实的对象，本次只处理当前对象。':
+      `一并处理 ${others.length} 个相关对象（共 ${count(others)}）`;
+    $('relatedDetails').hidden=!allowed;
+    $('relatedItems').innerHTML=allowed?others.map(s=>`<li>${esc(s.label)} · ${count([s])}</li>`).join(''):'';
+    function impact(){
+      const rows=control.checked?[binding,...others]:[binding];
+      const action=$('bindTarget').value==='__unassigned'?'取消关联':'核对归属';
+      const scope=allowed?(control.checked?'取消勾选后只处理当前对象。':'其余对象维持原归属。'):'';
+      $('relatedImpact').textContent=`本次${action}涉及 ${rows.length} 个对象，合计 ${count(rows)}。${scope}识别值不会自动写入档案属性。${creating()?'下一步核对属性，确认后一次保存。':merging()?'下一步对照，确认合并后才写入选中的属性。':''}`;
+    }
+    control.onchange=()=>{$('confirm').checked=false;impact();};
+    impact();
   }
   async function loadPreview(initial=false){
     const n=++previewGeneration;identityPreview=null;$('saveBinding').disabled=true;
@@ -329,26 +474,54 @@
       const result=await getJson('/api/slope-library/identity?'+params);if(n!==previewGeneration)return;
       if(result.binding.id&&result.binding.id!==binding.id)throw Error('读取的资料与当前边坡不一致，请关闭后重试。');
       if(binding.revision!==undefined&&result.binding.revision!==binding.revision)throw Error('这份资料的归属已变化，请刷新后重新核对。');
+      const selected=result.candidates.find(c=>c.slope_id===target);
+      if(initial&&selected&&comparePosition(result.source,selected).status==='有冲突')$('bindTarget').value='';
+      $('distinctFields').open=result.candidates.some(c=>c.rank>=70&&!c.conflicts?.length);
       configureRelated(result,initial);
       identityPreview=result;$('bindError').textContent='';targetSummary();
       return result;
     }catch(e){if(n===previewGeneration)$('bindError').textContent=e.message;}
   }
+  function slopeOptions(){
+    const counts=new Map();
+    const labels=allSlopes.map(s=>{
+      const label=[s.name,s.identity?.attributes?.external_id].filter(Boolean).join(' · ');
+      counts.set(label,(counts.get(label)||0)+1);
+      return label;
+    });
+    return allSlopes.map(({id},i)=>{
+      const label=labels[i];
+      const text=!label?id:counts.get(label)>1?label+' · '+id:label;
+      return `<option value="${esc(id)}">${esc(text)}</option>`;
+    }).join('');
+  }
   async function openBinding(index,choice){
+    window.SlopeMerge?.reset();$('bindPosition').inert=false;
     binding=current.sources[index];identityPreview=null;$('bindSource').textContent='来源对象：'+binding.label;
-    $('bindTarget').innerHTML='<option value="">请选择已有边坡或确认新建</option>'+allSlopes.map(s=>`<option value="${esc(s.id)}">${esc(s.name)} · ${esc(s.identity?.attributes?.external_id||s.id)}</option>`).join('')+'<option value="__new">新建边坡</option>'+(binding.slope_id?'<option value="__unassigned">取消关联</option>':'');
+    $('bindTarget').innerHTML='<option value="">请选择已有边坡或确认新建</option>'+slopeOptions()+'<option value="__new">新建边坡</option>'+(binding.slope_id?'<option value="__unassigned">取消关联</option>':'');
     $('bindTarget').value=binding.slope_id||'';$('newName').value=binding.label;$('confirm').checked=false;$('includeRelated').checked=false;$('reason').value='';$('bindError').textContent='';$('conflictConfirmed').checked=false;$('conflictReason').value='';$('distinctConfirmed').checked=false;$('distinctReason').value='';$('identitySource').textContent='正在查找对应边坡…';$('identityMatches').innerHTML='';identityInputs('newIdentityInputs','new');targetSummary();$('bindDialog').showModal();
-    if(choice)$('bindTarget').value=choice;
+    if(choice==='__new')$('bindTarget').value=choice;
     $('bindTarget').disabled=true;$('includeRelated').closest('label').hidden=true;
+    $('relatedDetails').hidden=true;$('relatedDetails').open=false;$('relatedImpact').textContent='';
     const result=await loadPreview(true);
     if(!result||!$('bindDialog').open)return;
     $('bindTarget').disabled=false;
     const source=identityPreview.source;identityInputs('newIdentityInputs','new',source.attributes);
-    targetSummary();
     const original=binding.versions[0];
-    $('identitySource').innerHTML=`<strong>从资料中提取的边坡信息</strong>${attributesHTML(source.attributes)}${source.alternatives?.length?`<p class="small">其他桩号（保留原文，不混填）：${source.alternatives.map(a=>esc(a.label+'：'+a.value)).join('；')}</p>`:''}<details><summary>自动填充依据</summary>${(source.evidence||[]).map(e=>`<p>${esc(fields[e.field]||e.field)}：${esc(e.value)} ${(e.evidence||[]).map(p=>esc(p.physical_page?'第 '+p.physical_page+' 页：'+(p.quote||''):p.quote||'对象名称')).join('；')}</p>`).join('')||'<p>没有可自动填充的明确依据。</p>'}</details>${source.conflicts.length?`<p class="library-warning">${esc(source.conflicts.join('；'))}</p>`:''}${original?`<a target="_blank" rel="noopener" href="${esc(original.pdf_url)}">打开来源原件 ↗</a>`:''}<p class="small">请对照原文选择对应边坡。</p>`;
-    $('identityMatches').hidden=!identityPreview.candidates.length;
-    $('identityMatches').innerHTML='<h3>可能对应的已有边坡</h3>'+identityPreview.candidates.slice(0,8).map(c=>`<button type="button" class="identity-match" data-target="${esc(c.slope_id)}"><strong>${esc(c.name)}</strong><small>${esc(c.reasons.join('；'))}</small>${c.conflicts.length?`<small class="identity-conflict">${esc(c.conflicts.join('；'))}</small>`:''}</button>`).join('')+(identityPreview.candidates.length?'':'<p class="muted">未找到相似边坡，请从列表选择或新建。</p>');
+    const display=source.side_conflict?{...source.attributes,side:'原文矛盾，待核对'}:source.attributes;
+    $('identitySource').innerHTML=`<strong>从资料中提取的边坡信息</strong>${attributesHTML(display,true)}${sideEvidenceHTML(source,original?.pdf_url)}${source.alternatives?.length?`<p class="small">其他桩号（保留原文，不混填）：${source.alternatives.map(a=>esc(a.label+'：'+a.value)).join('；')}</p>`:''}<details><summary>自动填充依据</summary>${(source.evidence||[]).map(e=>`<p>${esc(fields[e.field]||e.field)}：${esc(e.value)} ${(e.evidence||[]).map(p=>esc(p.physical_page?'第 '+p.physical_page+' 页：'+(p.quote||''):p.quote||'对象名称')).join('；')}</p>`).join('')||'<p>没有可自动填充的明确依据。</p>'}</details>${source.conflicts.length?`<p class="library-warning">${esc(source.conflicts.join('；'))}</p>`:''}${original?`<a target="_blank" rel="noopener" href="${esc(original.pdf_url)}">打开来源原件 ↗</a>`:''}<p class="small">请对照原文选择对应边坡。</p>`;
+    const matches=positionMatches(result);
+    let notice='';
+    if(choice&&choice!=='__new'){
+      // The list may have changed since the shortcut was rendered.
+      $('bindTarget').value=suggestedPosition(matches)?.slope_id===choice?choice:'';
+      if($('bindTarget').value!==choice){
+        notice='<p class="library-warning" role="status">档案匹配结果已变化，请核对后重新选择。</p>';
+      }
+    }
+    $('identityMatches').hidden=!matches.length&&!notice;
+    $('identityMatches').innerHTML=notice+positionList(matches,true);
+    targetSummary();
   }
   $('rows').onclick=e=>{const b=e.target.closest('[data-id]');if(b)select(b.dataset.id,false,b.dataset.document==='true');};
   document.addEventListener('attributes-changed',()=>refresh().catch(e=>note(e.message)));
@@ -381,10 +554,18 @@
   $('bindDialog').oncancel=e=>{if(bindingSaving)e.preventDefault();else ++previewGeneration;};
   $('bindForm').onsubmit=async e=>{
     e.preventDefault();if(!identityPreview||$('saveBinding').disabled)return;
-    bindingSaving=true;$('saveBinding').disabled=true;$('cancel').disabled=true;$('bindTarget').disabled=true;
+    if(!$('conflictControls').hidden&&(!$('conflictConfirmed').checked||!$('conflictReason').value.trim())){
+      $('bindError').textContent='请核对原页差异，勾选确认并填写冲突处理依据。';return;
+    }
+    const sourceDocument=current.document,target=$('bindTarget').value,candidate=identityPreview.candidates.find(c=>c.slope_id===target);
+    const body={operation:'bind',snapshot_id:binding.versions[0]?.id,binding_id:binding.id,revision:identityPreview.binding.revision,slope_id:target.startsWith('__')?'':target,release:target==='__unassigned',target_revision:candidate?.revision,name:$('newName').value,identity:readAttributes('new'),actor:$('actor').value,reason:$('reason').value,confirmed:$('confirm').checked,include_related:!$('includeRelated').disabled&&$('includeRelated').checked,related_revisions:Object.fromEntries(identityPreview.related.map(s=>[s.id,s.revision])),conflict_confirmed:$('conflictConfirmed').checked,conflict_reason:$('conflictReason').value,distinct_confirmed:$('distinctConfirmed').checked,distinct_reason:$('distinctReason').value};
+    const merge=merging()||creating();
+    if(creating())body.create=true;
+    if(merge&&!window.SlopeMerge){$('bindError').textContent='属性核对组件未加载，请刷新后重试。';return;}
+    if(merge&&window.SlopeMerge.step!==3)return window.SlopeMerge.advance(body,attrs=>attributesHTML(attrs,true));
+    bindingSaving=true;$('saveBinding').disabled=true;$('cancel').disabled=true;$('bindTarget').disabled=true;$('mergeBack').disabled=true;
     try{
-      const sourceDocument=current.document,target=$('bindTarget').value,candidate=identityPreview.candidates.find(c=>c.slope_id===target);
-      const result=await requestJson('/api/slope-library',{method:'POST',body:{operation:'bind',binding_id:binding.id,revision:identityPreview.binding.revision,slope_id:target.startsWith('__')?'':target,release:target==='__unassigned',target_revision:candidate?.revision,name:$('newName').value,identity:readAttributes('new'),actor:$('actor').value,reason:$('reason').value,confirmed:$('confirm').checked,include_related:!$('includeRelated').disabled&&$('includeRelated').checked,related_revisions:Object.fromEntries(identityPreview.related.map(s=>[s.id,s.revision])),conflict_confirmed:$('conflictConfirmed').checked,conflict_reason:$('conflictReason').value,distinct_confirmed:$('distinctConfirmed').checked,distinct_reason:$('distinctReason').value}});
+      const result=await requestJson(merge?'/api/slope-library/merge':'/api/slope-library',{method:'POST',body:merge?window.SlopeMerge.payload(body):body});
       const targetId=result.slope?.id;
       $('bindDialog').close();
       try{
@@ -392,11 +573,12 @@
         if(sourceDocument){$('filter').value='documents';await select(sourceDocument.id,false,true);}
         else if(targetId){$('filter').value='all';await select(targetId);}
         else{$('filter').value='documents';await select(binding.id,true);}
-        note(targetId?'已关联到'+(result.slope.name||'边坡档案')+'。':'已取消关联，识别资料仍保留。');
+        const counts=result.counts;
+        note(result.created?'已新建'+result.slope.name+'，'+(counts.add?'采用 '+counts.add+' 项属性。':'仅关联原文，未采用属性。'):counts?'已关联到'+result.slope.name+'。新增 '+(counts.add||0)+' 项，追加依据 '+(counts.support||0)+' 项，改用新值 '+(counts.replace||0)+' 项，分别保留 '+(counts.separate||0)+' 项。':targetId?'已关联到'+(result.slope.name||'边坡档案')+'。':'已取消关联，识别资料仍保留。');
         $('detail').querySelector('.case-status,.identity-title')?.scrollIntoView?.({block:'nearest'});
       }catch(err){note('已保存，列表刷新失败，请刷新后查看。'+err.message);}
-    }catch(err){$('bindError').textContent=err.message;}
-    finally{bindingSaving=false;$('cancel').disabled=false;$('bindTarget').disabled=false;targetSummary();}
+    }catch(err){$('bindError').textContent=err.message+(merge&&/重新对照|已变化|已有更新/.test(err.message)?' 请关闭弹窗后重新打开核对。':'');}
+    finally{bindingSaving=false;$('mergeBack').disabled=false;$('cancel').disabled=false;$('bindTarget').disabled=false;targetSummary();}
   };
   $('createSlope').onclick=()=>{masterIdentity=null;$('createIdentityDistinct').hidden=false;$('createDistinctConfirmed').checked=false;$('createDistinctReason').value='';$('identityId').textContent='先填写名称，其他信息可稍后补充。';$('identityName').value='';identityInputs('masterIdentityInputs','master');$('identityConfirmed').checked=false;$('identityReason').value='';$('identityError').textContent='';$('identityDialog').showModal();};
   $('identityForm').onsubmit=async e=>{

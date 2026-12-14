@@ -137,12 +137,12 @@ def assessment_items(dbs, *, checks=None):
                 sources += [r.get('document') for r in case.get('packet', {}).get('evidence', [])]
                 sources += [filename(p) for p in case.get('source_hashes', {}) if str(p).lower().endswith('.pdf')]
                 sources = list(dict.fromkeys(s for s in sources if s))
-                category = 'debug' if 'assessment-debug/' in database or case.get('test_only') else 'pilot' if 'assessment-pilot/' in database else 'business'
+                category = 'test' if case.get('test_run') else 'debug' if 'assessment-debug/' in database or case.get('test_only') else 'pilot' if 'assessment-pilot/' in database else 'business'
                 simulated = case.get('test_only') is True or any(isinstance(g,dict) and g.get('code') == 'simulated_data' for g in (case.get('agent_proposal') or {}).get('gaps', []))
                 item = {'target': {'kind': 'assessment', 'id': rid, 'route': database+'|'+table},
                         'label': assessment_label(case, names), 'category': category,
                         'category_label': '调试评估' if category == 'debug' else '历史试算' if category == 'pilot' else '资料与规则研判' if table == 'hybrid_case' else '国标预评估',
-                        'test_label': '模拟测试资料' if simulated else '', 'period': period(scope),
+                        'test_label': '测试评估' if case.get('test_run') else '模拟测试资料' if simulated else '', 'period': period(scope),
                         'scenario': scenario.get('raw') or SCENARIOS.get(scenario.get('code'), '工况未明确'),
                         'source_names': sources, 'created_at': case.get('created_at', ''),
                         'version_label': (f"输入第 {case['resolution_version']} 版 · " if case.get('resolution_version') else '') + f'{len(by_case[rid])} 次结果',

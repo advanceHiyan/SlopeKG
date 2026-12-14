@@ -5,7 +5,7 @@ Cross-document identity is confirmed by a person; source-local reruns reuse bind
 
 阅读顺序：ingest/_ingest_document 保存来源快照，catalog/detail 展示候选，
 bind 核对实际边坡归属，source_file/page_image 打开归档 PDF 与原页。
-身份主档见 slope_identity.py，属性版本及人工采用见 slope_attributes.py。
+身份主档见 slope_identity.py，属性修改及人工采用见 slope_attributes.py。
 来源登记库 source_catalog 与这里的 PDF 归档仍是不同职责。
 """
 from contextlib import contextmanager, nullcontext
@@ -585,6 +585,24 @@ def bind(paths, body):
     return detail(paths, slope_id=target) if target else detail(paths, binding_id=body['binding_id'])
 
 
+def check_new_identity(db, source, body):
+    """Use the same location and duplicate checks before review and under the write lock."""
+    from .slope_identity import IdentityConflict, validate_attributes, compare, proposals
+
+    label = str(body.get('name', '')).strip()
+    if not label or len(label) > 250:
+        raise ValueError('请填写实际边坡名称或编号')
+    attrs = validate_attributes(body.get('identity', {}))
+    conflicts = [*source['conflicts'], *compare(source['attributes'], attrs)[1]]
+    if conflicts and not (body.get('conflict_confirmed') is True and str(body.get('conflict_reason', '')).strip()):
+        raise IdentityConflict('新身份与来源存在冲突：'+'；'.join(conflicts)+'。请填写处理依据并明确确认')
+    duplicate_source = {'label': label, 'attributes': attrs}
+    duplicates = [r for r in proposals(db, duplicate_source) if r['rank'] >= 70 and not r['conflicts']]
+    if duplicates and not (body.get('distinct_confirmed') is True and str(body.get('distinct_reason', '')).strip()):
+        raise IdentityConflict('已有相似边坡，请优先关联；确为不同边坡时请填写区分依据并明确确认')
+    return label, attrs, conflicts
+
+
 def bind_in_transaction(db, paths, body, *, members=None, inputs=None):
     from .slope_identity import (
         IdentityConflict,
@@ -592,9 +610,7 @@ def bind_in_transaction(db, paths, body, *, members=None, inputs=None):
         source_identity,
         proposals,
         profile,
-        validate_attributes,
         save_profile,
-        compare,
         MATCHING_VERSION,
     )
     actor, reason = reviewer(body)
@@ -630,17 +646,7 @@ def bind_in_transaction(db, paths, body, *, members=None, inputs=None):
         target = None
         decision['action'] = 'release_source_identity'
     elif not target:
-        label = str(body.get('name', '')).strip()
-        if not label or len(label) > 250:
-            raise ValueError('请填写实际边坡名称或编号')
-        attrs = validate_attributes(body.get('identity', {}))
-        conflicts = [*source['conflicts'], *compare(source['attributes'], attrs)[1]]
-        if conflicts and not (body.get('conflict_confirmed') is True and str(body.get('conflict_reason', '')).strip()):
-            raise IdentityConflict('新身份与来源存在冲突：'+'；'.join(conflicts)+'。请填写处理依据并明确确认')
-        duplicate_source = {'label': label, 'attributes': attrs}
-        duplicates = [r for r in proposals(db, duplicate_source) if r['rank'] >= 70 and not r['conflicts']]
-        if duplicates and not (body.get('distinct_confirmed') is True and str(body.get('distinct_reason', '')).strip()):
-            raise IdentityConflict('已有相似边坡，请优先关联；确为不同边坡时请填写区分依据并明确确认')
+        label, attrs, conflicts = check_new_identity(db, source, body)
         target = 'slope-'+uuid.uuid4().hex
         db.execute('INSERT INTO slopes VALUES(?,?,?,?)', (target, label, 'confirmed', now()))
         save_profile(db, target, {**body, 'revision': 0, 'attributes': attrs, 'name': label})

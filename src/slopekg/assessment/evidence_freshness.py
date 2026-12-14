@@ -28,6 +28,7 @@ class _Sources:
         # describe the same fact. Only the exact adoption lineage qualifies.
         links = {(r.get("candidate_reference") or {}).get("candidate_id"): r
                  for r in self.records.values() if r.get("candidate_reference")}
+        links.update({key:r for r in self.records.values() for key in r.get('prior_candidate_ids',[])})
         if not links:
             return
         for binding in self.bindings.values():
@@ -43,7 +44,7 @@ class _Sources:
     def conflict(self, row):
         record = self.originals.get(row["evidence_id"])
         if record:
-            code = record["candidate_reference"].get("field_code")
+            code = (record.get("candidate_reference") or {}).get("field_code")
             if (encoded(record["raw_value"]) != encoded(row["value"])
                     or record["unit"] != row.get("unit", "") or (code and code != record["field_code"])):
                 return _change(row, record)

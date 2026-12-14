@@ -90,30 +90,56 @@
       ];
       return values.filter(([,v])=>v).map(([name,v])=>`<span>${name} · ${esc(v)}</span>`).join('');
     }
+    function changeLog(item) {
+      const labels = {raw_value:'原值',unit:'单位',item_key:'部位标识',fact_scope:'适用范围',source:'来源',
+        candidate:'识别依据',identity_revision:'边坡信息',dictionary_fingerprint:'字典依据'};
+      const describe = (key, value, side) => {
+        if (value == null || value === '') return '未填';
+        if (key === 'candidate') return value.candidate_id?'<details><summary>识别项编号</summary>'+esc(value.candidate_id)+'</details>':'无';
+        if (key === 'source') {
+          const name=data.sources.find(s=>s.binding_id===value.binding_id)?.document;
+          return (name ? esc(name) + ' ' : '') + sourceHTML(value,sourceURL(value));
+        }
+        if (key === 'fact_scope') {
+          const parts=[value.subject?.part_raw,value.observation_time?.raw,value.report_time?.raw,value.scenario?.raw,value.note].filter(Boolean);
+          return esc(parts.join(' · ')) + '<details><summary>完整范围</summary><pre>'+esc(text(value))+'</pre></details>';
+        }
+        if(key==='supporting_sources')return value.map(s=>esc(s.document)+sourceHTML(s,sourceURL(s))).join('')||'无';
+        const unit=key==='raw_value'?(item.changes.unit?.[side] ?? item.unit):'';
+        return esc(text(value))+(unit?' '+esc(unit):'');
+      };
+      labels.supporting_sources='补充依据';
+      const title=[item.field,item.part,item.scenario].filter(Boolean).join(' · ');
+      return '<div class="attr-change"><p><strong>'+esc(title)+'</strong></p>'+
+        Object.entries(item.changes).map(([k,d])=>'<div>'+esc(labels[k]||k)+' · '+describe(k,d.before,'before')+' → '+describe(k,d.after,'after')+'</div>').join('')+
+        '<p class="small">'+esc(item.at ? new Date(item.at).toLocaleString('zh-CN') : '')+' · '+esc(item.actor)+' · '+esc(item.reason)+'</p></div>';
+    }
     function renderRecord(row) {
       const id=esc(row.record_id),source=row.source,latest=data.records.find(x=>x.record_id===row.record_id) || row;
       const current=latest.revision===row.revision;
       const page=source.physical_page||source.references?.[0]?.physical_page;
       const ref=source.kind==='field_observation'?'现场记录':source.kind==='reference_registration'?'引用信息':page?'第 '+page+' 页':'原文';
       const part=row.fact_scope?.subject?.part_raw;
-      const history=(latest.history || []).map(x=>`<p>第 ${x.revision} 版 · ${esc(text(x.raw_value))} ${esc(x.unit)} · ${esc(x.recorded_by)} · ${esc(x.reason)}</p>`).join('');
+      const history=(latest.changes || []).map(changeLog).join('');
       const log=(row.reviews||[]).map(r=>`<p>${esc(r.at?.slice(0,10))} ${esc(r.actor)} · ${r.decision==='adopt'?'采用':'不采用'}${r.reason!==row.reason?' · '+esc(r.reason):''}</p>`).join('');
       return `<article class="attribute-record" data-record="${id}">
         <div class="attribute-line">
           <div><strong>${esc(fieldLabel(row)?.replace(/^([^/]+) \/ 数值$/,'$1'))}</strong>${part && part!=='报告所列路段'?`<small>${esc(part)}</small>`:''}</div>
           <div class="attribute-value">${esc(text(row.raw_value))} ${esc(row.unit)}</div>
-          ${current&&!isReport(row)&&row.status!=='rejected'?`<button type="button" class="attr-action" data-edit-record="${id}">编辑</button>`:''}
+          ${current&&!isReport(row)?`<button type="button" class="attr-action" data-edit-record="${id}">${row.status==='adopted'?'编辑':'重新核对'}</button>`:''}
         </div>
         ${referenceKinds.has(row.collection_kind)?'<small>资料引用，不进入工程研判</small>':''}
         ${row.issues?.length?`<p class="library-warning">${row.issues.map(esc).join('，')}</p>`:''}
-        ${row.effective_revision && row.effective_revision!==row.revision?`<p class="small">当前档案保留第 ${row.effective_revision} 版 · ${esc(text(row.effective_record?.raw_value))} ${esc(row.effective_record?.unit)}</p>`:''}
+        ${row.effective_revision && row.effective_revision!==row.revision?`<p class="small">当前采用 · ${esc(text(row.effective_record?.raw_value))} ${esc(row.effective_record?.unit)}</p>`:''}
         <details class="attribute-source"><summary>${esc(ref)} · 详情</summary>
           ${sourceHTML(source,sourceURL(source))}
+          ${(row.supporting_sources||[]).map(s=>'<p>补充依据 · '+esc(s.document)+'</p>'+sourceHTML(s,sourceURL(s))).join('')}
           <div class="attr-meta">${metadata(row)}</div>
-          <p class="small muted">第 ${row.revision} 版 · ${esc(row.recorded_by || row.actor)} · ${esc(row.reason)}</p>
-          ${history || row.reviews?.length>1 ? `<details><summary>历史版本与处理记录</summary>${history}${log}</details>`:''}
+          <p class="small muted">${esc(row.recorded_by || row.actor)} · ${esc(row.reason)}</p>
+          ${row.reviews?.length>1 ? `<details><summary>处理记录</summary>${log}</details>`:''}
           ${current?`<div class="attribute-actions"><button class="attr-action danger" data-remove-kind="attribute" data-remove-id="${id}">删除这项属性…</button></div>`:''}
         </details>
+        ${current&&history ? `<details class="attribute-source"><summary>修改记录（${latest.changes.length}）</summary>${history}</details>`:''}
         ${current&&isReport(row)?`<button class="button secondary" data-handle-report="${id}">处理现场上报</button><div data-report-host="${id}"></div>`:''}
       </article>`;
     }
@@ -163,7 +189,7 @@
         <label data-figure-selector hidden>选择已有归档图件（可多选）<select name="figure_refs" multiple>${(data.reference_options?.archived_figures||[]).map((f,i)=>`<option value="${i}" ${!f.identity_ready?'disabled':''} ${Array.isArray(seed.raw_value)&&seed.raw_value.some(v=>v.snapshot_id===f.snapshot_id&&v.index===f.index&&v.binding_id===f.binding_id)?'selected':''}>${esc(f.document)} · 第 ${esc(f.page)} 页 · ${esc(f.caption||'图件')}${!f.identity_ready?' · 归属待核对':''}</option>`).join('')}</select></label><p data-reference-note class="small"></p></fieldset><details data-scope-details><summary>部位、时间和工况</summary>${scopeUI.editor(originalScope,'attribute_scope')}</details>
         <div class="attribute-grid">
         <label>录入人<input name="actor" required autocomplete="name"/></label>
-        <label>填写依据<input name="reason" required/></label></div><p class="small muted">请确认数值、来源和适用部位。保存后直接更新档案。</p>
+        <label>填写依据<input name="reason" required/></label></div><p class="small muted">请确认数值、来源和适用部位。保存后直接更新档案，修改会留痕。</p>
         <div class="attribute-actions"><button type="submit" class="button">确认保存到档案</button><button type="button" class="button secondary" data-cancel-attribute>取消</button></div><p data-form-error role="alert" class="attribute-error"></p></form>`;
       form.querySelector('[name=value_format]').value=format;switchField();openOriginal();
       form.scrollIntoView({behavior:'smooth',block:'start'});
@@ -203,7 +229,7 @@
     function reportEditor(id) {
       const row=data.records.find(r=>r.record_id===id),target=[...host.querySelectorAll('[data-report-host]')].find(el=>el.dataset.reportHost===id);
       if(target.querySelector('form')){target.querySelector('select').focus();return;}
-      target.innerHTML=`<form class="report-form" data-report-form="${esc(id)}" data-record-revision="${row.revision}" data-review-revision="${row.review_revision || 0}"><label>处理意见<select name="decision" required><option value="">请选择</option><option value="adopt">加入档案</option><option value="reject">不采用此版本</option></select></label><div class="attribute-grid"><label>处理人<input name="actor" required/></label><label>处理依据<input name="reason" required/></label></div><label class="confirm"><input name="confirmed" type="checkbox" required/>已确认现场记录、部位与日期。</label><button type="submit" class="button secondary">确认处理</button> <button type="button" class="button secondary" data-cancel-report>取消处理</button><p data-form-error class="attribute-error" role="alert"></p></form>`;
+      target.innerHTML=`<form class="report-form" data-report-form="${esc(id)}" data-record-revision="${row.revision}" data-review-revision="${row.review_revision || 0}"><label>处理意见<select name="decision" required><option value="">请选择</option><option value="adopt">加入档案</option><option value="reject">不采用这条上报</option></select></label><div class="attribute-grid"><label>处理人<input name="actor" required/></label><label>处理依据<input name="reason" required/></label></div><label class="confirm"><input name="confirmed" type="checkbox" required/>已确认现场记录、部位与日期。</label><button type="submit" class="button secondary">确认处理</button> <button type="button" class="button secondary" data-cancel-report>取消处理</button><p data-form-error class="attribute-error" role="alert"></p></form>`;
     }
     host.addEventListener('input',event=>{if(event.target.name==='physical_page')openOriginal();});
     host.addEventListener('change',event=>{if(event.target.name==='source_kind')switchSource();if(event.target.name==='field_code')switchField();if(['binding_id','physical_page'].includes(event.target.name))openOriginal();});
@@ -239,7 +265,7 @@
             const previous=editing.record?.source;
             if(previous?.binding_id===source.binding_id&&previous.references?.length>1)source.references=[{physical_page:source.physical_page,quote:source.quote},...previous.references.slice(1)];}
           Object.assign(body,{operation:'save_adopted',confirmed:true,field_code:values.get('field_code'),raw_value:raw,unit:values.get('unit')||'',item_key:values.get('item_key'),source,fact_scope:referenceKinds.has(selectedSpec?.collection_kind)?{}:scopeUI.read(form.querySelector('.scope-editor'),slope.id)});
-          if(editing.record)Object.assign(body,{supersedes_record_id:editing.record.record_id,record_revision:editing.record.revision});
+          if(editing.record)Object.assign(body,{record_id:editing.record.record_id,record_revision:editing.record.revision});
         }
         const saved=await requestJson(endpoint,{method:'POST',body});
         if(!host.isConnected)return;

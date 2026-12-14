@@ -170,6 +170,7 @@ class MonitoringTests(unittest.TestCase):
         with patch("slopekg.server.PATHS", self.paths):
             for path, status in [("/api/monitoring/replay?start=2026-05-25&end=2026-05-27", None), ("/api/monitoring/observations?limit=0", 400), ("/api/monitoring/observations?series_id=unknown", 404)]:
                 handler = object.__new__(SlopeKGHandler)
+                handler.command = "GET"
                 handler.path = path
                 handler.pipeline = Mock()
                 handler.write_json = Mock()

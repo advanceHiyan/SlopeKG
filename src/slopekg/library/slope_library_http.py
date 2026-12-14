@@ -3,6 +3,7 @@ from urllib.parse import parse_qs
 from . import slope_library as library
 from . import slope_identity as identity
 from . import slope_attributes as attributes
+from .attribute_journal import field_note
 from .deletion import CleanupPending, error_response
 
 
@@ -10,15 +11,11 @@ def field_notes(paths, slope_id, body=None):
     """Use the existing version check, review trail and deletion policy for site notes."""
     data = attributes.view(paths, slope_id) if body is None else attributes.submit_report(paths, slope_id, body)
     notes = []
-    for latest in data['records']:
-        # A later dossier correction must not hide or rewrite what was originally submitted.
-        for row in [latest, *latest['history']]:
-            if not row['is_field_report']:
-                continue
-            source = row['source']
-            notes.append({'observed_at': source['observed_at'], 'part': row['fact_scope']['subject']['part_raw'],
-                          'description': source['original_description'], 'status': row['status'],
-                          'created_at': row['created_at']})
+    for row in data['records']:
+        if row['is_field_report']:
+            notes.append(field_note(row, row['status']))
+        elif row.get('original_report'):
+            notes.append(row['original_report'])
     notes.sort(key=lambda r: (r['observed_at'], r['created_at']), reverse=True)
     return {'version': data['version'], 'slope_id': data['slope_id'],
             'identity_revision': data['identity_revision'], 'records': notes}
@@ -36,6 +33,17 @@ def route(handler, parsed, paths):
                 handler.write_json({'error': '地图仅支持读取'}, status=405)
             else:
                 handler.write_json(slope_map.catalog(paths))
+            return True
+        if parsed.path == '/api/slope-library/merge':
+            from . import library_merge
+            if handler.command != 'POST':
+                handler.write_json({'error':'请提交归属核对范围'},status=405)
+                return True
+            body = handler.read_json_body()
+            if not isinstance(body,dict) or body.get('operation') not in ('preview','merge'):
+                raise ValueError('请选择对照资料或确认合并')
+            fn = library_merge.preview if body['operation']=='preview' else library_merge.commit
+            handler.write_json(fn(paths,body))
             return True
         if parsed.path == '/api/slope-library/batch':
             from . import library_batch

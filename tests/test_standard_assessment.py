@@ -26,6 +26,7 @@ from slopekg.standard_assessment.rules import (
     table15,
     table17,
 )
+from tests.standard_pilot_sources import ARCHIVE, pilot_paths
 
 ROOT = Path(__file__).resolve().parents[1]
 CURATED = ROOT/'.private/knowledge/GBT40112-2021/assessment_v1/real_case_evidence.json'
@@ -213,13 +214,21 @@ class AnonymousWorkflowTests(unittest.TestCase):
         self.assertIsNone(result['table17_result']['grade'])
 
 
-@unittest.skipUnless(PATHS.graph_json.is_file() and CURATED.is_file(),'local real source snapshots unavailable')
+@unittest.skipUnless((PATHS.graph_json.is_file() or (ROOT / ARCHIVE).is_file()) and CURATED.is_file(),
+                     'local real source snapshots unavailable')
 class SavedSourceIntegrationTests(unittest.TestCase):
     """Read the actual local graph/quotes and exercise the actual SQLite service."""
-    def setUp(self):
+
+    @classmethod
+    def setUpClass(cls):
         (ROOT/'.tmp').mkdir(exist_ok=True)
+        inputs = tempfile.TemporaryDirectory(prefix='standard-pilot-sources-',dir=ROOT/'.tmp')
+        cls.addClassCleanup(inputs.cleanup)
+        cls.sources = pilot_paths(PATHS, CURATED, Path(inputs.name))
+
+    def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='standard-pilot-',dir=ROOT/'.tmp')
-        self.paths = replace(PATHS,output_dir=Path(self.temp.name))
+        self.paths = replace(self.sources,output_dir=Path(self.temp.name))
         self.service = StandardAssessmentService(self.paths,curated_evidence=CURATED)
 
     def tearDown(self):

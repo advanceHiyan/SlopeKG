@@ -8,6 +8,7 @@ import math
 import re
 import unicodedata
 from difflib import SequenceMatcher
+from functools import lru_cache
 
 from .source_groups import slope_kind
 
@@ -18,7 +19,7 @@ class IdentityConflict(ValueError):
 
 FIELDS = ('namespace', 'external_id', 'route_code', 'side', 'start_station_m', 'end_station_m')
 LABELS = dict(zip(FIELDS, ('编号所属范围', '外部边坡编号', '路线', '左右侧', '起点桩号（米）', '终点桩号（米）')))
-MATCHING_VERSION = 'slope-identity-proposals/1'
+MATCHING_VERSION = 'slope-identity-proposals/2'
 
 
 def normalized(value):
@@ -157,6 +158,53 @@ def save_profile(db, slope_id, body):
     return profile(db, slope_id)
 
 
+_SIDE_FIELDS = {'side', 'road_slope_relation', '左右侧', '左右侧别', '侧别', '位置及地形', '位置及坡度', '路坡关系'}
+_SIDE_RANGE = re.compile(r'([GSXYCZ]\d{2,5})?K\d+\+\d{1,3}(?:\.\d+)?[-~—–至]K\d+\+\d{1,3}(?:\.\d+)?[、,。()·:]*([左右]侧)')
+
+
+def _same_range(text, attrs):
+    location = from_label(text)
+    return (all(key in location and location[key] == attrs.get(key) for key in ('start_station_m', 'end_station_m'))
+            and all(road == normalized(attrs.get('route_code')) for road in re.findall(r'[GSXYCZ]\d{2,5}', text)))
+
+
+def _side_references(obj, attrs):
+    """Only this object's original excerpts may raise a warning. Never infer an adopted side."""
+    rows = set()
+    for fact in obj.get('facts', []):
+        raw = fact.get('raw', {})
+        direct = any(str(raw.get(k)) in _SIDE_FIELDS for k in ('field', 'field_code', 'attribute_code'))
+        for ref in fact.get('evidence') or []:
+            page, quote = ref.get('physical_page') or ref.get('page'), str(ref.get('quote') or '').strip()
+            if type(page) is not int or page < 1 or not quote:
+                continue
+            text = normalized(quote)
+            sides = set(re.findall('[左右]侧', text))
+            if len(sides) != 1 or re.search('左右侧|两侧|双侧|对侧', text):
+                continue
+            if re.search(r'K\d+\+', text):
+                if not _same_range(text, attrs) or (not direct and not _SIDE_RANGE.search(text)):
+                    continue
+            elif not direct or any(road != normalized(attrs.get('route_code')) for road in re.findall(r'[GSXYCZ]\d{2,5}', text)):
+                continue
+            rows.add((page, sides.pop(), quote))
+    return rows
+
+
+@lru_cache(maxsize=8)
+def _side_pages(verified_pdf, route, start, end):
+    """Use native text only, on demand after a conflict. Cache page references, never the PDF."""
+    import fitz
+    attrs = dict(route_code=route, start_station_m=start, end_station_m=end)
+    rows = set()
+    with fitz.open(verified_pdf) as pdf:
+        for page in pdf:
+            for match in _SIDE_RANGE.finditer(normalized(page.get_text())):
+                if _same_range(match[0], attrs):
+                    rows.add((page.number + 1, match[2], match[0]))
+    return tuple(sorted(rows))
+
+
 def source_identity(db, binding, cache=None):
     cache = cache if cache is not None else {}
     root = db.execute('SELECT * FROM bindings WHERE id=?', (binding['group_id'],)).fetchone() or binding
@@ -264,7 +312,18 @@ def source_identity(db, binding, cache=None):
                     raise ValueError()
             except (ValueError, TypeError):
                 attrs.pop(key, None)
+    label = normalized(obj.get('label'))
+    mixed = ('左侧' in label and '右侧' in label and not re.search('左右侧|双侧|两侧|对侧|左侧[、和及与/]右侧|右侧[、和及与/]左侧', label)
+             and _same_range(label, attrs))
+    refs = _side_references(obj, attrs)
+    side_conflict = any(c.startswith(LABELS['side']) for c in conflicts)
+    if mixed or len({side for _, side, _ in refs}) > 1:
+        attrs.pop('side', None)
+        if not side_conflict:
+            conflicts.append('左右侧在当前对象名称中有矛盾，请核对原件。' if mixed else '左右侧在当前对象的原文中有矛盾，请核对原件。')
+        side_conflict = True
     result = {'label': root['label'], 'attributes': attrs, 'conflicts': conflicts, 'evidence': evidence,
+              'side_conflict': side_conflict, 'side_evidence': sorted(refs) if side_conflict else [],
               'alternatives':alternatives, 'binding_id': root['id'], 'group_id': root['group_id']}
     cache[root['id']] = result
     return result
@@ -328,8 +387,19 @@ def proposals(db, source, *, target_id=''):
         if all(key) and any((k['namespace'], k['external_id']) == key for k in target['keys']):
             score = 100;reasons.append('已登记的外部编号及所属范围一致')
         if slope['id'] == target_id or score:
+            position = ('route_code', 'side', 'start_station_m', 'end_station_m')
+            missing = [LABELS[k] for k in position if k not in attrs or k not in target['attributes']]
+            if conflicts or source.get('conflicts'):
+                status = '有冲突'
+            elif missing or any(attrs[k] != target['attributes'][k] for k in position[2:]):
+                status = '待核对'
+                if missing:
+                    reasons.append('缺少可对照的'+'、'.join(missing))
+            else:
+                status = '位置一致'
             rows.append({'slope_id': slope['id'], 'name': slope['name'], 'revision': target['revision'],
                          'attributes': target['attributes'], 'reviewed': target['reviewed'],
+                         'position_status': status,
                          'rank': score, 'reasons': reasons, 'conflicts': conflicts,
                          'requires_review': True})
     return sorted(rows, key=lambda r: (bool(r['conflicts']), -r['rank'], r['slope_id']))
@@ -353,6 +423,15 @@ def preview(paths, *, binding_id='', slope_id='', namespace='', external_id=''):
         if not binding:
             raise KeyError('待核对来源不存在')
         source = source_identity(db, binding)
+        attrs = source['attributes']
+        if source['side_conflict'] and {'start_station_m','end_station_m'} <= attrs.keys():
+            try:
+                pdf = lib.source_file(paths, binding['source_hash'], db=db)
+                refs = _side_pages(pdf, attrs.get('route_code'), attrs['start_station_m'], attrs['end_station_m'])
+                source['side_evidence'] = sorted(set(source['side_evidence']).union(refs))
+            except (OSError, RuntimeError, ValueError, KeyError):
+                source['side_evidence_error'] = '暂时无法核对原件页码，请打开原件复核。'
+        source['side_evidence'] = [dict(page=p, side=s, quote=q) for p,s,q in source['side_evidence']]
         candidates = proposals(db, source, target_id=slope_id or binding['slope_id'] or '')
         related = [dict(r) for r in db.execute('SELECT id,revision,slope_id FROM bindings WHERE group_id=? AND slope_id IS ?',
                                                (binding['group_id'], binding['slope_id']))]

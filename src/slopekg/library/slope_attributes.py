@@ -1,4 +1,4 @@
-"""Versioned, source-bearing attributes shared by recognition and manual entry.
+"""Current, source-bearing attributes shared by recognition and manual entry.
 
 Recognition snapshots stay immutable. Collection, human adoption and use in a
 frozen assessment are separate events; a manual edit never overwrites a fact.
@@ -11,7 +11,7 @@ import re
 import uuid
 from urllib.parse import urlsplit
 
-from . import attribute_contract, slope_library as lib
+from . import attribute_contract, attribute_journal, slope_library as lib
 from ..core.storage import read_json
 
 
@@ -24,19 +24,7 @@ class AttributeConflict(ValueError):
     pass
 
 
-def schema(db):
-    db.executescript('''
-      CREATE TABLE IF NOT EXISTS attribute_versions(
-        record_id TEXT NOT NULL, revision INTEGER NOT NULL,
-        slope_id TEXT NOT NULL REFERENCES slopes(id), created_at TEXT NOT NULL,
-        payload TEXT NOT NULL, PRIMARY KEY(record_id,revision));
-      CREATE TABLE IF NOT EXISTS attribute_reviews(
-        id INTEGER PRIMARY KEY, record_id TEXT NOT NULL, record_revision INTEGER NOT NULL,
-        review_revision INTEGER NOT NULL, created_at TEXT NOT NULL, payload TEXT NOT NULL,
-        FOREIGN KEY(record_id,record_revision) REFERENCES attribute_versions(record_id,revision),
-        UNIQUE(record_id,record_revision,review_revision));
-      CREATE INDEX IF NOT EXISTS attribute_versions_slope ON attribute_versions(slope_id);
-    ''')
+schema = attribute_journal.schema
 
 
 def _text(value, label, limit=4000):
@@ -55,13 +43,13 @@ def _scope(value, slope_id):
 
 
 def _stored(db, slope_id):
-    versions = [json.loads(r[0]) for r in db.execute(
-        'SELECT payload FROM attribute_versions WHERE slope_id=? ORDER BY created_at,revision', (slope_id,))]
+    entries = [json.loads(r[0]) for r in db.execute(
+        'SELECT payload FROM attribute_records WHERE slope_id=? ORDER BY created_at,revision', (slope_id,))]
     reviews = [json.loads(r[0]) for r in db.execute('''
-        SELECT r.payload FROM attribute_reviews r JOIN attribute_versions v
+        SELECT r.payload FROM attribute_reviews r JOIN attribute_records v
         ON r.record_id=v.record_id AND r.record_revision=v.revision
         WHERE v.slope_id=? ORDER BY r.id''', (slope_id,))]
-    return versions, reviews
+    return entries, reviews
 
 
 def _is_field_report(row):
@@ -78,31 +66,25 @@ def _is_field_report(row):
             and row['raw_value'].strip() == source.get('original_description'))
 
 
-def _decorated(versions, reviews):
+def _decorated(entries, reviews):
     result = []
     latest = {}
-    by_version = {}
+    by_revision = {}
     for event in reviews:
-        by_version.setdefault((event['record_id'], event['record_revision']), []).append(event)
-    for row in versions:
+        by_revision.setdefault((event['record_id'], event['record_revision']), []).append(event)
+    for row in entries:
         latest[row['record_id']] = max(row['revision'], latest.get(row['record_id'], 0))
-    for row in versions:
-        events = by_version.get((row['record_id'], row['revision']), [])
+    for row in entries:
+        events = by_revision.get((row['record_id'], row['revision']), [])
         event = events[-1] if events else None
         result.append({**deepcopy(row), 'reviews': events, 'is_field_report': _is_field_report(row),
                        'collection_kind': row.get('collection_kind', 'attribute'),
                        'review_revision': event['review_revision'] if event else 0,
                        'status': ('adopted' if event['decision'] == 'adopt' else 'rejected') if event else 'pending',
                        'is_latest': latest[row['record_id']] == row['revision']})
-    adopted_watermarks = {}
+    # Promotion atomically retires the previous value. A proposal cannot be effective.
     for row in result:
-        if any(e['decision'] == 'adopt' for e in row['reviews']):
-            adopted_watermarks[row['record_id']] = max(row['revision'], adopted_watermarks.get(row['record_id'], 0))
-    for row in result:
-        # A pending revision does not replace accepted information. Once a new
-        # revision has been adopted, rejecting it never resurrects an ancestor.
-        row['is_effective'] = (row['revision'] == adopted_watermarks.get(row['record_id'])
-                               and row['status'] == 'adopted')
+        row['is_effective'] = row['status'] == 'adopted'
     return result
 
 
@@ -127,11 +109,13 @@ def candidate_key(binding_id, snapshot_id, fact_index):
     return 'candidate_' + lib.digest([binding_id, snapshot_id, fact_index])
 
 
-def _candidates(detail, compiled, versions=()):
+def _candidates(detail, compiled, entries=()):
     rows = []
     fields = {f['code']: f for f in compiled['fields']}
-    recorded = {r['candidate_reference']['candidate_id']: r['record_id'] for r in versions
+    recorded = {r['candidate_reference']['candidate_id']: r['record_id'] for r in entries
                 if (r.get('candidate_reference') or {}).get('candidate_id')}
+    recorded.update({s['candidate_id']:r['record_id'] for r in entries for s in r.get('supporting_sources',[])})
+    recorded.update({key:r['record_id'] for r in entries for key in r.get('prior_candidate_ids',[])})
     for binding in detail['sources']:
         if not binding['versions']:
             continue
@@ -183,9 +167,9 @@ def _legacy(paths, detail):
     return result
 
 
-def _version(detail, versions, reviews, compiled, legacy):
+def _version(detail, entries, reviews, compiled, legacy):
     return lib.digest({'identity': detail['identity']['revision'], 'sources': _source_rows(detail),
-                       'versions': versions, 'reviews': reviews, 'legacy': legacy,
+                       'records': entries, 'reviews': reviews, 'legacy': legacy,
                        'dictionary': compiled['fingerprint']})
 
 
@@ -350,14 +334,20 @@ def _reference_source(paths, source, detail, actor, kind, raw_value, checks=None
 
 def _record_issues(paths, record, detail, checks=None):
     issues = []
+    for ref in record.get('supporting_sources', []):
+        try:
+            if _check_pdf(paths, ref, detail, checks)['binding_revision'] != ref['binding_revision']:
+                issues.append('补充依据的归属已变化，请核对')
+        except (OSError, ValueError, KeyError) as exc:
+            issues.append('补充依据不可用：'+str(exc))
     if record.get('identity_revision') != detail['identity']['revision']:
-        issues.append('边坡身份已经修改，请核对后建立属性新版本')
+        issues.append('边坡身份已经修改，请核对属性的适用范围并保存')
     source = record['source']
     if source['kind'] == 'document_excerpt':
         try:
             checked = _check_pdf(paths, source, detail, checks)
             if checked['binding_revision'] != source['binding_revision']:
-                issues.append('原件归属已有变更，请重新核对属性版本')
+                issues.append('原件归属已有变更，请重新核对属性来源')
         except (OSError, ValueError, KeyError) as exc:
             issues.append(str(exc))
     elif source['kind'] == 'reference_registration':
@@ -374,8 +364,8 @@ def _record_key(row):
     return lib.digest([row['field_code'], row['item_key'], row['fact_scope']])
 
 
-def _view(paths, detail, versions, reviews, compiled, checks=None):
-    decorated = _decorated(versions, reviews)
+def _view(paths, detail, entries, reviews, compiled, checks=None):
+    decorated = _decorated(entries, reviews)
     latest = [r for r in decorated if r['is_latest']]
     adopted = [r for r in decorated if r['is_effective']]
     grouped = {}
@@ -391,21 +381,20 @@ def _view(paths, detail, versions, reviews, compiled, checks=None):
     for row in decorated:
         row['admissible'] = row['is_effective'] and not row['issues']
         row['assessment_eligible'] = row['admissible'] and row['collection_kind'] == 'attribute'
-    effective = {r['record_id']: deepcopy(r) for r in adopted}
-    history = {}
-    for row in decorated:
-        if not row['is_latest']:
-            history.setdefault(row['record_id'], []).append(row)
+    # Attach the journal once, to the editable row. The evidence projection
+    # must not carry the journal or a second full copy of the same attribute.
+    effective = {r['record_id']: r.copy() for r in adopted}
     for row in latest:
-        row['history'] = history.get(row['record_id'], [])
-        row['effective_revision'] = effective.get(row['record_id'], {}).get('revision')
-        row['effective_record'] = effective.get(row['record_id'])
+        current = effective.get(row['record_id'])
+        row['effective_revision'] = current['revision'] if current else None
+        if current and current['revision'] != row['revision']:
+            row['effective_record'] = {key:current[key] for key in ('raw_value', 'unit')}
     legacy = _legacy(paths, detail)
     return {'slope_id': detail['slope']['id'], 'identity_revision': detail['identity']['revision'],
-            'version': _version(detail, versions, reviews, compiled, legacy),
-            'records_version': lib.digest([versions, reviews]),
+            'version': _version(detail, entries, reviews, compiled, legacy),
+            'records_version': lib.digest([entries, reviews]),
             'records': latest, 'adopted_records': list(effective.values()),
-            'candidates': _candidates(detail, compiled, versions), 'legacy': legacy,
+            'candidates': _candidates(detail, compiled, entries), 'legacy': legacy,
             'sources': _source_rows(detail), 'contract_version': compiled['version'],
             'reference_options': {'archived_figures': _archived_figures(detail)},
             'dictionary_fingerprint': compiled['fingerprint'],
@@ -420,8 +409,8 @@ def view(paths, slope_id, *, detail=None, checks=None):
     if detail is None:
         detail = lib.detail(paths, slope_id=slope_id)
     with lib.database(paths) as db:
-        versions, reviews = _stored(db, slope_id)
-    return _view(paths, detail, versions, reviews, attribute_contract.contract(paths), checks)
+        entries, reviews = _stored(db, slope_id)
+        return attribute_journal.attach(db, _view(paths, detail, entries, reviews, attribute_contract.contract(paths), checks))
 
 
 def _write_state(db, paths, slope_id, version):
@@ -429,14 +418,15 @@ def _write_state(db, paths, slope_id, version):
     db.execute('BEGIN IMMEDIATE')
     inputs = lib.DetailInputs(db, paths)
     detail = lib.detail(paths, slope_id=slope_id, db=db, inputs=inputs)
-    versions, reviews = _stored(db, slope_id)
-    if version != _version(detail, versions, reviews, inputs.compiled, _legacy(paths, detail)):
+    entries, reviews = _stored(db, slope_id)
+    if version != _version(detail, entries, reviews, inputs.compiled, _legacy(paths, detail)):
         raise AttributeConflict('资料、身份或属性记录已变化，请刷新后再保存')
-    return detail, inputs.compiled, versions, _decorated(versions, reviews)
+    return detail, inputs.compiled, entries, _decorated(entries, reviews)
 
 
 def _write_result(db, paths, detail, compiled, checks, row):
     result = _view(paths, detail, *_stored(db, row['slope_id']), compiled, checks)
+    attribute_journal.attach(db, result)
     result['record'] = next(r for r in result['records'] if r['record_id'] == row['record_id'])
     return result
 
@@ -445,15 +435,21 @@ def save_adopted(paths, body):
     """Save a checked dossier entry and its adoption event together, without professional sign-off."""
     if body.get('confirmed') is not True or body.get('decision', 'adopt') != 'adopt':
         raise ValueError('请确认已核对原值、来源、部位和时间，并同意将本条记录用于档案')
-    if 'record_revision' in body and not body.get('supersedes_record_id'):
+    if body.get('record_id') and body.get('candidate_id'):
+        raise AttributeConflict('修改档案时不能替换原始识别项，请单独核对新的资料')
+    if 'record_revision' in body and not body.get('record_id'):
         raise ValueError('修正属性请指定待修订的原记录')
     with lib.database(paths) as db, PdfChecks(paths, db=db) as checks:
-        detail, compiled, versions, decorated = _write_state(db, paths, body.get('slope_id'), body.get('version'))
-        candidates = {c['candidate_id']: c for c in _candidates(detail, compiled, versions)}
+        detail, compiled, entries, decorated = _write_state(db, paths, body.get('slope_id'), body.get('version'))
+        candidates = {c['candidate_id']: c for c in _candidates(detail, compiled, entries)}
         latest = {r['record_id']: r for r in decorated if r['is_latest']}
         record = _build_record(paths, body, detail, compiled, candidates, latest, checks)
         record['entry_kind'] = 'dossier'
-        _check_single_adoption(record, latest.get(record['record_id']), decorated)
+        previous = latest.get(record['record_id'])
+        _check_single_adoption(record, previous, decorated)
+        if previous and previous['status'] != 'adopted' and not attribute_journal.differences(previous, record):
+            _insert_review(db, previous, 'adopt', record['recorded_by'], record['reason'], method='save_adopted')
+            return _write_result(db, paths, detail, compiled, checks, previous)
         _insert_record(db, record)
         _insert_review(db, record, 'adopt', record['recorded_by'], record['reason'], method='save_adopted')
         return _write_result(db, paths, detail, compiled, checks, record)
@@ -480,6 +476,10 @@ def _check_single_adoption(record, previous, decorated):
         if ('recorded_by' in previous['source'] and
                 {**record['source'], 'recorded_by': previous['source']['recorded_by']} == previous['source']):
             record['source'] = previous['source']
+        if previous.get('supporting_sources') and all(
+                lib.encoded(record.get(k)) == lib.encoded(previous.get(k))
+                for k in ('source','raw_value','unit','item_key','fact_scope')):
+            record['supporting_sources'] = previous['supporting_sources']
     active = [r for r in decorated if r['is_effective']]
     if record['collection_kind'] == 'attribute':
         _check_batch_conflicts(active, [record])
@@ -488,9 +488,7 @@ def _check_single_adoption(record, previous, decorated):
         raise AttributeConflict('该引用已登记，请直接修订原记录')
 
 
-def _insert_record(db, record):
-    db.execute('INSERT INTO attribute_versions VALUES(?,?,?,?,?)',
-               (record['record_id'], record['revision'], record['slope_id'], record['created_at'], lib.encoded(record)))
+_insert_record = attribute_journal.insert
 
 
 def _build_record(paths, body, detail, compiled, candidates, records, checks=None):
@@ -547,14 +545,14 @@ def _build_record(paths, body, detail, compiled, candidates, records, checks=Non
     if spec['repeat_path'] and not item_key:
         raise ValueError('此属性属于重复记录，请填写具体设施、部位或记录标识')
     previous = None
-    if body.get('supersedes_record_id'):
-        previous = records.get(body['supersedes_record_id'])
+    if body.get('record_id'):
+        previous = records.get(body['record_id'])
         if not previous:
             raise KeyError('待修订属性记录不存在')
         if type(body.get('record_revision')) is not int or body['record_revision'] != previous['revision']:
-            raise AttributeConflict('待修订记录已有新版本，请重新打开该版本核对，不能覆盖后续修改')
+            raise AttributeConflict('属性已被修改，请重新打开核对，不能覆盖后续修改')
         if previous['field_code'] != spec['code']:
-            raise ValueError('修订版本不能换成另一字段，请另建属性记录')
+            raise ValueError('修改时不能换成另一字段，请另建属性记录')
     unit = body.get('unit', candidate.get('unit', '') if candidate else '')
     if not isinstance(unit, str) or len(unit) > 100:
         raise ValueError('单位须为有效长度的原文文字')
@@ -567,7 +565,6 @@ def _build_record(paths, body, detail, compiled, candidates, records, checks=Non
               'item_key': item_key, 'source': source, 'fact_scope': fact_scope,
               'recorded_by': actor, 'reason': reason, 'created_at': lib.now(),
               'dictionary_version': compiled['dictionary_version'], 'dictionary_fingerprint': compiled['fingerprint'],
-              'previous_revision': previous['revision'] if previous else None,
               'candidate_reference': deepcopy(candidate) if candidate else None}
     return record
 
@@ -618,6 +615,8 @@ def handle_report(paths, body):
 
 
 def _insert_review(db, row, decision, actor, reason, *, method=None):
+    if decision == 'adopt':
+        attribute_journal.promote(db, row['record_id'], row['revision'])
     event = {'record_id': row['record_id'], 'record_revision': row['revision'],
              'review_revision': row.get('review_revision', 0) + 1, 'decision': decision,
              'actor': actor, 'reason': reason, 'at': lib.now()}
@@ -639,6 +638,11 @@ def candidate_blocker(candidate, compiled, *, checks=None, allow_unbound=False, 
     if not allow_unbound and not candidate.get('identity_ready'):
         return '请先核对资料归属'
     code = item.get('field_code', candidate.get('field_code'))
+    raw = str(candidate.get('raw_field') or '')
+    if re.search(r'模拟|试算|假定', raw):
+        return '模拟参数保留在原件中'
+    if code in ('start_station','end_station') and ('起讫' in raw or str(candidate.get('raw_value')).count('+') > 1):
+        return '原文为起止范围，不能当作单个桩号'
     spec = next((f for f in compiled['fields'] if f['code'] == code), None)
     if candidate.get('attribute_mapping_status') == 'not_collectable' or (spec and not spec['selectable']):
         return '附件和外链请单独登记'
@@ -688,7 +692,7 @@ def _batch_item(paths, item, detail, compiled, candidates, records, checks, acto
         previous = records.get(_text(item['record_id'], '属性记录编号', 250))
         if (not previous or not previous['is_effective'] or type(item.get('record_revision')) is not int
                 or item['record_revision'] != previous['revision']):
-            raise AttributeConflict('仅可修订当前最新且已采用的属性，请核对有无后续修改或待审核版本')
+            raise AttributeConflict('仅可修订当前最新且已采用的属性，请核对有无后续修改或待核对内容')
         if previous['collection_kind'] != 'attribute':
             raise ValueError('附件和外链请单独修订')
         if 'raw_value' not in item:
@@ -696,7 +700,7 @@ def _batch_item(paths, item, detail, compiled, candidates, records, checks, acto
         problems = _record_issues(paths, previous, detail, checks)
         if problems:
             raise AttributeConflict('；'.join(problems))
-        body.update(supersedes_record_id=previous['record_id'], source=previous['source'],
+        body.update(record_id=previous['record_id'], source=previous['source'],
                     fact_scope=previous['fact_scope'])
         for key in ('field_code', 'item_key', 'unit'):
             body.setdefault(key, previous[key])
@@ -732,7 +736,7 @@ def _check_batch_conflicts(active, proposed):
             raise AttributeConflict(f"“{group[0]['field_label']}”已有相同来源和取值，不能重复采用")
 
 
-def batch_adopt_in_transaction(db, paths, body, detail, *, new_binding=False, checks=None):
+def batch_adopt_in_transaction(db, paths, body, detail, *, new_binding=False, checks=None, operation=None):
     """Caller owns BEGIN IMMEDIATE, binding/version checks for new slopes, and commit."""
     if not db.in_transaction:
         raise RuntimeError('批量采用须在已有写入事务内执行')
@@ -745,15 +749,15 @@ def batch_adopt_in_transaction(db, paths, body, detail, *, new_binding=False, ch
         raise ValueError('请至少选择一项要采用的属性')
     if (detail.get('slope') or {}).get('id') != slope_id:
         raise AttributeConflict('资料与当前边坡不一致')
-    versions, reviews = _stored(db, slope_id)
+    entries, reviews = _stored(db, slope_id)
     compiled = attribute_contract.contract(paths)
     if new_binding:
-        if versions:
-            raise AttributeConflict('已有属性的边坡需要核对当前版本')
-    elif body.get('version') != _version(detail, versions, reviews, compiled, _legacy(paths, detail)):
+        if entries:
+            raise AttributeConflict('此边坡已有属性，请重新核对当前档案')
+    elif body.get('version') != _version(detail, entries, reviews, compiled, _legacy(paths, detail)):
         raise AttributeConflict('资料、身份或属性记录已变化，请刷新后再保存')
-    candidates = {c['candidate_id']: c for c in _candidates(detail, compiled, versions)}
-    decorated = _decorated(versions, reviews)
+    candidates = {c['candidate_id']: c for c in _candidates(detail, compiled, entries)}
+    decorated = _decorated(entries, reviews)
     records = {r['record_id']: r for r in decorated if r['is_latest']}
     proposed, seen = [], set()
     with nullcontext(checks) if checks is not None else PdfChecks(paths, db=db) as cache:
@@ -768,8 +772,9 @@ def batch_adopt_in_transaction(db, paths, body, detail, *, new_binding=False, ch
             except ValueError as exc:
                 raise type(exc)(f'第 {index} 项：{exc}') from exc
     _check_batch_conflicts([r for r in decorated if r['is_effective']], proposed)
+    operation = operation or attribute_journal.operation_id()
     for row in proposed:
-        _insert_record(db, row)
+        _insert_record(db, row, operation)
         _insert_review(db, row, 'adopt', actor, reason, method='batch')
     return {'slope_id': slope_id, 'adopted_count': len(proposed), 'adopted_ids': [r['record_id'] for r in proposed]}
 
@@ -782,7 +787,7 @@ def batch_adopt(paths, body):
         detail = lib.detail(paths, slope_id=slope_id, db=db)
         receipt = batch_adopt_in_transaction(db, paths, body, detail, checks=checks)
         result = _view(paths, detail, *_stored(db, slope_id), attribute_contract.contract(paths), checks)
-        return {**result, **receipt}
+        return {**attribute_journal.attach(db, result), **receipt}
 
 
 def append_shared_in_transaction(db, paths, detail, shared, actor, reason, checks):
@@ -826,8 +831,9 @@ def append_shared_in_transaction(db, paths, detail, shared, actor, reason, check
         if record['source']['verification'] != 'native_text_match':
             raise ValueError('无法在原页文字中核验公共信息引句，请单独核对')
         proposed.append(record)
+    operation = attribute_journal.operation_id()
     for row in proposed:
-        _insert_record(db, row)
+        _insert_record(db, row, operation)
         _insert_review(db, row, 'adopt', row['recorded_by'], row['reason'], method='batch')
     return len(proposed)
 

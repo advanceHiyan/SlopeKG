@@ -204,9 +204,11 @@ test('a filed slope with several related objects has one dossier and one report 
 test('delayed identity suggestions cannot replace another slope or confirm a match',async t=>{
   let resolve;
   const pending=new Promise(r=>{resolve=r;});
+  const position={route_code:'G351',side:'右侧',start_station_m:5010,end_station_m:5090};
   const {w,$,posts}=await library(t,{preview:id=>id==='b'?pending:{
-    binding:{id,revision:1},related:[],source:{attributes:{route_code:'G351'},conflicts:[]},
-    candidates:[{slope_id:'s1',name:'边坡 a',reasons:['桩号一致'],conflicts:[],attributes:{}}]
+    binding:{id,revision:1},related:[],source:{attributes:position,conflicts:[]},
+    candidates:[{slope_id:'s1',name:'边坡 a',position_status:'位置一致',
+      reasons:['路线一致','左右侧一致','桩号范围一致'],conflicts:[],attributes:position}]
   }});
   $('[data-case="c"]').click();await tick();
   resolve({source:{attributes:{route_code:'G347'},conflicts:[]},candidates:[]});await tick();

@@ -64,7 +64,7 @@ class MapTests(TestCase):
         self.record(sid, 'end_coordinate.x_or_longitude', 110.2)
         self.record(sid, 'end_coordinate.y_or_latitude', '31.3')
         self.record(sid, first['field_code'], 111, adopt=False,
-                    supersedes_record_id=first['record_id'], record_revision=first['revision'])
+                    record_id=first['record_id'], record_revision=first['revision'])
         end = {'kind': 'end', 'lng': 110.2, 'lat': 31.3, 'crs': 'GCJ02'}
         self.assertEqual(self.get(), [{'id': sid, 'revision': 1, 'points': [start, end], 'reason': ''}])
         slope_identity.update(self.paths, {**_REVIEW, 'slope_id': sid, 'revision': 1, 'attributes': {'side': '右侧'}})

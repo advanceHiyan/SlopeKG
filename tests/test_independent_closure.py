@@ -43,7 +43,8 @@ class IndependentClosureTests(unittest.TestCase):
             paths=workspace_paths(Path(directory));paths.raw_dir.mkdir(parents=True)
             pdf=paths.raw_dir/'anonymous.pdf';self.pdf(pdf)
             doc=dict(id='a',path=str(pdf.relative_to(paths.root)),pages=2,source_type='taxonomy_reference',
-                     priority='supporting',code='anonymous',source_sha256='v1',target_pages=[],authority='reference')
+                     priority='supporting',code='anonymous',source_sha256=hashlib.sha256(pdf.read_bytes()).hexdigest(),
+                     target_pages=[],authority='reference')
             pipeline=RuleExtractionPipeline(paths)
             with patch.object(pipeline,'catalog_documents',return_value=[copy.deepcopy(doc)]),patch('slopekg.assessment.rule_extraction.llm_status',return_value={}):
                 pipeline.run(use_llm=False,include_unselected=True)

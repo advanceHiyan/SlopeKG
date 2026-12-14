@@ -59,11 +59,13 @@ class BatchTests(unittest.TestCase):
         self.assertEqual(set(revised['adopted_ids']), set(first['adopted_ids']))
         for r in revised['records']:
             self.assertEqual(r['revision'], 2)
-            self.assertEqual(len(r['history']), 1)
-            self.assertEqual(r['history'][0]['revision'], 1)
-            self.assertEqual(r['history'][0]['candidate_reference'], r['candidate_reference'])
-            self.assertEqual(r['history'][0]['source'], r['source'])
-            self.assertEqual(r['history'][0]['reviews'][0]['decision'], 'adopt')
+            self.assertNotIn('history', r)
+            self.assertEqual(len(r['changes']), 1)
+            delta = r['changes'][0]['changes']
+            self.assertIn('raw_value', delta)
+            self.assertNotIn('candidate', delta)
+            self.assertNotIn('source', delta)
+            self.assertEqual(r['reviews'][0]['decision'], 'adopt')
         self.assertTrue(all(c['existing_record_id'] for c in revised['candidates']))
         with self.assertRaises(attrs.AttributeConflict):
             attrs.batch_adopt(self.paths, self.body(revised))
@@ -207,7 +209,7 @@ class BatchTests(unittest.TestCase):
         self.assertEqual(result['records'][0]['source'], initial['record']['source'])
         self.assertEqual(result['records'][0]['recorded_by'], '复核人')
         pending = fixture.seed_legacy_pending(self.paths, self.field(self.slope,
-            supersedes_record_id=item['record_id'], record_revision=2, raw_value='未核对修订'))
+            record_id=item['record_id'], record_revision=2, raw_value='未核对修订'))
         with self.assertRaises(attrs.AttributeConflict):
             attrs.batch_adopt(self.paths, self.body(pending, [self.edit(result['records'][0], '再次修改')]))
         reference = attrs.save_adopted(self.paths, self.reference(self.slope))
@@ -231,7 +233,7 @@ class BatchTests(unittest.TestCase):
                 self.assertEqual(db.execute('SELECT count(*) FROM attribute_reviews').fetchone()[0], 2)
                 raise ValueError('模拟故障')
         with lib.database(self.paths) as db:
-            self.assertEqual(db.execute('SELECT count(*) FROM attribute_versions').fetchone()[0], 0)
+            self.assertEqual(db.execute('SELECT count(*) FROM attribute_records').fetchone()[0], 0)
             self.assertEqual(db.execute('SELECT count(*) FROM attribute_reviews').fetchone()[0], 0)
         self.assertFalse(lib.catalog(self.paths)['slopes'])
 

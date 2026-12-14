@@ -95,9 +95,9 @@ class SlopeAttributeTests(unittest.TestCase):
         adopted = attrs.save_adopted(self.paths, self.field(slope))
         old = deepcopy(attrs.adopted_evidence(self.paths, slope)[0])
         revised = seed_legacy_pending(self.paths, self.field(slope,
-            raw_value='复核约 11 米', supersedes_record_id=adopted['record']['record_id'], record_revision=1))
+            raw_value='复核约 11 米', record_id=adopted['record']['record_id'], record_revision=1))
         self.assertEqual(revised['record']['revision'], 2)
-        self.assertEqual(revised['record']['history'][0]['raw_value'], '约 10 米')
+        self.assertEqual(revised['record']['changes'][0]['changes']['raw_value']['before'], '约 10 米')
         self.assertEqual(revised['record']['status'], 'pending')
         self.assertEqual(revised['record']['effective_revision'], 1)
         self.assertEqual(attrs.validate_frozen(self.paths, old), [])
@@ -111,12 +111,12 @@ class SlopeAttributeTests(unittest.TestCase):
         slope = self.create()
         old = attrs.save_adopted(self.paths, self.field(slope))
         new = attrs.save_adopted(self.paths, self.field(slope, raw_value='11 米',
-                            supersedes_record_id=old['record']['record_id'], record_revision=1))
+                            record_id=old['record']['record_id'], record_revision=1))
         rejected = seed_legacy_review(self.paths, new['record'], 'reject')
         self.assertEqual(attrs.adopted_evidence(self.paths, slope), [])
-        self.assertEqual(rejected['record']['history'][0]['status'], 'adopted')
+        self.assertEqual(rejected['record']['changes'][0]['changes']['raw_value']['before'], old['record']['raw_value'])
         restored = attrs.save_adopted(self.paths, self.field(slope, raw_value='约 10 米',
-                            supersedes_record_id=old['record']['record_id'], record_revision=2))
+                            record_id=old['record']['record_id'], record_revision=2))
         self.assertEqual(restored['record']['revision'], 3)
         self.assertEqual(attrs.adopted_evidence(self.paths, slope)[0]['attribute_revision'], 3)
 
@@ -124,11 +124,11 @@ class SlopeAttributeTests(unittest.TestCase):
         slope = self.create()
         first = attrs.save_adopted(self.paths, self.field(slope))
         rid = first['record']['record_id']
-        attrs.save_adopted(self.paths, self.field(slope, supersedes_record_id=rid, record_revision=1, raw_value='11 米'))
+        attrs.save_adopted(self.paths, self.field(slope, record_id=rid, record_revision=1, raw_value='11 米'))
         # A browser may refresh the collection token while retaining its old
         # draft. The separately expected record revision must still be checked.
         with self.assertRaises(attrs.AttributeConflict):
-            attrs.save_adopted(self.paths, self.field(slope, supersedes_record_id=rid, record_revision=1, raw_value='12 米'))
+            attrs.save_adopted(self.paths, self.field(slope, record_id=rid, record_revision=1, raw_value='12 米'))
 
     def test_multiple_locations_and_dates_remain_separate_and_conflicts_are_explicit(self):
         slope = self.create()
@@ -242,12 +242,12 @@ class SlopeAttributeTests(unittest.TestCase):
         slope = self.create()
         old = attrs.save_adopted(self.paths, self.reference(slope))
         revised = seed_legacy_pending(self.paths, self.reference(slope, raw_value=['https://example.test/new'],
-            supersedes_record_id=old['record']['record_id'], record_revision=1))
+            record_id=old['record']['record_id'], record_revision=1))
         self.assertEqual(revised['record']['effective_record']['raw_value'], ['https://example.test/monitoring'])
         adopted = seed_legacy_review(self.paths, revised['record'], 'adopt')
         rejected = seed_legacy_review(self.paths, adopted['record'], 'reject')
         self.assertEqual(rejected['adopted_records'], [])
-        self.assertEqual(rejected['record']['history'][0]['raw_value'], ['https://example.test/monitoring'])
+        self.assertEqual(rejected['record']['changes'][0]['changes']['raw_value']['before'], ['https://example.test/monitoring'])
 
     def test_source_type_and_observation_date_cannot_be_fabricated(self):
         slope = self.create()
@@ -349,12 +349,12 @@ class SlopeAttributeTests(unittest.TestCase):
         route(h, endpoint, self.paths)
         self.assertEqual(h.status, 409)
         h.body = self.field(slope, operation='save_adopted', confirmed=True, actor='修订人',
-                            supersedes_record_id=first['record_id'], record_revision=1, raw_value=10)
+                            record_id=first['record_id'], record_revision=1, raw_value=10)
         route(h, endpoint, self.paths)
         self.assertEqual(h.status, 200)
         revised = h.result['record']
         self.assertEqual((revised['revision'], revised['effective_revision']), (2, 2))
-        self.assertEqual(revised['history'][0]['raw_value'], first['raw_value'])
+        self.assertEqual(revised['changes'][0]['changes']['raw_value']['before'], first['raw_value'])
         self.assertEqual(revised['source'], first['source'])
         self.assertEqual(revised['recorded_by'], '修订人')
         self.assertTrue(attrs.validate_frozen(self.paths, evidence))
@@ -406,11 +406,11 @@ class SlopeAttributeTests(unittest.TestCase):
             attrs.save_adopted(self.paths, {**body, 'item_key': '另一条'})
         del body['candidate_id']
         corrected = attrs.save_adopted(self.paths, {**body, 'raw_value': '约10米', 'unit': 'm',
-            'supersedes_record_id': adopted['record']['record_id'], 'record_revision': 1,
+            'record_id': adopted['record']['record_id'], 'record_revision': 1,
             'source': adopted['record']['source']})
         self.assertEqual(corrected['record']['candidate_reference'], candidate)
         self.assertEqual(corrected['record']['source'], adopted['record']['source'])
-        self.assertEqual(corrected['record']['history'][0]['raw_value'], 10)
+        self.assertEqual(corrected['record']['changes'][0]['changes']['raw_value']['before'], 10)
 
     def test_one_step_reference_does_not_promote_or_replace_pending_observations(self):
         catalog = dictionary()
@@ -463,7 +463,7 @@ class SlopeAttributeTests(unittest.TestCase):
         with self.assertRaises(attrs.AttributeConflict):
             attrs.handle_report(self.paths, {**action, 'slope_id': other, 'version': attrs.view(self.paths, other)['version']})
         correction = {**body, 'version': notes['version'], 'raw_value': '档案修正',
-                      'supersedes_record_id': report['record_id'], 'record_revision': 1}
+                      'record_id': report['record_id'], 'record_revision': 1}
         with self.assertRaises(attrs.AttributeConflict):
             attrs.save_adopted(self.paths, correction)
         result = attrs.handle_report(self.paths, action)

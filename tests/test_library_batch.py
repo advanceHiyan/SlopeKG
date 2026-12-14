@@ -55,6 +55,20 @@ class LibraryBatchTests(unittest.TestCase):
         self.snapshot = lib.ingest(self.paths, self.run)['snapshots'][0]['id']
         return batch.preview(self.paths, snapshot=self.snapshot)
 
+    def test_position_preview_explains_matches_conflicts_and_missing_sides(self):
+        self.prepare()
+        name = self.objects[0]['name']
+        for start, end, side in ((1000,1100,'右侧'),(1500,1600,'右侧'),(1000,1100,'')):
+            batch.identity.create(self.paths, dict(name=name, actor='核对人', reason='核对来源',
+                confirmed=True, distinct_confirmed=True, distinct_reason='独立测试档案',
+                attributes=dict(route_code='G101',start_station_m=start,end_station_m=end,side=side)))
+        first = next(row for row in batch.preview(self.paths, snapshot=self.snapshot)['rows'] if name in row['parts'])
+        statuses = {m['position_status']:m for m in first['matches']}
+        self.assertEqual(set(statuses), {'位置一致','有冲突','待核对'})
+        self.assertIn('桩号范围不重合', statuses['有冲突']['conflicts'])
+        self.assertIn('缺少可对照的左右侧', statuses['待核对']['reasons'])
+        self.assertFalse(first['slope_id'])
+
     def body(self, preview, edit=False):
         rows = []
         for row in preview['rows']:
@@ -74,7 +88,7 @@ class LibraryBatchTests(unittest.TestCase):
 
     def assert_not_written(self):
         with lib.database(self.paths) as db:
-            for table in ('slopes', 'slope_identity_events', 'history', 'attribute_versions', 'attribute_reviews'):
+            for table in ('slopes', 'slope_identity_events', 'history', 'attribute_records', 'attribute_reviews'):
                 self.assertEqual(db.execute(f'SELECT count(*) FROM {table}').fetchone()[0], 0, table)
             self.assertIsNone(db.execute('SELECT 1 FROM bindings WHERE slope_id IS NOT NULL OR revision != 0').fetchone())
             self.assertFalse(db.execute('PRAGMA foreign_key_check').fetchall())

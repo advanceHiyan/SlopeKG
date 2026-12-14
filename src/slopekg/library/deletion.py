@@ -167,6 +167,8 @@ def _tables(paths, include=None):
         if not file.is_file(): continue
         with closing(sqlite3.connect(file.resolve().as_uri()+'?mode=ro',uri=True)) as db:
             db.row_factory=sqlite3.Row
+            if relative == DBS[0] and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='attribute_versions'").fetchone():
+                raise ValueError('请先打开边坡资料库完成属性迁移，再管理记录')
             result[relative]={}
             for row in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"):
                 name=row[0]
@@ -288,9 +290,9 @@ def catalog(paths):
     items += [{'target':ref('slope',r['id']),'label':r['name'],'status':'边坡'} for r in lib.get('slopes',[])]
     with EvidenceChecks(paths) as checks:
         items += assessment_items(dbs, checks=checks)
-    for row in lib.get('attribute_versions',[]):
+    for row in lib.get('attribute_records',[]):
         if any(i['target']==ref('attribute',row['record_id']) for i in items):continue
-        items.append({'target':ref('attribute',row['record_id']),'label':_payload(row).get('label') or row['record_id'],'status':'属性记录', 'slope_id':row.get('slope_id','')})
+        items.append({'target':ref('attribute',row['record_id']),'label':_payload(row).get('field_label') or _payload(row).get('label') or row['record_id'],'status':'属性记录', 'slope_id':row.get('slope_id','')})
     names={}
     for tables in dbs.values():names.update(slope_names(tables))
     for record in _independent(paths):
@@ -325,6 +327,7 @@ def preview(paths, target):
     for tables in dbs.values():names.update(slope_names(tables))
     independent_records=[{**r,**independent_summary(r,names)} for r in _independent(paths)]
     independent_by_target={key(r['target']):r for r in independent_records}
+    attribute_refs = lib.get('attribute_records', []) + lib.get('attribute_changes', [])
     index=ReferenceIndex(); payload=index.payload; references=index.references
     evidence_tables=('source_record','evidence_context','fact_assertion','identity_binding')
     graphs={}
@@ -338,7 +341,7 @@ def preview(paths, target):
     def block(label, related=None):
         item={'label':label}
         if related:
-            slope_id = next((r.get('slope_id','') for r in lib.get('attribute_versions',[])
+            slope_id = next((r.get('slope_id','') for r in lib.get('attribute_records',[])
                              if related['kind']=='attribute' and r['record_id']==related['id']), '')
             item.update(target=related,url=target_url(related,slope_id))
             if related['kind']=='assessment':
@@ -405,12 +408,12 @@ def preview(paths, target):
                 plan['effects'].append('一并删除识别草稿：'+name)
             ids={snap['id'], *bindings, *(r['id'] for r in records)}
             dependent_assessments(ids)
-            for row in lib.get('attribute_versions',[]):
+            for row in attribute_refs:
                 if references(payload(row),ids):block('有属性记录使用这份资料，请先处理',ref('attribute',row['record_id']))
             for item in independent_records:
                 if references(item['data'],ids):block('有其他记录使用这份资料：'+item['label'],item['target'])
         dependent_assessments(task_ids)
-        for row in lib.get('attribute_versions',[]):
+        for row in attribute_refs:
             if references(payload(row),task_ids):block('先处理引用任务的属性',ref('attribute',row['record_id']))
         plan['files'] += task['roots']
         plan['owned_roots'] = [root for root in task['roots'] if Path(root).name==target['id'] and Path(root).parent.name=='runs']
@@ -447,7 +450,7 @@ def preview(paths, target):
             if row['id'] in slope_ids:plan['effects'].append('解除这份资料与边坡“'+row['name']+'”的关联；边坡主档保留')
         plan['effects'].append('删除这份资料中保存的识别内容；来源任务保留')
         dependent_assessments(ids)
-        for row in lib.get('attribute_versions',[]):
+        for row in attribute_refs:
             if references(payload(row),ids):block('先处理引用该资料的属性',ref('attribute',row['record_id']))
     elif target['kind'] in {'slope','slope_batch'}:
         slopes=[r for r in lib.get('slopes',[]) if r['id'] in selected_ids]
@@ -466,9 +469,9 @@ def preview(paths, target):
         ids=selected_ids
         bindings={r['id'] for r in lib.get('bindings',[]) if r.get('slope_id') in ids}
         dependent_assessments(ids|bindings)
-        attributes={r['record_id'] for r in lib.get('attribute_versions',[]) if r['slope_id'] in ids}
+        attributes={r['record_id'] for r in lib.get('attribute_records',[]) if r['slope_id'] in ids}
         dependent_assessments(attributes)
-        for row in lib.get('attribute_versions',[]):
+        for row in attribute_refs:
             if row['slope_id'] not in ids and references(payload(row),bindings):
                 block('其他边坡的属性使用了这份关联资料，请先处理',ref('attribute',row['record_id']))
         for item in independent_records:
@@ -485,7 +488,7 @@ def preview(paths, target):
                     remove(database,'slope_source_event',row)
             for row in tables.get('slope_dossier',[]):
                 if row['id'] in ids:remove(database,'slope_dossier',row)
-        for table in ('attribute_reviews','attribute_versions','slope_identity_events','slope_identity_keys','slope_identity_profiles','slopes'):
+        for table in ('attribute_changes','attribute_reviews','attribute_records','slope_identity_events','slope_identity_keys','slope_identity_profiles','slopes'):
             for row in lib.get(table,[]):
                 if row.get('slope_id') in ids or table=='slopes' and row['id'] in ids or table=='attribute_reviews' and row['record_id'] in attributes:library_row(table,row)
         for row in lib.get('bindings',[]):
@@ -502,12 +505,15 @@ def preview(paths, target):
                 for i in ids:data.pop(i,None)
                 plan['rewrites'].append({'path':str(file),'value':value})
     elif target['kind']=='attribute':
-        versions=[r for r in lib.get('attribute_versions',[]) if r['record_id']==target['id']]
-        if not versions:raise KeyError('属性记录不存在')
+        if not any(r['record_id']==target['id'] for r in lib.get('attribute_records',[])):
+            raise KeyError('属性记录不存在')
         dependent_assessments({target['id']})
-        for table in ('attribute_reviews','attribute_versions'):
+        for table in ('attribute_changes','attribute_reviews','attribute_records'):
             for row in lib.get(table,[]):
                 if row['record_id']==target['id']:library_row(table,row)
+        count = sum(r['record_id'] == target['id'] for r in lib.get('attribute_changes', []))
+        if count:
+            plan['effects'].append(f'同时删除这项属性的 {count} 条修改记录')
     elif target['kind']=='assessment':
         database,sep,table=target['route'].partition('|')
         if database not in DBS[1:] or table not in {'assessment_case','hybrid_case'}:raise ValueError('无效评估来源')
@@ -517,6 +523,8 @@ def preview(paths, target):
             if key(target) not in read_json(paths.output_dir/'maintenance/deleted.json',{}):raise KeyError('评估不存在')
             cases=[{'record_id':target['id'],'payload':'{}'}]
         plan['label']=assessment_label(payload(cases[0]),slope_names(lib))
+        if payload(cases[0]).get('test_run'):
+            plan['label']='测试评估 · '+plan['label']
         dependent_assessments({target['id']},target)
         ids={target['id']}
         # Expand owned result/review/derivation rows, then collect unshared evidence.
@@ -669,7 +677,7 @@ def _finish(paths, file, operation):
                 db.execute('PRAGMA secure_delete=ON')
                 for row in releases:
                     db.execute('UPDATE bindings SET slope_id=NULL,revision=? WHERE id=?',(row['revision'],row['id']))
-                order=['attribute_reviews','attribute_versions','records','history','bindings','snapshots','intakes','sources','slope_identity_events','slope_identity_keys','slope_identity_profiles','slopes','slope_source_event','slope_dossier']
+                order=['attribute_changes','attribute_reviews','attribute_records','records','history','bindings','snapshots','intakes','sources','slope_identity_events','slope_identity_keys','slope_identity_profiles','slopes','slope_source_event','slope_dossier']
                 for row in sorted(changes,key=lambda r:order.index(r['table']) if r['table'] in order else -1):
                     where=' AND '.join('"'+k+'"=?' for k in row['where'])
                     db.execute('DELETE FROM "'+row['table']+'" WHERE '+where,tuple(row['where'].values()))

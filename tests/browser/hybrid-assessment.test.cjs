@@ -103,6 +103,38 @@ function fillScope(ui) {
   ui.set('#haCreateForm [name=actor]', '模拟核对员'); ui.set('#haCreateForm [name=reason]', '核对边坡对象与原页时段'); ui.set('#haCreateForm [name=reviewed]', true);
 }
 
+for (const precision of ['month','unknown']) test('保留评价时间精度与测试标记 '+precision, async t => {
+  const ui = setup(t, 'slope-assessment.html', '?slope_id=s1', req => {
+    if(req.operation==='hybrid-create')return caseData();
+  });
+  await waitFor(() => ui.find('#haCreateForm'));
+  ui.set('[name=haEvidence][value=e1]',true);ui.set('[name=haRule][value=r1]',true);
+  fillScope(ui);ui.set('[name=periodPrecision]',precision);
+  assert.equal(ui.find('[name=reviewed]').checked,false);
+  if(precision==='month'){
+    ui.set('[name=start]','2021-05'); ui.set('[name=end]','2021-09');
+  }else assert.equal(ui.find('[name=start]').disabled,true);
+  ui.set('[name=testRun]',true); ui.set('[name=reviewed]',true);ui.click('[data-action=create-only]');
+  await waitFor(()=>ui.find('#haCase h2') && !ui.find('#haSlope').disabled);
+  const body=ui.requests.find(r=>r.operation==='hybrid-create').body;
+  assert.equal(body.test_run,true);
+  assert.deepEqual(body.time,precision==='month'?{precision,start:'2021-05',end:'2021-09'}:{precision});
+});
+
+test('最近一次日常评估跳过测试记录，可主动查看测试记录',async t=>{
+  const ui=setup(t,'slope-assessment.html','?slope_id=s1&history=latest',req=>{
+    if(req.operation==='hybrid-history')return {cases:[{case_id:'trial',test_run:true},{case_id:'c1'}]};
+  });
+  await waitFor(()=>ui.find('#haHistorySelect')?.value==='c1');
+  assert.equal(ui.find('#haHistorySelect option[value=trial]'),null);
+  ui.set('#haTestHistory',true);
+  assert.match(ui.find('#haHistorySelect option[value=trial]').textContent,/测试评估/);
+  ui.document.dispatchEvent(new ui.window.CustomEvent('record-deleted', {detail:{kind:'assessment',id:'trial'},cancelable:true}));
+  assert.equal(ui.find('#haHistorySelect option[value=trial]'),null);
+  assert.equal(ui.find('#haTestHistory'),null);
+  assert.equal(ui.find('#haHistorySelect').value,'c1');
+});
+
 for (const wrong of ['offline','wrong-id','wrong-slope']) test('切换历史失败回到原记录，选空回本坡草稿 ' + wrong, async t => {
   const ui = setup(t, 'slope-assessment.html', '?slope_id=s1&history=latest', req => {
     if (req.operation === 'hybrid-history') return {cases:[{case_id:'c1'}, {case_id:'c2'}]};

@@ -28,6 +28,7 @@ tmp*/
 # Generated datasets and deliverables stay local; regenerate from source inputs.
 /output/
 /outputs/
+/backups/
 # Project schedules and private communication must not be published.
 /data/**/*.xlsx
 /data/**/*.xls

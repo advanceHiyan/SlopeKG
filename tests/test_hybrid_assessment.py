@@ -50,6 +50,39 @@ class HybridLifecycleTests(unittest.TestCase):
     def create(self):
         return self.api.create(deepcopy(self.body))['case']
 
+    def test_month_window_never_overwrites_observation_or_report_and_test_mark_persists(self):
+        self.body.update(time={'precision': 'month', 'start': '2020-01', 'end': '2020-02'}, test_run=True)
+        case = self.create()
+        self.assertEqual(case['packet']['scope']['time']['end'], '2020-02')
+        evidence = case['packet']['evidence'][0]['fact_scope']
+        self.assertEqual(evidence['observation_time']['precision'], 'unknown')
+        self.assertEqual(evidence['report_time']['precision'], 'unknown')
+        self.assertTrue(self.api.history(self.slope['id'])[0]['test_run'])
+        self.body.update(previous_case_id=case['case_id'], test_run=False, time={'precision': 'unknown'})
+        revised = self.create()
+        self.assertIsNone(revised['packet']['scope']['time']['start'])
+        self.assertTrue(revised['test_run'])
+        for period in ({'precision':'unknown','start':'2020-01-01'},
+                       {'precision':'month','start':'2020-02','end':'2020-01'},
+                       {'precision':'month','start':'2020-13','end':'2020-13'}):
+            with self.assertRaises(ValueError):
+                self.api.create({**self.body, 'time':period})
+        with self.assertRaises(ValueError):
+            self.api.create({**self.body, 'test_run':'false'})
+
+    def test_month_overlap_includes_leap_day_but_not_next_month(self):
+        from slopekg.assessment.evidence_contract import check_reference_scope, normalize_fact_scope
+        self.body.update(time={'precision':'month','start':'2020-02','end':'2020-02'})
+        annotation = {'fact_scope': normalize_fact_scope(
+            {'observation_time': {'precision':'day','start':'2020-02-29'}}, object_id=self.slope['id']),'confirmed':True}
+        self.body['evidence_annotations'] = {self.body['evidence_ids'][0]:annotation}
+        packet = self.create()['packet']
+        check_reference_scope(packet['evidence'][0], packet)
+        annotation['fact_scope']['observation_time'].update(start='2020-03-01',end='2020-03-01')
+        packet = self.create()['packet']
+        with self.assertRaisesRegex(ValueError,'不相交'):
+            check_reference_scope(packet['evidence'][0], packet)
+
     def test_unknown_scenario_saved_but_run_requires_review(self):
         self.body['scenario'] = 'unknown'
         case = self.create()
@@ -294,7 +327,7 @@ class HybridLifecycleTests(unittest.TestCase):
         correction = {
             'slope_id': self.slope['id'], 'version': adopted['version'],
             'field_code': 'cracks.exists', 'raw_value': False, 'actor': 'recorder', 'reason': 'checked correction',
-            'supersedes_record_id': adopted['record']['record_id'],
+            'record_id': adopted['record']['record_id'],
             'record_revision': adopted['record']['revision'],
             'source': {'kind': 'field_observation', 'observer': 'observer', 'observed_at': '2020-01-01',
                        'original_description': '更正记录：后缘未见裂缝'}, 'fact_scope': deepcopy(frozen['fact_scope'])}

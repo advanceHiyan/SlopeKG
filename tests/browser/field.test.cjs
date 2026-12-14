@@ -51,16 +51,18 @@ test('outdated assessments, follow-ups, failed runs and reviews remain distinct'
   assert.match(reviewState({...data,stale_reasons:['规则变化']}),/重新核对/);
 });
 
-async function page(t, query, request, cases=[]) {
+async function page(t, query, request, cases=[], options={}) {
   const dom = new JSDOM(read('field.html'),{url:'http://slopekg.test/web/field.html'+query,runScripts:'outside-only'});
   t.after(()=>dom.window.close());
   const w=dom.window;
+  options.prepare?.(w);
   w.HTMLElement.prototype.scrollIntoView=()=>{};
   w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
   w.HTMLDialogElement.prototype.close=function(){this.open=false;};
+  w.eval(read('navigation.js'));
   w.eval(read('api.js'));
   w.SlopeKGApi.requestJson=async (u, opts) => {
-    if (u==='/api/slope-library') return {slopes:[slope,{id:'s2',name:'未确认',identity_status:'pending'}]};
+    if (u==='/api/slope-library') return {slopes:options.slopes || [slope,{id:'s2',name:'未确认',identity_status:'pending'}]};
     if (u.includes('hybrid-history')) return {cases};
     return request(u,opts);
   };
@@ -68,6 +70,18 @@ async function page(t, query, request, cases=[]) {
   await tick();
   return id=>w.document.getElementById(id);
 }
+
+test('field header keeps feedback and settings available outside the professional workspace',async t=>{
+  const $=await page(t,'?q=G209');
+  const menu=$('tools'), header=menu.closest('.mast');
+  assert.equal(menu.open,false);
+  assert.equal(menu.querySelector('summary').getAttribute('aria-label'),'专业工作台');
+  assert.equal(menu.querySelector('nav > a').getAttribute('href'),'./pdf-ingestion.html');
+  assert.equal(header.ownerDocument.querySelector('.app-header, .app-nav, .app-context'),null);
+  assert.equal(menu.querySelector('a[href*="settings.html"],.app-feedback'),null);
+  assert.equal(header.querySelector('.app-tools .app-feedback[aria-label="提反馈"]').textContent,'反馈');
+  assert.ok(header.querySelector('.app-tools .app-settings[aria-label="设置"][title="设置"][href="./settings.html"] svg[aria-hidden=true]'));
+});
 
 test('home lists only confirmed slopes, preserves the query and refuses stale deep links',async t=>{
   const $=await page(t,'?q=G209');
@@ -136,6 +150,21 @@ test('field review links resume the last case for this slope and ignore a mismat
       assert.match($('reviewState').textContent,/试算结果/);
       assert.match($('toReview').textContent,/最近一次/);
     } else assert.match($('reviewState').textContent,/读不到/);
+  }
+});
+test('the field review ignores test runs and machine-only cases even when they are the most recent',async t=>{
+  const trials=[{case_id:'experimental',test_run:true},{case_id:'debug',test_only:true}];
+  for (const cases of [trials,[...trials,{case_id:'business'}]]) {
+    const ids=[];
+    const $=await page(t,'?slope_id=s1',url=>{
+      if(url.includes('hybrid-case')){
+        ids.push(new URL(url,'http://slopekg.test').searchParams.get('case_id'));
+        return {case:{case_id:'business',slope_id:'s1'},results:[{status:'calculated'}]};
+      }
+      return {slope_id:'s1',identity_revision:2,version:'1',records:[],evidence:[]};
+    },cases);
+    assert.deepEqual(ids,cases===trials ? [] : ['business']);
+    assert.match($('reviewState').textContent,cases===trials ? /暂无/ : /试算结果/);
   }
 });
 
@@ -221,4 +250,183 @@ test('a failed conflict refresh retries only reads in place and keeps the same d
   $('report').click();
   assert.equal($('entry').elements.description.value,'路面有小石块');
   assert.equal(writes,1);
+});
+
+async function draftPage(t,{id='s1',revision=2,version='v',session,local,records=[],blocked=false,fail=false}={}){
+  const writes=[];
+  let w;
+  const $=await page(t,'?slope_id='+id,async(url,options)=>{
+    if(options){
+      writes.push(options.body);
+      if(fail)throw Error('unknown receipt');
+    }
+    return {slope_id:id,identity_revision:revision,records,version,evidence:[]};
+  },[],{slopes:[{...slope,id,identity:{...slope.identity,revision}}],prepare(win){
+    w=win;
+    Object.defineProperty(w,'crypto',{value:require('node:crypto').webcrypto});
+    Object.assign(w,{TextEncoder,TextDecoder});
+    if(blocked)for(const key of ['sessionStorage','localStorage']){
+      Object.defineProperty(w,key,{get(){throw Error('blocked');}});
+    }
+    if(session)Object.defineProperty(w,'sessionStorage',{value:session});
+    if(local)Object.defineProperty(w,'localStorage',{value:local});
+  }});
+  $('report').click();
+  const fields=$('entry').elements;
+  function type(name,value){
+    const el=fields[name];el.value=value;
+    for(const event of ['input','change'])el.dispatchEvent(new w.Event(event,{bubbles:true}));
+  }
+  function fill(){
+    type('part','坡脚');type('description','模拟碎石 <img>');type('observed_at','2025-01-10');
+  }
+  const protect=async(action='protectDraft',secret='test-key-1234')=>{
+    $('draftOptions').open=true;
+    $('draftSecret').value=secret;
+    await $(action).onclick();
+  };
+  return {w,$,type,fields,fill,protect,writes};
+}
+const privateKeys=storage=>Object.keys(storage).filter(k=>k.startsWith('slopekg.field.private.'));
+const tabKeys=storage=>Object.keys(storage).filter(k=>k.startsWith('slopekg.field.tab.'));
+async function settled(condition){
+  for(let i=0;i<250;i++){
+    if(condition())return;
+    await new Promise(resolve=>setTimeout(resolve,10));
+  }
+  assert.fail('draft state did not settle');
+}
+
+test('refresh offers a tab draft only after entering the same observer for the same slope',async t=>{
+  const a=await draftPage(t);
+  a.type('observer','核对甲');a.fill();
+  a.$('phenomena').querySelector('button').click();
+  const session=a.w.sessionStorage,local=a.w.localStorage;
+  assert.equal(tabKeys(session).length,1);assert.equal(local.length,0);
+  a.w.dispatchEvent(new a.w.Event('pagehide'));
+  assert.equal(a.fields.observer.value,'');assert.equal(a.fields.description.value,'');
+  for(const other of [{id:'s2',session},{session:undefined}]){
+    const page=await draftPage(t,{...other,local});
+    page.type('observer','核对甲');
+    assert.equal(page.$('restoreDraft').hidden,true);
+  }
+  const b=await draftPage(t,{session,local});
+  assert.equal(b.fields.observer.value,'');
+  b.type('observer','核对乙');assert.equal(b.$('restoreDraft').hidden,true);
+  b.type('observer','核对甲');assert.equal(b.$('restoreDraft').hidden,false);
+  assert.equal(b.fields.description.value,'');assert.equal(b.writes.length,0);
+  b.$('restoreDraft').click();
+  assert.equal(b.fields.part.value,'坡脚');
+  assert.equal(b.fields.description.value,'模拟碎石 <img>，路上有落石');
+  assert.equal(b.fields.observed_at.value,'2025-01-10');
+  assert.equal(b.fields.observer.readOnly,true);
+  assert.equal(b.$('entry').querySelector('img'),null);
+  b.$('discardDraft').click();b.$('keepDraft').click();assert.equal(tabKeys(session).length,1);
+  b.$('discardDraft').click();b.$('discardDraft').click();
+  assert.equal(tabKeys(session).length,0);assert.equal(b.fields.description.value,'');
+  assert.equal(b.writes.length,0);
+});
+
+test('unclaimed drafts cannot be overwritten or silently posted and public feedback never gets a slope ID',async t=>{
+  const a=await draftPage(t);a.type('observer','甲');a.fill();
+  const session=a.w.sessionStorage,original=session.getItem(tabKeys(session)[0]);
+  const b=await draftPage(t,{session});
+  b.type('observer','甲');b.type('description','另一记录');b.type('part','坡顶');
+  b.$('save').click();await tick();
+  assert.equal(b.writes.length,0);assert.equal(session.getItem(tabKeys(session)[0]),original);
+  const link=b.w.document.querySelector('.mast .app-tools .app-feedback');
+  assert.equal(link.protocol,'https:');
+  assert.equal(link.search+link.hash,'');
+  assert.match(link.title,/飞书/);
+  assert.equal(link.target,'_blank');assert.equal(link.rel,'noopener noreferrer');
+});
+
+test('changed position is copy-only, changed versions require review and success clears the submitted draft',async t=>{
+  const a=await draftPage(t);a.type('observer','甲');a.fill();
+  const session=a.w.sessionStorage;
+  const moved=await draftPage(t,{session,revision:3});
+  moved.type('observer','甲');moved.$('restoreDraft').click();
+  assert.match(moved.$('draftStatus').textContent,/位置已变更/);
+  assert.equal(moved.$('save').disabled,true);
+  moved.$('save').click();assert.equal(moved.writes.length,0);
+  const updated=await draftPage(t,{session,version:'v2'});
+  updated.type('observer','甲');updated.$('restoreDraft').click();
+  assert.equal(updated.$('draftCheck').hidden,false);
+  updated.$('save').click();await tick();assert.equal(updated.writes.length,0);
+  updated.$('draftChecked').click();updated.$('save').click();await tick();
+  assert.equal(updated.writes.length,1);assert.equal(updated.writes[0].version,'v2');
+  assert.equal(tabKeys(session).length,0);
+});
+
+test('unknown receipts survive refresh and require a new review, without automatic resubmission',async t=>{
+  const a=await draftPage(t,{fail:true});a.type('observer','甲');a.fill();
+  a.$('save').click();await tick();
+  assert.equal(a.writes.length,1);
+  const b=await draftPage(t,{session:a.w.sessionStorage});
+  b.type('observer','甲');b.$('restoreDraft').click();
+  assert.equal(b.$('draftCheck').hidden,false);
+  b.$('save').click();await tick();assert.equal(b.writes.length,0);
+  assert.equal(b.$('draftChecked').checked,false);
+});
+
+test('blocked storage leaves ordinary reporting available and signals failed auto-save',async t=>{
+  const a=await draftPage(t,{blocked:true});
+  a.type('observer','甲');a.fill();
+  assert.match(a.$('draftStatus').textContent,/未允许暂存/);
+  a.$('save').click();await tick();assert.equal(a.writes.length,1);
+});
+
+test('optional local encryption survives tab closure and binds to slope, name and secret',async t=>{
+  const a=await draftPage(t);a.type('observer','合成甲');a.fill();
+  const local=a.w.localStorage;
+  await a.protect();
+  assert.equal(tabKeys(a.w.sessionStorage).length,0);
+  assert.equal(privateKeys(local).length,1);
+  assert.equal(a.$('draftSecret').value,'');
+  a.type('description','更新中的现场值');a.type('description','末次现场值');
+  await settled(()=>a.$('draftStatus').textContent.includes('已加密暂存'));
+  assert.doesNotMatch(JSON.stringify(local),/合成甲|坡脚|现场值|2025-01-10|test-key-1234/);
+  a.$('observation').querySelector('[data-close]').click();
+  assert.equal(a.fields.description.value,'');assert.equal(a.fields.observer.value,'');
+  for(const [id,name,secret] of [['s2','合成甲'],['s1','合成乙'],['s1','合成甲','wrong-key']]){
+    const b=await draftPage(t,{id,local});
+    b.type('observer',name);await b.protect('unlockDraft',secret);
+    assert.match(b.$('draftStatus').textContent,/未找到匹配/);
+    assert.equal(b.fields.description.value,'');assert.equal(b.writes.length,0);
+  }
+  const b=await draftPage(t,{local});
+  b.type('observer','合成甲');await b.protect('unlockDraft');
+  assert.equal(b.fields.description.value,'末次现场值');
+  assert.equal(b.writes.length,0);
+  b.$('save').click();await settled(()=>!b.$('observation').open);
+  assert.equal(privateKeys(local).length,0);
+  assert.deepEqual({...b.writes[0]}, {observer:'合成甲',description:'末次现场值',observed_at:'2025-01-10',part:'坡脚',version:'v'});
+});
+
+test('parallel tabs cannot overwrite or delete an updated encrypted draft',async t=>{
+  const a=await draftPage(t);a.type('observer','合成甲');await a.protect();a.fill();
+  await settled(()=>a.$('draftStatus').textContent.includes('已加密暂存'));
+  const local=a.w.localStorage, b=await draftPage(t,{local});
+  b.type('observer','合成甲');await b.protect('unlockDraft');
+  b.type('part','坡顶');await settled(()=>b.$('draftStatus').textContent.includes('已加密暂存'));
+  const newer=local.getItem(privateKeys(local)[0]);
+  a.type('description','旧表修改');await settled(()=>a.$('save').disabled);
+  a.$('discardDraft').click();a.$('discardDraft').click();
+  assert.equal(local.getItem(privateKeys(local)[0]),newer);
+  b.$('discardDraft').click();b.$('discardDraft').click();
+  assert.equal(privateKeys(local).length,0);
+  assert.equal(a.writes.length+b.writes.length,0);
+});
+
+test('expiry cleanup only touches managed drafts',async t=>{
+  const a=await draftPage(t);a.type('observer','合成甲');a.fill();
+  const session=a.w.sessionStorage,local=a.w.localStorage;
+  session.setItem(tabKeys(session)[0],JSON.stringify({expires:0}));
+  local.setItem('slopekg.field.private.v1:old',JSON.stringify({expires:1}));
+  local.setItem('unrelated','keep');session.setItem('unrelated','keep');
+  const b=await draftPage(t,{session,local});
+  b.type('observer','合成甲');
+  assert.equal(b.$('restoreDraft').hidden,true);
+  assert.equal(privateKeys(local).length,0);assert.equal(tabKeys(session).length,0);
+  assert.equal(local.getItem('unrelated'),'keep');assert.equal(session.getItem('unrelated'),'keep');
 });

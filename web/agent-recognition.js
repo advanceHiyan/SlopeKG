@@ -89,6 +89,10 @@
     finally{librarySaving=false;libraryActions();}
   }
   function rich(text){return esc(text).replace(/^#{1,6} (.+)$/gm,'<h3>$1</h3>').replace(/\*\*([^*\n]+)\*\*/g,'<strong>$1</strong>').replace(/`([^`\n]+)`/g,'<code>$1</code>');}
+  // 后台忙时始终锁住提交，只有其他任务占用时才提示等待。
+  function waitingForOtherJob(){
+    return busy && (draft || !runId || blockingJob.run_id!==runId);
+  }
   function updateActions(){
     const blocked=busy||sending,hasModel=profiles.some(p=>p.id===$('model').value);
     $('run').disabled=blocked||!selected.size||!hasModel;
@@ -99,7 +103,8 @@
     document.querySelectorAll('[data-choose]').forEach(button=>button.disabled=blocked);
     let hint=$('composerBusy');
     if(!hint){hint=document.createElement('p');hint.id='composerBusy';hint.className='error-banner';hint.setAttribute('role','status');$('taskComposer').prepend(hint);}
-    hint.hidden=!busy;hint.innerHTML=busy?busyMessage():'';
+    const waiting=waitingForOtherJob();
+    hint.hidden=!waiting;hint.innerHTML=waiting?busyMessage():'';
     const running=active(current.processing_status)&&!draft;$('runningBar').hidden=!running;
     $('stop').disabled=sending||!!pendingStart||!runId||current.processing_status==='stopping';
   }
@@ -122,7 +127,12 @@
     const stage=stages[blockingJob.stage]||(blockingJob.status==='queued'?'等待执行':'处理中');
     return `正在等待后台任务「${esc(name)}」：${esc(stage)}。结束后即可继续本次操作。 <a href="${esc(url)}">查看占用任务</a>`;
   }
-  function welcome(){if(busy)return `<div class="welcome"><h2>正在等待后台任务</h2><p>${busyMessage()}</p><button class="primary" data-choose disabled>选择资料</button></div>`;if(selected.size)return `<div class="welcome"><div class="agent-avatar">▤</div><h2>已选 ${selected.size} 份资料</h2><p>填写识别要求，点击开始识别。</p><button class="primary" data-choose>核对资料与发送范围</button></div>`;return '<div class="welcome"><div class="agent-avatar">✦</div><h2>选择资料，开始识别</h2><p>上传或选择 PDF，再填写识别要求。</p><button class="primary" data-choose>选择资料</button></div>';}
+  function welcome(){
+    if(waitingForOtherJob())return `<div class="welcome"><h2>正在等待后台任务</h2><p>${busyMessage()}</p><button class="primary" data-choose disabled>选择资料</button></div>`;
+    if(busy)return `<p role="status">${esc(blockingJob.message||'正在准备所选资料…')}</p>`;
+    if(selected.size)return `<div class="welcome"><div class="agent-avatar">▤</div><h2>已选 ${selected.size} 份资料</h2><p>填写识别要求，点击开始识别。</p><button class="primary" data-choose>核对资料与发送范围</button></div>`;
+    return '<div class="welcome"><div class="agent-avatar">✦</div><h2>选择资料，开始识别</h2><p>上传或选择 PDF，再填写识别要求。</p><button class="primary" data-choose>选择资料</button></div>';
+  }
   function dossierLink() {
     if (!['completed', 'partial', 'failed', 'cancelled','interrupted'].includes(current.processing_status)) return '';
     const receipt=current.slope_library,entry=libraryEntry(receipt);
@@ -170,7 +180,7 @@
     return `<section class="assessment-handoff" data-task-recovery><h3>${failed?'识别未完成':'识别待处理'}</h3><p>${esc(reason)}</p>
       <p>${facts?`已保存 ${number(facts)} 条识别值，待人工核对。`:'本次保存了 0 条识别值，没有可核对的识别结果。'}</p>
       ${current.can_resume?recoveryAction():'<p>可新建识别任务，重新选择原资料。再次识别会调用模型。</p><button type="button" class="button secondary" data-new-task>新建识别任务</button>'}
-      ${busy?`<p>${busyMessage()}</p>`:''}
+      ${waitingForOtherJob()?`<p>${busyMessage()}</p>`:''}
       ${errors.length?`<details><summary>查看技术详情（${errors.length} 项）</summary><div>${errors.map(e=>`<p>${esc(e)}</p>`).join('')}</div></details>`:''}</section>`;
   }
   function errorLabel(error) {
@@ -347,9 +357,10 @@
     const [list,latest]=await Promise.all([getJson('/api/agent-recognition/runs').then(list=>{
       if(seq===revision){runs=list.runs||[];runsLoaded=true;history();}return list;
     }),getJson('/api/pipeline/jobs/latest')]);if(seq!==revision)return;
-    runs=list.runs||[];blockingJob=latest;busy=['running','queued'].includes(latest.status);updateActions();
+    runs=list.runs||[];blockingJob=latest;busy=['running','queued'].includes(latest.status);
     let job=latest;
     if(jobId&&latest.id!==jobId){
+      updateActions();
       try{job=await getJson('/api/pipeline/jobs/'+encodeURIComponent(jobId));}
       catch(e){
         if(seq!==revision)return;
@@ -369,6 +380,7 @@
       }
     }
     if(!draft&&!runId&&!pendingStart)runId=list.latest_id||'';
+    updateActions();
     if(!draft&&runId&&!pendingStart){if(job.run_id===runId&&!runs.some(r=>r.run_id===runId)){render();return;}const query=new URLSearchParams({run:runId,stage:tab==='calls'?'calls':resultStage,document:documentId,offset:String(offset),limit:'30'});const [data,trace]=await Promise.all([getJson('/api/agent-recognition?'+query),getJson('/api/agent-recognition/workspace?'+new URLSearchParams({run:runId,offset:String(traceOffset),limit:'40'}))]);if(seq!==revision)return;
       const conflicts = ownershipIds(trace.errors || []);
       if(tab === 'assessment' && conflicts.length) {

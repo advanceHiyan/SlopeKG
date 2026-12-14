@@ -34,6 +34,8 @@
     return names[v]+ (size == null ? '' : ' '+size);
   }
   function usable(x) { return x.row.selected && !x.blocked && !x.row.issues.length; }
+  const blockedSheet = () => !single && rows.length > 0 && rows.every(r=>r.issues.length);
+  const sourceLink = r => back + '&case=' + encodeURIComponent(r.id);
   const changed = x => x.edit !== str(x.value) || x.editUnit !== (x.unit || '');
   const marked = x => usable(x) && x.selected && (!x.record_id || changed(x));
   const chosen = () => values.filter(marked);
@@ -84,6 +86,13 @@
     $('loading').hidden = true;
     $('workspace').hidden = false;
     render(single ? (args.get('view')==='add' ? values.some(x=>x.type==='values')?'values':'raw' : defaultItems(values)) : 'locations');
+    const current = !single && rows.find(r=>r.id===args.get('case'));
+    if (current) {
+      $('return').href = sourceLink(current);
+      const line = $('grid').querySelector('[data-row="'+current.i+'"]');
+      line?.setAttribute('aria-current','true');
+      line?.scrollIntoView?.({block:'center'});
+    }
   }
   function update() {
     const n = rows.filter(r=>r.selected && !r.slope_id).length, a = chosen(), changes=a.filter(x=>x.record_id).length;
@@ -91,9 +100,17 @@
     $('counts').textContent = '新建 '+n+' 处 · 采用 '+(a.length-changes+extra)+' 项 · 修改 '+changes+' 项';
     $('next').disabled = busy || (view==='summary' && (!checked || !(n+a.length+extra)));
     $('prev').hidden = view === 'locations' || (single && view!=='summary');
-    $('next').textContent = view === 'summary' ? '确认保存' : view==='locations' ?
+    $('next').textContent = view === 'summary' ? (n && !a.length && !extra ? '只建档并关联原文' : '确认保存') : view==='locations' ?
       (archived() ? nextTable[defaultItems(values)] : '一起核对属性 →') : '查看确认清单 →';
     if ($('chosenCount')) $('chosenCount').textContent = '已选 '+visible().filter(x=>view==='raw'?rawSelected(x):x.selected && usable(x)).length+' 项';
+    if (blockedSheet()) {
+      $('counts').textContent = rows.length+' 处工点均需先核对，当前只能查看原文。';
+      $('next').disabled = busy;
+      $('next').textContent = '去核对工点归属 →';
+    } else if (view==='locations' && !rows.some(r=>r.selected)) {
+      $('next').disabled = true;
+      $('counts').textContent = '请先选择可处理的工点。';
+    }
   }
   function resetCheck() { checked=false; $('notice').textContent=''; }
   function problem(message) { $('notice').textContent=message; }
@@ -104,7 +121,11 @@
     const partCheck = r.special ? '<label class="special"><input type="checkbox" data-part '+(r.confirmed?'checked':'')+'>'+ (r.parts.length>1 ?
       '已确认这些部位属于同一处，合为一档' : '已确认以上附属对象属于本坡')+'</label>' : '';
     const review = !r.slope_id && scope.snapshot_id ?
-      '<a href="'+h(back+'&case='+encodeURIComponent(r.id))+'">核对已有档案 →</a>' : '';
+      '<a href="'+h(sourceLink(r))+'">核对已有档案 →</a>' : '';
+    const matches = (r.matches || []).map(m=>
+      '<details><summary><strong>'+h(m.position_status)+'</strong> · '+h(m.name)+'</summary>'+
+      (m.conflicts.length?'<div class="warn">'+h(m.conflicts.join('，'))+'</div>':'')+
+      '<small>'+h(m.reasons.join('，'))+'</small></details>').join('');
     const notes = r.issues.length ? '<div class="warn">'+h(r.issues.join('，'))+'</div>' :
       r.slope_id ? '<a href="./slope-library.html?slope_id='+encodeURIComponent(r.slope_id)+'">单独修改 ↗</a>' :
       (!r.side ? '<span class="warn">侧别不明可留空</span>':'');
@@ -113,10 +134,10 @@
       (r.extra.length?'<div>同时关联 '+r.extra.map(h).join('、')+'</div>':'')+partCheck+
       '<div class="source-parts">'+(r.slope_id?'<span>已建档 · '+(saved?'已采用 '+saved+' 项':'仅关联原文')+'</span>':'')+
       review+
-      '<button class="page" data-attrs="'+id+'">'+(saved?'修改属性':r.slope_id?'查看资料':'核对属性')+' ↗</button>'+
-      '<details><summary>'+r.source_labels.length+' 个对象</summary>'+r.source_labels.map(h).join('<br>')+'</details></div></td>'+
+      '<button class="page" data-attrs="'+id+'">'+(r.issues.length?'查看原文':saved?'修改属性':r.slope_id?'查看资料':'核对属性')+' ↗</button>'+
+      '<details><summary>'+r.source_labels.length+' 个对象</summary>'+r.source_labels.map(h).join('<br>')+'</details></div>'+matches+'</td>'+
       '<td>'+edit('route','路线')+'</td><td>'+edit('start','起点')+'</td><td>'+edit('end','终点')+'</td><td><select aria-label="侧别 '+(id+1)+'" data-loc="side" '+disabled+'>'+
-      ['','左侧','右侧'].map(s=>'<option value="'+s+'" '+(s===r.side?'selected':'')+'>'+(s||'未注明')+'</option>').join('')+'</select></td>'+
+      ['','左侧','右侧'].map(s=>'<option value="'+s+'" '+(s===r.side?'selected':'')+'>'+(s||(r.side_conflict?'原文矛盾':'未注明'))+'</option>').join('')+'</select></td>'+
       '<td>'+notes+'<div>'+pageButton(r,'',id,'-')+'</div>'+
       (!disabled?'<details><summary>自定档名</summary>'+edit('customName','自定档名')+'</details>':'')+'</td></tr>';
   }
@@ -124,6 +145,7 @@
     $('tools').innerHTML = '<div class="toolrow"><h2>'+rows.length+' 处工点</h2><button class="light" data-all-rows="yes">选择全部可用工点</button><button class="light" data-all-rows="no">清空选择</button>'+
       (rows.some(r=>!r.slope_id)?'<input id="routeAll" aria-label="统一路线编号" placeholder="统一路线编号"><button class="light" id="applyRoute">填入所选新档</button>':'')+
       '<span>保留已有档案，只提交新档及选定属性。</span></div>';
+    if (blockedSheet()) $('tools').innerHTML='<div class="toolrow"><h2>'+rows.length+' 处工点待核对</h2><span>暂时不能批量入库。请按下表提示逐处核对归属，避免重复建档。</span></div>';
     $('grid').innerHTML = '<table class="locations"><thead><tr><th>选择</th><th>原文名称与部位</th><th>路线</th><th>起点</th><th>终点</th><th>侧别</th><th>出处与操作</th></tr></thead><tbody>'+
       rows.map(locationRow).join('')+'</tbody></table>';
   }
@@ -141,12 +163,14 @@
       '</td><td><strong>'+h(place(x.row))+'</strong><small>'+h(x.object)+'</small></td><td>'+itemName+
       (x.original!==x.label ? '<small>档案字段 · '+h(x.label)+'</small>' : '')+(x.scope?'<small>'+h(x.scope)+'</small>':'')+
       (x.part_note?'<small>补充部位 · '+h(x.part_note)+'</small>':'')+
-      '</td><td>'+(disabled ? h(str(x.value))+' '+h(x.unit)+'<small>'+h(x.blocked||'未选该工点')+'</small>' :
+      '</td><td>'+(disabled ? h(str(x.value))+' '+h(x.unit)+'<small>'+h(x.row.issues.join('，')||x.blocked||'未选该工点')+'</small>' :
       '<div class="edit-cell"><input aria-label="属性值 '+(j+1)+'" data-edit="edit" value="'+h(x.edit)+'"><input aria-label="单位 '+(j+1)+'" placeholder="单位" data-edit="editUnit" value="'+h(x.editUnit)+'"></div>'+
       '<small>原值 '+h(str(x.value))+' '+h(x.unit)+'</small>')+'</td><td>'+ref+'<div>'+pageButton(x,'',x.row.i,j)+'</div></td></tr>';
   }
   function table() {
     const items=visible();
+    const available=items.some(x=>view==='raw' ? x.row.selected && x.can_classify : usable(x));
+    for (const el of $('tools').querySelectorAll('[data-select],#unified,#applyValue,#classifyField,#classify')) el.disabled=!available;
     $('grid').innerHTML=items.length?'<table class="attrs"><thead><tr><th>选择</th><th>工点与对象</th><th>属性与部位</th><th>值与单位</th><th>原文依据</th></tr></thead><tbody>'+
       items.map(itemRow).join('')+'</tbody></table>':'<p class="empty">当前范围没有这类内容。可切换分类或清空筛选。</p>';
     update();
@@ -190,11 +214,12 @@
   }
   function summary() {
     const chosen=selectedRows();
-    $('tools').innerHTML='<h2>提交前再看一遍</h2><p>一次保存下列位置及选定的属性。原文完整保留，不自动生成风险等级。</p>';
+    const empty=chosen.filter(r=>!r.slope_id&&!r.items.some(marked)&&!sharedFor(r).length).length;
+    $('tools').innerHTML='<h2>提交前再看一遍</h2><p>一次保存下列位置及选定的属性。原文完整保留，不自动生成风险等级。</p>'+(empty?'<p class="warn">'+empty+' 处未选属性，只建档并关联原文。可返回核对属性后勾选。</p>':'');
     $('grid').innerHTML=(chosen.length ? chosen.map(r=>{
       const selected=r.items.filter(marked), common=sharedFor(r);
       return '<div class="review"><strong>'+h(r.customName || autoName(r))+'</strong> · '+(r.slope_id?'已有档案':'新建')+
-        ' · '+(selected.length+common.length)+' 项属性'+ (r.special && !r.confirmed?'<span class="warn"> 请先确认部位归属</span>':'')+
+        ' · '+(selected.length+common.length)+' 项属性'+(!r.slope_id&&!selected.length&&!common.length?' · 仅关联原文':'')+ (r.special && !r.confirmed?'<span class="warn"> 请先确认部位归属</span>':'')+
         '<div>'+common.map(x=>'<span class="tag">'+h(x.label)+' '+h(x.raw_value)+' · 第 '+h(x.physical_page)+' 页</span>').join('')+
         selected.map(x=>'<span class="tag">'+h(x.classified?x.label:x.original||x.label)+' '+h([x.scope,x.part_note].filter(Boolean).join(' · '))+' '+(changed(x)?h(str(x.value))+h(x.unit)+' → ':'')+h(x.edit)+h(x.editUnit)+'</span>').join('')+'</div></div>';
     }).join(''):'<p class="empty">未选择新档或属性，请回到上一步进行选择。</p>')+
@@ -209,6 +234,7 @@
     if(next==='summary' && view!=='summary')previousView=view;
     view=next;term='';field='';group=index;resetCheck();
     for(const b of $('tabs').children) {
+      b.disabled = blockedSheet() && ['shared','summary'].includes(b.dataset.view);
       b.hidden=(single && b.dataset.view==='locations') || (b.dataset.view==='shared'&&!shared.length) ||
         (b.dataset.view==='adopted'&&!values.some(x=>x.record_id));
       b.textContent=pick(b.dataset.view);
@@ -310,6 +336,7 @@
     }
     if('clear' in d)return render(view);
     if(b.id==='next'){
+      if(blockedSheet())return location.assign(sourceLink(rows.find(r=>String(r.i)===group)||rows.find(r=>r.id===args.get('case'))||rows[0]));
       if(view==='summary')return save();
       return render(view==='locations'?(archived()?defaultItems(values):'values'):'summary');
     }

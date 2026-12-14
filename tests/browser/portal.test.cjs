@@ -12,7 +12,7 @@ async function portalPage(t, payloads) {
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   t.after(async () => { await page.close(); assert.deepEqual(errors, []); });
-  await page.route('**/*', async route => {
+  await page.context().route('**/*', async route => {
     const pathname = new URL(route.request().url()).pathname;
     const payload = payloads[pathname];
     if (payload) return route.fulfill({ json: typeof payload === 'function' ? payload(route.request()) : payload });
@@ -26,7 +26,7 @@ async function portalPage(t, payloads) {
   return page;
 }
 
-test('dossier shows data coverage and refreshes after manual entry', async t => {
+test('legacy dossier shows historic coverage and opens this slope in the current attribute editor', async t => {
   const slope = { id: 's1', label: 'G344 梅子沟', props: { slope_id: 'G344-1' } };
   const fields = [
     { code: 'start_coordinate', label_zh: '起点坐标', status: 'missing', requirement: 'risk_required' },
@@ -35,23 +35,11 @@ test('dossier shows data coverage and refreshes after manual entry', async t => 
     { code: 'risk_rules', label_zh: '已发布风险规则', status: 'interface_reserved', requirement: 'risk_required' },
   ];
   const report = { slope_id: slope.id, fields, risk_data_completeness: 0 };
-  let record = { fields: {} };
   const page = await portalPage(t, {
     '/api/slopes': { rows: [slope] },
     '/api/completeness': { reports: [report] },
     '/api/slopes/s1': () => ({ slope, completeness: report }),
-    '/api/manual/schema': { slope_fields: [
-      { code: 'slope_height_m', label: '坡高（m）', type: 'number' },
-      { code: 'deformation_observation', label: '近期变形巡检', type: 'text', dynamic: true },
-    ] },
-    '/api/manual/slopes/s1': request => {
-      if (request.method() === 'GET') return record;
-      record = request.postDataJSON();
-      slope.props.slope_height_raw = '30m';
-      fields[1].status = 'available';
-      fields[2].status = 'available';
-      return { status: 'saved', record, completeness: report };
-    },
+    '/api/manual/slopes/s1': {fields:{}},
   });
   await page.goto('http://slopekg.test/web/slopes.html?slope_id=s1');
   const row = page.locator('#slopeRows tr');
@@ -63,16 +51,10 @@ test('dossier shows data coverage and refreshes after manual entry', async t => 
   assert.deepEqual(await row.locator('td').allTextContents().then(cells => cells.slice(-2)), ['0/2', '0/1']);
   assert.equal(await page.getByText('风险规则发布状态').count(), 0);
   assert.doesNotMatch(await row.textContent(), /%|未就绪/);
-  await detail.getByRole('button', { name: '人工录入' }).click();
-  await detail.getByLabel('坡高（m）').fill('30');
-  await detail.getByLabel('近期变形巡检').fill('坡脚渗水');
-  await detail.getByLabel('观测日期').fill('2026-11-10');
-  await detail.getByRole('button', { name: '保存并更新结果' }).click();
-  await detail.getByText('已保存人工记录，档案已更新。').waitFor();
-  assert.deepEqual(record.fields, { slope_height_m: 30, deformation_observation: '坡脚渗水' });
-  assert.equal(record.observed_at, '2026-11-10');
-  assert.deepEqual(await row.locator('td').allTextContents().then(cells => cells.slice(-2)), ['1/2', '1/1']);
-  assert.match(await detail.textContent(), /坡高：30m/);
+  assert.equal(await detail.getByRole('button', { name: '人工录入' }).count(), 0);
+  const edit = detail.getByRole('link', {name:'查看档案与修改属性'});
+  assert.equal(await edit.getAttribute('href'), './slope-library.html?slope_id=s1#attributes');
+  assert.equal(await edit.isVisible(), true);
 });
 
 test('workbench distinguishes unknown conditions and keeps excluded original evidence visible', async t => {
@@ -133,12 +115,102 @@ test('overview shows the two graph metrics and keeps completeness on the data pa
   assert.deepEqual(await overview.locator('.metric-card strong').allTextContents(), ['63', '1451']);
 
   await page.locator('.app-more summary').click();
-  assert.equal(await page.locator('.app-more').getByRole('link', { name: '智能识别' }).count(), 0);
+  assert.equal(await page.locator('.app-more a[href*="pdf-ingestion"]').count(), 0);
   await page.locator('.app-more').getByRole('link', { name: '数据与接口' }).click();
   const detail = page.locator('#statusMetrics');
   await detail.getByText('平均完整度').waitFor();
-  assert.match(await detail.textContent(), /36%平均完整度/);
+  assert.match(await detail.textContent(), /36%历史图谱平均完整度/);
   assert.match(await detail.textContent(), /4待接入\/待确认接口/);
+});
+
+test('Feishu links and old bookmarks send no referrer, task data or fragment', async t => {
+  const page = await portalPage(t, {'/api/slope-library': {slopes:[]}});
+  const context = page.context();
+  context.setDefaultTimeout(5000);
+  const form = 'https://u1qsgit8o46.feishu.cn/share/base/form/shrcnCyL1jmcMrj8AF1hn1Q6OBg';
+  const requests = [];
+  // Intercept the new tab's very first request as well as legacy in-tab redirects.
+  await context.route('**/*', async route => {
+    const request = route.request();
+    if (new URL(request.url()).hostname === 'slopekg.test') return route.fallback();
+    if (!request.isNavigationRequest()) return route.abort();
+    requests.push([request.url(), await request.headerValue('referer')]);
+    return route.fulfill({contentType:'text/html', body:'<title>Mock form</title>'});
+  });
+  const query = '?from=field&slope_id=private&return_to=https://other.test/#secret';
+  for (const origin of ['http://slopekg.test', 'https://slopekg.test']) {
+    const source = origin + '/web/field.html' + query;
+    await page.goto(source);
+    const [popup] = await Promise.all([
+      context.waitForEvent('page'), page.getByRole('link', {name:'提反馈'}).click(),
+    ]);
+    await popup.waitForLoadState();
+    assert.equal(page.url(), source);
+    assert.equal(popup.url(), form);
+    assert.equal(await popup.evaluate(() => window.opener === null && !document.referrer), true);
+    await popup.close();
+
+    await page.goto(origin + '/web/feedback.html' + query, {waitUntil:'commit'});
+    await page.waitForURL(form);
+    assert.equal(await page.evaluate(() => document.referrer), '');
+    assert.deepEqual(requests.splice(0), [[form, null], [form, null]]);
+  }
+});
+
+test('field and workbench navigation keep feedback, settings and recognition reachable at all widths', async t => {
+  const page = await portalPage(t, {
+    '/api/slope-library': {slopes:[]},
+    '/api/pipeline/jobs/latest': {status:'none'},
+    '/api/agent-recognition/runs': {runs:[]}
+  });
+  page.setDefaultTimeout(4500);
+  await page.setViewportSize({width:390,height:800});
+  await page.goto('http://slopekg.test/web/field.html');
+  const checkHeader = async selector => {
+    const header = page.locator(selector);
+    const tools = header.locator('.app-tools');
+    const feedback = tools.getByRole('link', {name:'提反馈'});
+    assert.equal(await feedback.isVisible(), true);
+    assert.equal(await feedback.getAttribute('target'), '_blank');
+    assert.equal(await feedback.getAttribute('rel'), 'noopener noreferrer');
+    assert.match(await feedback.getAttribute('title'), /飞书/);
+    assert.equal(await tools.getByRole('link', {name:'设置'}).isVisible(), true);
+    for (const width of [320, 390, 650, 760, 761, 800, 920, 921, 1280]) {
+      await page.setViewportSize({width,height:800});
+      const layout = await header.evaluate(el => {
+        const items = [...el.querySelectorAll('a,button,summary')].filter(a=>a.checkVisibility());
+        return items.filter(item=>{
+          const rect = item.getBoundingClientRect();
+          return rect.x < 0 || rect.right > innerWidth + .5 || rect.bottom > el.getBoundingClientRect().bottom + .5;
+        }).map(item=>[item.className,item.innerText,item.getBoundingClientRect().toJSON()]);
+      });
+      assert.deepEqual(layout,[],'header fits at '+width+' '+selector);
+    }
+  };
+  await checkHeader('.mast');
+  await page.locator('#tools summary').click();
+  await page.getByRole('link',{name:'识别任务',exact:true}).click();
+  await page.waitForURL('**/pdf-ingestion.html');
+  await checkHeader('.app-header');
+  await page.setViewportSize({width:390,height:844});
+  await page.goto('http://slopekg.test/web/pdf-ingestion.html?return_to=%2Fweb%2Fslope-library.html&evidence=1');
+  const aligned = async selector => {
+    const workspace = await page.locator('.workspace').boundingBox();
+    const box = await page.locator(selector).boundingBox();
+    assert.ok(box && Math.abs(box.y-workspace.y)<1 && Math.abs(box.y+box.height-844)<1, JSON.stringify({selector,box,workspace}));
+  };
+  await aligned('.evidence');
+  await page.locator('#closeEvidence').click();
+  await page.locator('#toggleTasks').click();
+  await aligned('.sidebar');
+  const toggle = page.locator('.app-menu-toggle');
+  await toggle.click();
+  const tasks = page.locator('.app-nav').getByRole('link',{name:'识别任务',exact:true});
+  assert.equal(await tasks.isVisible(),true);
+  assert.equal(await tasks.getAttribute('aria-current'),'page');
+  await page.keyboard.press('Escape');
+  assert.equal(await toggle.getAttribute('aria-expanded'),'false');
+  assert.equal(await tasks.isVisible(),false);
 });
 
 test('all five recognition methods share names, selection and the fifth route task return', async t => {
@@ -151,23 +223,32 @@ test('all five recognition methods share names, selection and the fifth route ta
     '/api/recognition': { rows: [] },
     '/api/knowledge-recognition': { rows: [] },
     '/api/document-recognition': { rows: [] },
-    '/api/agent-recognition/runs': { latest_id: 'other-task', runs: [] },
-    '/api/agent-recognition': { run_id: 'saved-task', processing_status: 'completed', documents: [{ name: '已保存资料.pdf' }], rows: [] },
+    '/api/agent-recognition/runs': { latest_id: 'other-task', runs: [
+      {run_id:'other-task',title:'最新任务',processing_status:'completed'},
+      {run_id:'saved-task',title:'指定任务',processing_status:'completed'}
+    ] },
+    '/api/agent-recognition': request => {
+      const run_id = new URL(request.url()).searchParams.get('run');
+      return {run_id, processing_status:'completed', documents:[{name:run_id==='saved-task'?'已保存资料.pdf':'最新资料.pdf'}], rows:[]};
+    },
     '/api/agent-recognition/workspace': {},
   });
-  await page.goto('http://slopekg.test/web/index.html');
-  await page.getByText('后台管理', {exact:true}).click();
+  page.setDefaultTimeout(5500);
+  await page.goto('http://slopekg.test/web/overview.html');
+  assert.deepEqual(await page.locator('.app-nav > a').allTextContents(),
+    ['查边坡', '识别任务', '边坡资料库', '专业研判', '规则库']);
   await page.locator('.app-nav').getByRole('link', { name: '识别任务', exact: true }).click();
+  await page.getByRole('heading',{name:'最新资料'}).waitFor();
+  await page.locator('#history [data-run="saved-task"]').click();
+  await page.getByRole('heading',{name:'已保存资料'}).waitFor();
   const names = ['基读 Basic', '知联 Knowledge（暂时归档）', '视读 Visual（暂时归档）', '整读 Document', '智能识别'];
   const methods = page.locator('.method-nav');
   const method = name => methods.getByRole('link', { name: names.find(label => label.startsWith(name)), exact: true });
   await method('基读 Basic').click();
   assert.equal(await method('基读 Basic').getAttribute('aria-current'), 'page');
-  await page.evaluate(() => sessionStorage.setItem('slopekg-agent-context', JSON.stringify({
-    url: '/web/pdf-ingestion.html?run=saved-task&tab=results',
-  })));
-  for (const name of ['基读 Basic', '知联 Knowledge', '整读 Document', '智能识别']) {
+  for (const name of ['知联 Knowledge', '整读 Document', '智能识别']) {
     await method(name).click();
+    await method(name).waitFor();
     assert.deepEqual(await methods.locator('a').allTextContents(), names);
     assert.equal(await method(name).getAttribute('aria-current'), 'page');
   }

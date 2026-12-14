@@ -1,14 +1,53 @@
 (function () {
   'use strict';
-  const page = location.pathname.split('/').pop(), params = new URLSearchParams(location.search);
-  const pages = new Set(['settings', 'agent-recognition', 'assessment-debug', 'assets', 'data-status', 'document-recognition', 'formulas', 'graph', 'index', 'inspection-history', 'knowledge-recognition', 'monitoring-baseline', 'monitoring', 'overview', 'pdf-ingestion', 'recognition-debug', 'basic-recognition', 'visual-recognition', 'risk', 'rule-sources', 'rules', 'slope-assessment', 'slope-library', 'slopes']);
-  pages.add('field');
-  pages.add('library-batch');
+  const feedbackForm = 'https://u1qsgit8o46.feishu.cn/share/base/form/shrcnCyL1jmcMrj8AF1hn1Q6OBg';
+  const page = location.pathname.split('/').pop();
+  // Old bookmarks may contain task parameters. Never forward them to Feishu.
+  if (page === 'feedback.html') {
+    document.getElementById('feedbackLink').href = feedbackForm;
+    location.replace(feedbackForm);
+    return;
+  }
+
+  const settingsCurrent = page === 'settings.html' ? ' aria-current="page"' : '';
+  const tools = `
+      <a class="app-feedback" aria-label="提反馈" href="${feedbackForm}" target="_blank"
+         rel="noopener noreferrer" referrerpolicy="no-referrer" title="在新标签页打开飞书反馈表"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M8 18H6l-3 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4v7a4 4 0 0 1-4 4H8Z"/><path d="M8 9h8m-8 4h5"/></svg>反馈</a>
+      <a class="app-settings" href="./settings.html" title="设置" aria-label="设置"${settingsCurrent}><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M10 2h4l.6 2.6 2 .9 2.4-.8 2 3.5-1.8 1.8v4l1.8 1.8-2 3.5-2.4-.8-2 .9L14 22h-4l-.6-2.6-2-.9-2.4.8-2-3.5 1.8-1.8v-4L3 8.2l2-3.5 2.4.8 2-.9Z"/><circle cx="12" cy="12" r="3.4"/></svg></a>`;
+  const fieldTools = document.querySelector('.mast .app-tools');
+  if (fieldTools) {
+    fieldTools.innerHTML = tools;
+    return;
+  }
+
+  const params = new URLSearchParams(location.search);
+  const links = [
+    ['field.html', '查边坡'],
+    ['pdf-ingestion.html', '识别任务'],
+    ['slope-library.html', '边坡资料库'],
+    ['slope-assessment.html', '专业研判'],
+    ['rules.html', '规则库'],
+  ];
+  const moreLinks = [
+    ['overview.html', '项目总览与导出'],
+    ['data-status.html', '数据与接口'],
+    ['recognition-debug.html', '识别调试'],
+  ];
+  // A document title may contain a project or uploaded file name.
+  const pageLabels = new Map([...links, ...moreLinks,
+    ['library-batch.html', '批量核对'], ['overview.html', '项目总览'], ['settings.html', '设置'],
+    ['basic-recognition.html', '基读'], ['knowledge-recognition.html', '知联'],
+    ['document-recognition.html', '整读'], ['visual-recognition.html', '视读'], ['assessment-debug.html', '评估调试'],
+    ['graph.html', '关系图谱'], ['slopes.html', '边坡档案'], ['risk.html', '风险研判'],
+    ['assets.html', '资料资产'], ['formulas.html', '公式'], ['rule-sources.html', '规则来源'],
+    ['inspection-history.html', '巡检记录'], ['monitoring.html', '监测'], ['monitoring-baseline.html', '监测基线'],
+  ]);
+  const returnPages = new Set([...pageLabels.keys(), 'index.html', 'agent-recognition.html']);
   function localPage(value) {
     if (typeof value !== 'string' || !value.trim()) return '';
     try {
       const u = new URL(value, location.href);
-      return pages.has(u.pathname.split('/').pop().replace(/\.html$/, '')) && u.origin === location.origin && /^\/web\/[a-z0-9-]+\.html$/.test(u.pathname) ? u.pathname + u.search + u.hash : '';
+      return returnPages.has(u.pathname.split('/').pop()) && u.origin === location.origin && /^\/web\/[a-z0-9-]+\.html$/.test(u.pathname) ? u.pathname + u.search + u.hash : '';
     } catch (_) { return ''; }
   }
   function withReturn(value, from = location.pathname + location.search + location.hash) {
@@ -33,24 +72,32 @@
   let header = document.querySelector('.site-header');
   if (!header) { header = document.createElement('header'); header.className = 'site-header'; document.body.prepend(header); }
   header.classList.add('app-header');
-  const links = [
-    ['field.html', '查边坡'],
-    ['slope-assessment.html', '专业研判'],
-    ['slope-library.html', '边坡资料库'],
-    ['rules.html', '规则库'],
-    ['settings.html', '设置'],
-  ];
-  const moreLinks = [
-    ['pdf-ingestion.html', '识别任务'],
-    ['overview.html', '项目总览与导出'],
-    ['data-status.html', '数据与接口'],
-    ['recognition-debug.html', '识别调试'],
-  ];
+  const sectionPage = currentMethod ? 'pdf-ingestion.html' : page === 'library-batch.html' ? 'slope-library.html' : page;
   function link([file, title]) {
-    const current = page === file ? 'page' : currentMethod && file === 'pdf-ingestion.html' ? 'location' : '';
+    const current = page === file ? 'page' : sectionPage === file ? 'location' : '';
     return `<a href="./${file}" ${current ? `class="active" aria-current="${current}"` : ''}>${title}</a>`;
   }
-  header.innerHTML = `<div class="app-header-inner"><a class="app-brand" href="./index.html">SlopeKG<small>边坡资料与风险分析</small></a><nav class="app-nav" aria-label="主导航">${links.map(link).join('')}<details class="app-more"><summary>后台管理</summary><div>${moreLinks.map(link).join('')}</div></details></nav></div>`;
+  const chevron = '<svg class="app-chevron" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>';
+  const currentLabel = pageLabels.get(page);
+  header.innerHTML = `<div class="app-header-inner">
+    <a class="app-brand" href="./index.html">SlopeKG<small>边坡资料与风险分析</small></a>
+    <button type="button" class="app-menu-toggle" aria-controls="appNav" aria-expanded="false"
+      aria-label="导航${currentLabel ? '，当前' + currentLabel : ''}">${currentLabel || '导航'}${chevron}</button>
+    <nav class="app-nav" id="appNav" aria-label="主导航">${links.map(link).join('')}
+      <details class="app-more"><summary>后台管理${chevron}</summary><div>${moreLinks.map(link).join('')}</div></details>
+    </nav>
+    <nav class="app-tools" aria-label="辅助操作">${tools}</nav></div>`;
+  const toggle = header.querySelector('.app-menu-toggle');
+  const nav = header.querySelector('.app-nav');
+  const more = header.querySelector('.app-more');
+  function collapseNav() {
+    toggle.setAttribute('aria-expanded', 'false');
+    more.open = false;
+  }
+  toggle.addEventListener('click', () => {
+    if (toggle.getAttribute('aria-expanded') === 'true') collapseNav();
+    else toggle.setAttribute('aria-expanded', 'true');
+  });
   if (oldBack || returnTo) {
     const bar = document.createElement('div'); bar.className = 'app-context';
     const a = oldBack || document.createElement('a'); a.className = 'context-back';
@@ -88,9 +135,18 @@
       methodNav.after(notice);
     }
   }
-  document.addEventListener('click', event => {
-    if (!event.target.closest('.app-more')) header.querySelector('.app-more').open = false;
+  function closeOutside(event) {
+    if (more.open && !more.contains(event.target)) more.open = false;
+    if (toggle.getAttribute('aria-expanded') === 'true' && !toggle.contains(event.target) && !nav.contains(event.target)) collapseNav();
+  }
+  document.addEventListener('click', closeOutside);
+  document.addEventListener('focusin', closeOutside);
+  document.addEventListener('keydown', event => {
+    if (event.key !== 'Escape') return;
+    if (more.open) { more.open = false; more.querySelector('summary').focus(); }
+    else if (toggle.getAttribute('aria-expanded') === 'true') { collapseNav(); toggle.focus(); }
   });
+  window.matchMedia?.('(max-width: 760px)').addEventListener?.('change', collapseNav);
   // Supplemental help floats beside its label; required actions stay in the page.
   const helpEntries = new Map();
   let activeHelp = null, pinnedHelp = false, helpTimer, helpNumber = 0;

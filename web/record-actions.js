@@ -9,7 +9,7 @@
   const views = new WeakMap(), pageSize = 10;
   const removed = new Set();
   const targetKey = target => JSON.stringify([target.kind,target.id,target.route||'']);
-  const categories = [['business','日常评估'],['debug','调试与测试'],['pilot','历史试算'],['execution','执行过程'],['all','全部']];
+  const categories = [['business','日常评估'],['test','测试评估'],['debug','调试与测试'],['pilot','历史试算'],['execution','执行过程'],['all','全部']];
   const dateText = value => value && !Number.isNaN(Date.parse(value)) ? new Date(value).toLocaleString('zh-CN',{hour12:false}) : '时间未记录';
   function rowHTML(x, i, selected) {
     const title = /^(source-object:|(?:agentcase|debugcase|workspacecase|hybrid|fact|attr)_)/.test(x.label || '') ? '名称未记录的记录' : x.label;

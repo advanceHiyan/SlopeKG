@@ -44,3 +44,19 @@
 .library-main .library-summary button {padding:6px 13px}
 .library-detail .library-originals>summary {color:#126453;font-weight:600}
 .library-main #message:empty {display:none}
+.position-list {margin:14px 0;overflow-wrap:anywhere}
+#bindDialog .identity-attributes {grid-template-columns:repeat(auto-fit,minmax(min(140px,100%),1fr));gap:8px}
+.position-counts {display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px}
+.position-list>.small {margin:6px 0;color:#425c52}
+.position-summary {margin:8px 0;padding:10px 12px;border:1px solid #d6e3dc;border-radius:8px;background:#fff}
+.position-summary small,.position-list .identity-match small {display:block;font-size:13px;line-height:1.55;margin-top:3px}
+.position-list details>summary {cursor:pointer;padding:6px 0;font-size:14px;color:#245b4b}
+.position-list [data-position],#identityDifferences [data-position] {
+  display:inline-block;padding:2px 7px;border-radius:5px;font-size:13px;font-weight:600;
+  color:#395369;background:#e9f0f7
+}
+.position-list [data-position="位置一致"],#identityDifferences [data-position="位置一致"] {color:#176044;background:#e0f3e8}
+.position-list [data-position="有冲突"],#identityDifferences [data-position="有冲突"] {color:#873d13;background:#fff0df}
+.position-list .identity-match {overflow-wrap:anywhere;white-space:normal}
+.position-list .identity-match[aria-current="true"] {border-color:#2f6855;box-shadow:inset 3px 0 #2f6855}
+.position-list .identity-match[aria-current="true"] strong::after {content:" · 当前选择";color:#255947;font-size:13px}

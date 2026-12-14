@@ -2,7 +2,7 @@
 from collections import defaultdict
 import re
 
-from . import slope_attributes as attrs, slope_identity as identity, slope_library as lib
+from . import attribute_journal, slope_attributes as attrs, slope_identity as identity, slope_library as lib
 
 
 def _stations(info, label):
@@ -60,12 +60,10 @@ def _item(c, labels, compiled, checks, unbound):
     source = c['source']
     raw, field = c['raw_field'], c['field_code']
     reason = attrs.candidate_blocker(c, compiled, checks=checks, allow_unbound=unbound)
-    if field in ('start_station','end_station') and ('起讫' in raw or str(c['raw_value']).count('+') > 1):
-        reason = '原文为起止范围，不能当作单个桩号'
     classify = (not field and not c['issues'] and (unbound or c['identity_ready'])
                 and c.get('attribute_mapping_status') != 'not_collectable' and bool(source['references']))
     if re.search(r'模拟|试算|假定', str(raw)):
-        reason, classify = '模拟参数保留在原件中', False
+        classify = False
     if classify:
         try:
             classify = all(e['verification'] == 'native_text_match' for e in checks.verify(source))
@@ -147,14 +145,17 @@ def _preview(paths, db, checks, snapshot, slope_id, inputs):
                 issues.append('已有更新的识别资料，请从最新版本入库')
             if owner and any(not s['identity_ready'] for s in members):
                 issues.append('已有归属发生变化，请先核对边坡位置')
+            matches = []
             if not owner:
                 issues.extend(observed['conflicts'])
-                matches = identity.proposals(db, {'label':first['label'], 'attributes':fields})
+                matches = identity.proposals(db, {**observed, 'label':first['label'], 'attributes':fields})
                 if any(p['rank'] >= 60 and not p['conflicts'] for p in matches):
                     issues.append('已有相似档案，请先核对归属，避免重复建档')
             detail = (lib.detail(paths, slope_id=owner, db=db, compact=True, inputs=inputs) if owner else {'sources':members})
             profile = detail.get('identity') or {}
             row = {'id':first['id'], 'slope_id':owner, 'issues':issues,
+                   'side_conflict': observed['side_conflict'],
+                   'matches': [{k:m[k] for k in ('name','position_status','reasons','conflicts')} for m in matches],
                    'identity':profile.get('attributes',fields), 'name':profile.get('name',''),
                    'parts':[g['label'] for g in cases], 'extra':extra,
                    'source_labels':[s['label'] for s in members],
@@ -176,7 +177,7 @@ def preview(paths, *, snapshot='', slope_id=''):
         return _preview(paths, db, checks, snapshot, slope_id, lib.DetailInputs(db, paths))
 
 
-def _write_row(paths, db, checks, source, submitted, review, inputs, snapshot):
+def _write_row(paths, db, checks, source, submitted, review, inputs, snapshot, operation):
     if source['issues']:
         raise ValueError('；'.join(source['issues']))
     owner = source['slope_id']
@@ -227,7 +228,7 @@ def _write_row(paths, db, checks, source, submitted, review, inputs, snapshot):
                 raise ValueError('请在档案中单独编辑此属性')
         result = attrs.batch_adopt_in_transaction(db, paths,
             {**review, 'slope_id':owner, 'version':source.get('version'), 'items':items},
-            detail, new_binding=new, checks=checks)
+            detail, new_binding=new, checks=checks, operation=operation)
         count = result['adopted_count']
     if shared:
         entries = []
@@ -243,6 +244,7 @@ def commit(paths, body):
     if not isinstance(body, dict) or not isinstance(body.get('rows'), list) or not body['rows']:
         raise ValueError('请选择要保存的边坡')
     actor, reason = identity.reviewer(body)
+    operation = attribute_journal.operation_id()
     review = dict(actor=actor, reason=reason, confirmed=True)
     with lib.database(paths) as db, attrs.PdfChecks(paths, db=db) as checks:
         db.execute('BEGIN IMMEDIATE')
@@ -257,7 +259,7 @@ def commit(paths, body):
             if not row:
                 raise ValueError('包含重复或不属于本次资料的边坡')
             try:
-                result.append(_write_row(paths, db, checks, row, item, review, inputs, current['snapshot_id']))
+                result.append(_write_row(paths, db, checks, row, item, review, inputs, current['snapshot_id'], operation))
             except (ValueError, KeyError) as exc:
                 label = row['name'] or row['parts'][0]
                 raise type(exc)(f'{label}，{exc}。本次整批未写入。') from exc

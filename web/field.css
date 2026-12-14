@@ -22,8 +22,10 @@ main.wrap{margin-top:28px}
 .mast .wrap{min-height:70px}
 .brand{color:var(--ink);font-size:1.14rem;font-weight:750}
 .brand span{color:var(--muted);font-weight:550;font-size:.8rem}
-#tools{position:relative}
-#tools summary{font-size:.92rem;color:var(--muted)}
+#tools{position:relative;margin-left:auto}
+#tools summary{display:flex;align-items:center;gap:5px;padding-inline:6px;font-size:.92rem;color:var(--muted);list-style:none;white-space:nowrap}
+#tools summary::-webkit-details-marker{display:none}
+#tools[open] .app-chevron{transform:rotate(180deg)}
 #tools nav{position:absolute;right:0;z-index:2;min-width:206px;background:white;box-shadow:0 6px 25px #182d3030;padding:9px;border-radius:12px}
 #tools a{display:block;padding:4px 15px}
 .hero{position:relative;isolation:isolate;overflow:hidden;border-radius:22px;background:linear-gradient(115deg,#103e39 20%,#205e55);color:#fff;padding:36px clamp(24px,4vw,48px) 42px}
@@ -93,6 +95,13 @@ dialog header{padding:14px 22px;background:white;position:sticky;top:0;z-index:1
 #entry{display:grid;gap:14px;padding:20px}
 #where{overflow-wrap:anywhere}
 #entry p{font-size:.94rem;margin:0}
+.draft-tools{border-radius:10px;background:#f0f6f3;padding:9px 13px}
+.draft-tools summary,.draft-tools label{font-size:.94rem}
+.draft-tools .chips:not(:empty){gap:6px}
+.draft-tools .chips button{padding:4px 12px}
+.draft-tools input{margin-bottom:8px}
+#discardDraft{color:#a32c26}
+#draftChecked{width:auto;margin-right:6px}
 label,legend{font-weight:650}
 label input,textarea{margin-top:5px;font-weight:400}
 .pair{display:grid;grid-template-columns:1.2fr 1fr;gap:12px}
@@ -129,7 +138,10 @@ label input,textarea{margin-top:5px;font-weight:400}
   :root{font-size:16px}
   .brand span{display:none}
   .brand{gap:8px}
-  .mast .wrap{min-height:60px}
+  .mast .wrap{min-height:60px;gap:5px;position:relative;width:calc(100% - 24px)}
+  #tools{position:static}
+  #tools nav{top:100%;max-height:calc(100dvh - 72px);overflow:auto}
+  #tools summary{font-size:14px;gap:3px;padding-inline:3px}
   main.wrap{margin-top:14px}
   .hero{padding:22px 15px;border-radius:16px}
   .hero svg{height:78%;opacity:.38}
@@ -151,6 +163,15 @@ label input,textarea{margin-top:5px;font-weight:400}
   #entry,dialog header{padding:14px}
   .pair input{padding-inline:5px}
   .page-info{padding:5px 14px}
+}
+@media(max-width:460px){
+  #tools .workbench-prefix{display:none}
+  .brand{font-size:16px;gap:5px;white-space:nowrap}
+  .brand>svg{width:30px}
+}
+@media(max-width:360px){
+  .brand>svg{display:none}
+  .mast .wrap{gap:3px;width:calc(100% - 16px)}
 }
 @media(max-width:390px){
   .place .range{width:100%;order:1;font-size:1.05rem}

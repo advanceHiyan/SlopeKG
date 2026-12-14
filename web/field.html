@@ -5,7 +5,8 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#113f39">
   <title>查边坡 · SlopeKG</title>
-  <link rel="stylesheet" href="./field.css">
+  <link rel="stylesheet" href="./navigation.css?v=20261214-tools">
+  <link rel="stylesheet" href="./field.css?v=20261214-tools">
   <link rel="stylesheet" href="./field-map.css">
 </head>
 <body>
@@ -14,14 +15,14 @@
       <svg viewBox="0 0 38 38" width="36" height="36" aria-hidden="true"><rect width="38" height="38" rx="11" fill="#145e50"/><path d="M5 26 16 10l6 9 4-6 8 13" fill="none" stroke="#f8fff8" stroke-width="3" stroke-linejoin="round"/><path d="M11 29Q16 23 28 23" stroke="#f4c671" fill="none" stroke-width="3"/></svg>
       公路边坡<span>SlopeKG</span>
     </a>
-    <details id="tools"><summary>专业工作台</summary><nav aria-label="专业工作台">
-      <a id="reviewLink" href="./slope-assessment.html">专业研判</a>
+    <details id="tools"><summary aria-label="专业工作台"><span><span class="workbench-prefix">专业</span>工作台</span><svg class="app-chevron" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></summary><nav aria-label="专业工作台">
+      <a href="./pdf-ingestion.html">识别任务</a>
       <a id="libraryLink" href="./slope-library.html">边坡资料库</a>
-      <a href="./pdf-ingestion.html">识别资料</a>
+      <a id="reviewLink" href="./slope-assessment.html">专业研判</a>
       <a href="./rules.html">规则库</a>
-      <a href="./settings.html">设置</a>
       <a href="./overview.html">项目总览与导出</a>
     </nav></details>
+    <nav class="app-tools" aria-label="辅助操作"></nav>
   </div></header>
   <main class="wrap">
     <section id="lookup">
@@ -107,28 +108,47 @@
     <div class="paper"><p id="imageState" role="status"></p><img id="scan" alt="报告原页"></div>
   </dialog>
   <dialog id="observation" aria-labelledby="noteTitle">
-    <header><h2 id="noteTitle">记下新情况</h2><button class="outline" data-close>取消</button></header>
-    <form id="entry">
+    <header><h2 id="noteTitle">记下新情况</h2><button class="outline" data-close>关闭</button></header>
+    <form id="entry" autocomplete="off">
       <strong id="where"></strong>
+      <div class="pair">
+        <label>记录人<input name="observer" placeholder="填写姓名" autocomplete="off" maxlength="100" required></label>
+        <label>看到的日期<input type="date" name="observed_at" required></label>
+      </div>
+      <div class="draft-tools">
+        <p id="draftStatus" role="status">填好记录人后自动暂存至本标签页。刷新后输入同一姓名可恢复。</p>
+        <div class="chips">
+          <button type="button" id="restoreDraft" hidden>恢复本页草稿</button>
+          <button type="button" id="discardDraft" hidden>丢弃草稿</button>
+          <button type="button" id="keepDraft" hidden>保留</button>
+        </div>
+        <details id="draftOptions">
+          <summary>关页后也保留或找回草稿</summary>
+          <p>在此浏览器加密保存 7 天。用同一记录人和口令找回。忘记口令、清除数据或过期后无法恢复。</p>
+          <label>草稿口令<input id="draftSecret" type="password" autocomplete="new-password" maxlength="128" placeholder="至少 8 位，请勿用账号密码"></label>
+          <div class="chips">
+            <button type="button" id="protectDraft">开启加密暂存</button>
+            <button type="button" id="unlockDraft">找回加密草稿</button>
+          </div>
+        </details>
+      </div>
       <label>具体位置<input name="part" required placeholder="例如 坡脚靠路边" maxlength="200"></label>
       <fieldset><legend>看到了什么？</legend><div class="chips" id="phenomena">
         <button type="button">路上有落石</button><button type="button">坡上有裂缝</button>
         <button type="button">防护网破损</button><button type="button">坡面渗水</button>
       </div>
       <textarea name="description" aria-label="现场情况" required rows="3" maxlength="2000" placeholder="点上面快速填写，也可以直接写"></textarea></fieldset>
-      <div class="pair">
-        <label>看到的日期<input type="date" name="observed_at" required></label>
-        <label>记录人<input name="observer" placeholder="填写姓名" autocomplete="off" maxlength="100" required></label>
-      </div>
       <p>现场记录只保存到本项目。不会自动通知他人，紧急情况请直接联系现场负责人。</p>
       <p class="error" id="formError" role="alert" hidden></p>
+      <label id="draftCheck" hidden><input type="checkbox" id="draftChecked"> 我已核对最新记录，确认没有重复登记</label>
       <button class="outline" type="button" id="refreshNotes" hidden>保留填写内容并刷新记录</button>
       <button class="primary" id="save">保存现场记录</button>
     </form>
   </dialog>
+  <script src="./navigation.js?v=20261214-feishu"></script>
   <script src="./api.js?v=20261028"></script>
   <script src="./field-lookup.js"></script>
   <script src="./field-map.js"></script>
-  <script src="./field.js?v=20261213"></script>
+  <script src="./field.js?v=20261214"></script>
 </body>
 </html>

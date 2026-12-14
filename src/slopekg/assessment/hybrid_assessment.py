@@ -11,7 +11,7 @@ separate operations. No live monitoring or external-event inference runs here.
 from __future__ import annotations
 
 import copy
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 import logging
 import threading
 import uuid
@@ -23,6 +23,7 @@ from ..core.storage import read_json, write_json
 from .evidence_freshness import EvidenceChecks, recognition_id
 from .evidence_contract import (
     PROTOCOL_VERSION,
+    assessment_period,
     has_unresolved_calculation,
     is_v2,
     normalize_fact_scope,
@@ -42,15 +43,10 @@ def _text(value, label):
 
 
 def _scope(body, slope_id):
-    period = body.get("time", {})
-    start, end = period.get("start"), period.get("end")
-    if not isinstance(start, str) or not isinstance(end, str):
-        raise ValueError("请选择资料对应的评价时段")
-    if date.fromisoformat(start) > date.fromisoformat(end):
-        raise ValueError("评价开始日期不能晚于结束日期")
+    period = assessment_period(body.get("time"))
     scenario = _text(body.get("scenario"), "评价工况")
     return {"subject": {"canonical_object_id": slope_id},
-            "time": {"start": start, "end": end}, "scenario": {"code": scenario}}
+            "time": period, "scenario": {"code": scenario}}
 
 
 def _require_known_scenario(case):
@@ -277,12 +273,17 @@ class HybridAssessment:
                 "packet_hash": identity("packet_", packet), "previous_case_id": body.get("previous_case_id"),
                 "identity_revision": current["identity"]["revision"],
                 "test_only": bool(self.paths.assessment_test_only)}
+        if type(body.get("test_run", False)) is not bool:
+            raise ValueError("测试标记必须明确选择")
+        case["test_run"] = body.get("test_run", False)
         if changes:
             case["acknowledged_archive_changes"] = changes
         if case["previous_case_id"]:
             previous = self.store.get("hybrid_case", case["previous_case_id"])
             if previous["slope_id"] != slope_id:
                 raise ValueError("修订不能改成另一处边坡")
+            if previous.get("test_run"):
+                case["test_run"] = True
         with self.store.transaction() as db:
             self.store.put("hybrid_case", case, db)
         return self._get(case_id, checks)
@@ -307,6 +308,7 @@ class HybridAssessment:
         cases = [r for r in self.store.rows("hybrid_case") if r["slope_id"] == slope_id]
         with EvidenceChecks(self.paths) as checks:
             return [{**{k: r[k] for k in ("case_id", "created_at", "reason", "previous_case_id")},
+                     "test_run": bool(r.get("test_run")), "test_only": bool(r.get("test_only")),
                      "read_only": not is_v2(r["packet"]), "stale_reasons": checks.inspect(r)["stale_reasons"]}
                     for r in reversed(cases)]
 
@@ -343,7 +345,7 @@ class HybridAssessment:
                   "fact_scope": normalize_fact_scope(body.get("fact_scope"), object_id=old["slope_id"]),
                   "actor": actor, "reason": reason}
         if target and target.get("attribute_record_id"):
-            append["supersedes_record_id"] = target["attribute_record_id"]
+            append["record_id"] = target["attribute_record_id"]
             append["record_revision"] = target["attribute_revision"]
         adopted = slope_attributes.save_adopted(self.paths, {**append, "confirmed": True})
         record_id = adopted["record"]["record_id"]

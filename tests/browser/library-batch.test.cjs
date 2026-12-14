@@ -27,7 +27,10 @@ async function screen(t,single=false,fail=false,archived=false,context=''){
     if(opts.method!=='POST')return {name:'报告',version:'V',fields:[
       {code:'route_name',label:'路线名称',section:'位置',shared:!single},
       {code:'height',label:'坡高',section:'基本信息'}],
-      rows:single||archived?[source(3,true)]:[source(1),source(2),source(3,true)]};
+      rows:context.includes('blocked')?[1,2].map(i=>({...source(i),issues:['已有相似档案'],matches:[
+        {name:'甲',position_status:'位置一致',reasons:['桩号范围一致'],conflicts:[]},
+        {name:'乙<img>',position_status:'有冲突',reasons:['名称相近'],conflicts:['桩号范围不重合']}
+      ]})):single||archived?[source(3,true)]:[source(1),source(2),source(3,true)]};
     posts.push(opts.body);
     if(fail)throw Object.assign(Error('stale'),{status:409,payload:{error:'资料有变更'}});
     return {rows:opts.body.rows.map(r=>({id:r.id,slope_id:'new'})),created:0,adopted_count:1};
@@ -39,6 +42,21 @@ async function screen(t,single=false,fail=false,archived=false,context=''){
   };
   return {find,$,w,posts,change,submit};
 }
+
+test('all rows awaiting identity go to the selected worksite instead of a dead bulk action',async t=>{
+  const {find,$,posts}=await screen(t,false,false,false,'&blocked=1&case=row2');
+  assert.match($('return').href,/case=row2/);
+  assert.equal(find('[aria-current=true]').dataset.row,'1');
+  assert.equal(find('[data-all-rows]'),null);
+  assert.match($('next').textContent,/归属/);
+  assert.match($('grid').textContent,/位置一致 · 甲.*桩号范围一致.*有冲突 · 乙<img>.*桩号范围不重合/);
+  assert.equal(find('#grid img'),null);
+  find('[data-view=values]').click();
+  assert.equal(find('[data-select=yes]').disabled,true);
+  assert.match($('grid').textContent,/已有相似档案/);
+  assert.doesNotMatch($('grid').textContent,/未选该工点/);
+  assert.equal(posts.length,0);
+});
 
 test('edit the visible field as a set, preserve raw quotes and save once across multiple locations',async t=>{
   const {find,$,posts,change,submit}=await screen(t);
@@ -145,4 +163,18 @@ test('selection and bulk fill affect only filtered records, even after changing 
   assert.equal(w.document.querySelectorAll('[data-pick]:checked').length,1);
   assert.equal(find('[data-index="0"] [data-edit=edit]').value,'12');
   assert.equal(find('[data-index="2"] [data-edit=edit]').value,'10');
+});
+
+test('the review explicitly identifies new dossiers with no adopted attributes',async t=>{
+  const {find,$,posts}=await screen(t);
+  find('[data-view=summary]').click();
+  assert.match($('next').textContent,/只建档并关联原文/);
+  assert.match($('tools').textContent,/未选属性/);
+  assert.match($('grid').textContent,/0 项属性 · 仅关联原文/);
+  find('[data-view=values]').click();
+  find('[data-pick]').click();
+  find('[data-view=summary]').click();
+  assert.equal($('next').textContent,'确认保存');
+  assert.match($('tools').textContent,/未选属性/);
+  assert.equal(posts.length,0);
 });

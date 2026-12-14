@@ -64,10 +64,19 @@ class PdfUploadValidationTests(unittest.TestCase):
         rows = parse_pdf_uploads(f"multipart/form-data; boundary={boundary}", raw)
         self.assertEqual(rows, [("边坡资料.pdf", b"%PDF-1.4\n%%EOF")])
 
+    def _automatic_basic_paths(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        paths = workspace_paths(Path(directory.name))
+        settings = paths.root / "config" / "source-processing.json"
+        settings.parent.mkdir()
+        settings.write_text('{"automatic_basic_enabled": true}', encoding="utf-8")
+        return paths
+
     def test_directory_watcher_waits_for_stable_snapshot_then_schedules(self):
         manager = Mock()
         manager.start.return_value = ({"id": "auto"}, True)
-        watcher = PdfDirectoryWatcher(manager, interval_seconds=0.01)
+        watcher = PdfDirectoryWatcher(manager, interval_seconds=0.01, paths=self._automatic_basic_paths())
         snapshot = (("新增资料.pdf", 123, 456),)
         with patch.object(watcher, "snapshot", return_value=snapshot), patch(
             "slopekg.jobs.read_jsonl", return_value=[]
@@ -81,7 +90,7 @@ class PdfUploadValidationTests(unittest.TestCase):
     def test_directory_watcher_skips_current_files_and_detects_changed_files(self):
         manager = Mock()
         manager.start.return_value = ({"id": "auto"}, True)
-        watcher = PdfDirectoryWatcher(manager)
+        watcher = PdfDirectoryWatcher(manager, paths=self._automatic_basic_paths())
         documents = [{"file_name": "资料.pdf", "source_size_bytes": 123, "source_mtime_ns": 456}]
         with patch.object(watcher, "snapshot", return_value=(("资料.pdf", 123, 456),)), patch(
             "slopekg.jobs.read_jsonl", return_value=documents

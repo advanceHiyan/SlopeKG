@@ -4,7 +4,7 @@ from .reference_index import ReferenceIndex
 from .source_groups import group_counts, slope_groups
 
 
-TABLES = ('snapshots', 'records', 'bindings', 'slopes', 'history', 'attribute_versions', 'attribute_reviews')
+TABLES = ('snapshots', 'records', 'bindings', 'slopes', 'history', 'attribute_records', 'attribute_reviews')
 
 
 def from_database(db):
@@ -19,22 +19,20 @@ def describe(tables):
     bindings = {r['id']:r for r in tables.get('bindings', [])}
     slopes = {r['id']:r['name'] for r in tables.get('slopes', [])}
     reviewed = {r['binding_id'] for r in tables.get('history', [])}
-    reviews = {}; adopted_revisions = {}
+    reviews = {}
     for row in sorted(tables.get('attribute_reviews', []), key=lambda r:r['id']):
         event = index.payload(row)
         reviews[(row['record_id'],row['record_revision'])] = event
-        if event.get('decision') == 'adopt':
-            adopted_revisions[row['record_id']] = max(row['record_revision'], adopted_revisions.get(row['record_id'], 0))
     adopted = defaultdict(set)
     adopted_bindings = defaultdict(set)
     identifiers = defaultdict(set)
     for sid, rows in records.items():
         identifiers[sid].add(sid)
         for row in rows: identifiers[row['binding_id']].add(sid)
-    for row in tables.get('attribute_versions', []):
+    for row in tables.get('attribute_records', []):
         if index.payload(row).get('collection_kind', 'attribute') != 'attribute': continue
         review = reviews.get((row['record_id'],row['revision']), {})
-        if review.get('decision') != 'adopt' or row['revision'] != adopted_revisions.get(row['record_id']): continue
+        if review.get('decision') != 'adopt' or row['slot'] != 'current': continue
         tokens = index.tokens(index.payload(row))
         # Exact source versions take precedence over a binding shared by several runs.
         source_ids = tokens.intersection(records)

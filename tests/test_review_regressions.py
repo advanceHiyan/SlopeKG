@@ -16,8 +16,14 @@ from tests.support import workspace_paths
 
 
 class ReviewRegressionTests(unittest.TestCase):
+    def setUp(self):
+        # Server startup reconciles jobs and pending deletions, even with a mock listener.
+        root = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.object(server, "PATHS", workspace_paths(Path(root))))
+
     def handler(self, path, raw=b"{}"):
         handler = object.__new__(server.SlopeKGHandler)
+        handler.command = "POST"
         handler.path = path
         handler.headers = {"Content-Length": str(len(raw))}
         handler.rfile = BytesIO(raw)

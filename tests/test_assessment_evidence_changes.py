@@ -39,7 +39,7 @@ class AssessmentEvidenceChangeTests(unittest.TestCase):
     def correct(self, value):
         saved = attrs.save_adopted(self.paths, {
             **self.base, 'version': attrs.view(self.paths, self.sid)['version'],
-            'supersedes_record_id': self.record['record_id'], 'record_revision': self.record['revision'],
+            'record_id': self.record['record_id'], 'record_revision': self.record['revision'],
             'raw_value': value, 'unit': 'm', 'reason': '现场复测',
             'source': {'kind': 'field_observation', 'observer': '调查员', 'observed_at': '2020-01-01',
                        'original_description': f'现场坡高 {value} 米'}})

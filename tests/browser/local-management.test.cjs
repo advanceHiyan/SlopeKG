@@ -276,7 +276,7 @@ test('confirmed attributes display the adopted version while edits remain separa
   assert.match(host.querySelector('[data-attribute-group="adopted"]').textContent,/10 m/);
   assert.equal(host.querySelector('[data-archive]').open,false);
   assert.match(host.querySelector('[data-archive]').textContent,/12 m/);
-  assert.match(host.querySelector('[data-archive]').textContent,/当前档案保留第 1 版/);
+  assert.match(host.querySelector('[data-archive]').textContent,/当前采用/);
   assert.equal(host.querySelector('[data-attribute-group="adopted"] [data-edit-record]'),null);
 });
 test('a completed dossier never offers a second verification queue, even via an old link', async t=>{
