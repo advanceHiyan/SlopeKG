@@ -12,7 +12,7 @@ import uuid
 from urllib.parse import urlsplit
 
 from . import attribute_contract, attribute_journal, slope_library as lib
-from . import quantities, recognition_cells, slope_subjects
+from . import recognition_cells, slope_subjects
 from .slope_identity import same_scope_since
 
 _REPORT_REASON = '现场人员提交，等待是否采用的决定'
@@ -325,6 +325,15 @@ def _record_key(row):
     position = _position(row)
     key = '' if row.get('subject_id') or code.startswith('stability.') else _key_text(row.get('item_key'))
     axes = [_key_text(scope.get(k)) for k in ('mode','method','symbol','topic','parameter_kind','measure_kind')]
+    # A narrative without a calculation context may have a source heading as
+    # its only topic. Never split comparable calculations by a table row id.
+    if (code == 'stability.conclusion' and not scope.get('topic') and not scope.get('method')
+            and not scope.get('mode') and not scope['scenario'].get('raw')
+            and not scope.get('symbol') and not row.get('subject_id')
+            and not scope['subject'].get('part_raw')):
+        heading = _key_text(row.get('item_key'))
+        if heading and not re.fullmatch(r'(?:[a-z]*|表|行|第)?[\d._-]+(?:项|行|表)?', heading):
+            axes[3] = heading
     return lib.digest([code, key, position, scope.get('role') or 'unknown', *axes,
                        scope.get('measurement') or None, stat, statement])
 
@@ -360,6 +369,7 @@ def _check_cells(active, proposed, compiled):
 def _view(paths, detail, entries, compiled, checks=None):
     decorated = deepcopy(entries)
     adopted = [r for r in decorated if r['status']=='adopted' and r['entry_kind']=='dossier']
+    current = {_record_key(r):r for r in adopted if r['collection_kind']=='attribute'}
     field_hashes = {f['code']:f['definition_hash'] for f in compiled['fields']}
     with nullcontext(checks) if checks is not None else PdfChecks(paths) as cache:
         for row in decorated:
@@ -367,6 +377,11 @@ def _view(paths, detail, entries, compiled, checks=None):
             if field_hashes.get(row['field_code']) != row['definition_hash']:
                 row['issues'].append('该字段的定义已变化，请核对当前值及其适用范围')
     for row in decorated:
+        # Match proposals under exactly the same scope and value axes as the eventual write.
+        if row['entry_kind']=='field_report' and row['status']=='pending':
+            previous = current.get(_record_key(row))
+            if previous:
+                row['current_record_id'] = previous['record_id']
         row['position_key'] = lib.digest([row.get('subject_id') or _key_text(row['item_key']), _position(row)])
         row['admissible'] = row['entry_kind']=='dossier' and row['status']=='adopted' and not row['issues']
         row['assessment_eligible'] = (row['admissible'] and row['collection_kind']=='attribute'
@@ -483,7 +498,11 @@ def _build_record(paths, body, detail, compiled, records, checks=None):
         normalization = attribute_contract.normalize_value(spec, raw_value, unit)
         source = _source(paths, body.get('source'), detail, actor, checks)
         if source['kind'] == 'document_excerpt':
-            quantities.check_excerpt(spec, raw_value, [r['quote'] for r in source['references']], unit)
+            recognition_cells.check_evidence(spec,raw_value,unit,normalization['normalized_value'],
+                                             [r['quote'] for r in source['references']])
+        elif source['kind'] == 'field_observation':
+            recognition_cells.check_evidence(spec,raw_value,unit,normalization['normalized_value'],
+                                             [source['original_description']], observation=True)
     else:
         if unit:
             raise ValueError('附件与外链无需填写单位')
@@ -596,9 +615,12 @@ def handle_report(paths, body):
                            and _record_key(r)==_record_key(target)), None)
             if existing:
                 if (body.get('replace_record_id')!=existing['record_id'] or
+                        type(body.get('replace_revision')) is not int or
                         body.get('replace_revision')!=existing['revision']):
                     raise AttributeConflict('此范围已有采用值，请先核实当前记录并明确替换')
                 target.update(record_id=existing['record_id'],revision=existing['revision']+1)
+            elif 'replace_record_id' in body or 'replace_revision' in body:
+                raise AttributeConflict('待替换值已变化，请重新核对原上报和当前值')
             adopt_rows(db,compiled,records,[target],method='handle_report')
             approval.update(target_record_id=target['record_id'],target_revision=target['revision'])
         attribute_journal.decide_report(db, row, approval)

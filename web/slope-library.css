@@ -68,3 +68,17 @@ dialog::backdrop { background:#17332c65; }
   .library-main .action-row { gap:.35rem; }
   .library-main .action-row .button { padding:.55rem; }
 }
+
+#archiveCorrection form { display:grid; gap:.7rem; border-left:3px solid var(--line); padding:0 0 .8rem 1rem; }
+#archiveCorrection .identity-grid { grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr)); }
+#archiveCorrection .identity-grid label { display:grid; gap:.4rem; min-width:0; }
+#archiveCorrection select, #archiveCorrection input { min-width:0; max-width:100%; }
+#archiveCorrection [data-impact]:not(:empty) { background:#f4f7f6; padding:.75rem; line-height:1.7; overflow-wrap:anywhere; max-height:16rem; overflow:auto; }
+#archiveCorrection button { justify-self:start; }
+#archiveCorrection [role=status] { color:var(--danger); }
+.source-values dl>div { display:grid; grid-template-columns:minmax(12rem,34%) minmax(0,1fr); gap:.7rem; border-top:1px solid var(--line,#d7e0dd); padding:.75rem 0; overflow-wrap:anywhere; }
+.source-values dt { font-weight:650; }
+.source-values dt small { display:block; font-weight:400; color:var(--muted,#516761); }
+.source-values dd { margin:0; white-space:pre-line; }
+.source-values [data-page] { border:0; background:none; color:var(--accent,#0c6459); text-decoration:underline; cursor:pointer; }
+@media(max-width:640px) { .source-values dl>div { grid-template-columns:1fr; gap:.3rem; } }

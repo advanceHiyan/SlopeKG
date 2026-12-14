@@ -18,7 +18,7 @@ async function fixture(t,viewport) {
   const document={id:'d',name:'勘察报告.pdf',source_hash:'abc',slopes:[archive],route:'agent',run_id:'t',
     slope_groups:[{id:'g',label:'工点甲',slope_id:'s1',member_ids:['g']}],adopted_fields:1};
   const sources=[{id:'g',snapshot:{id:'d',document:document.name,pdf_url:'/api/slope-library/source?source=abc',figures:[],
-    object:{facts:[{evidence:[{physical_page:5,image_url:'/api/slope-library/page?source=abc&page=5'}]}]}}}];
+    object:{facts:[{raw:{field:'坡高',value:'最大约28',unit:'m'},evidence:[{physical_page:5,image_url:'/api/slope-library/page?source=abc&page=5'}]}]}}}];
   const row={field_code:'height',raw_value:'最大约28',unit:'m',record_id:'h1',revision:1,status:'adopted',
     source:{kind:'manual',basis:'调查记录'},changes:[]};
   await page.route('**/*',async route=>{
@@ -78,9 +78,32 @@ test('a mobile source deep link stays read-only until the user enters the shared
   assert.equal(next.pathname,'/web/slope-review.html');
   assert.equal(next.searchParams.get('snapshot_id'),'d');
   assert.ok(await page.locator('[data-pdf]').isVisible());
+  assert.match(await page.locator('.source-values').innerText(),/坡高[\s\S]*最大约28 m[\s\S]*原页 5/);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   await page.locator('[data-dossier]').click();
   await page.locator('[data-supplement]').waitFor();
   assert.equal(new URL(page.url()).searchParams.get('slope_id'),'s1');
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   assert.equal(writes.length,0);
+});
+
+test('withdrawing requires an explicit choice, reason and a fresh review token',async t=>{
+  const {page,writes}=await fixture(t,{width:390,height:844});
+  page.setDefaultTimeout(5000);
+  await page.goto('http://slope.test/web/slope-library.html?slope_id=s1');
+  const box=page.locator('#archiveCorrection');
+  await box.locator('summary').click();
+  await box.locator('[name=operation]').selectOption('withdraw');
+  await box.locator('[name=entry]').selectOption('0');
+  assert.match(await box.locator('[data-impact]').innerText(),/最大约28/);
+  await box.locator('[name=actor]').fill('乙');
+  await box.locator('[name=reason]').fill('原件归属已核实有误');
+  await box.locator('[type=submit]').click();
+  assert.equal(writes.length,0);
+  await box.locator('[name=accepted]').check();
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  await box.locator('[type=submit]').click();
+  await page.locator('#message').filter({hasText:'已保存更正'}).waitFor();
+  assert.deepEqual(writes,[{operation:'withdraw',slope_id:'s1',version:'v1',record_id:'h1',record_revision:1,
+    actor:'乙',reason:'原件归属已核实有误',confirmed:true}]);
 });

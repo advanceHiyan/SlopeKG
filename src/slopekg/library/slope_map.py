@@ -32,7 +32,31 @@ def _coordinate(part, raw, unit):
     return float(coordinate) if coordinate.is_finite() and -limit <= coordinate <= limit else None
 
 
-_CONTROL = re.compile(r'控制点|水准点|导线点|监测点|测量基点|测站|(?:control|survey|monitoring)[ _-]?point', re.I)
+_CONTROL = re.compile(r'控制点|水准点|导线点|监测点|测量基点|测站|钻孔|勘探孔|孔口坐标|'
+                      r'(?:项目|工程|工区|测区|勘查区|勘察区)(?:区)?(?:中心|范围|坐标|经纬度)|'
+                      r'(?:control|survey|monitoring)[ _-]?point|bore[ _-]?hole|project[ _-]?cent(?:er|re)', re.I)
+_OWNER = re.compile(r'(?P<other>'+_CONTROL.pattern+r')|(?P<start>边坡起点)|(?P<end>边坡[止终]点)', re.I)
+
+
+def _coordinate_basis(record, text):
+    """An adjacent borehole cannot supply a missing axis in a mixed field note."""
+    if not _CONTROL.search(text):
+        return True
+    kind, part = _FIELDS[record['field_code']]
+    labels = list(_OWNER.finditer(text))
+    for i, label in enumerate(labels):
+        if label.lastgroup != kind:
+            continue
+        fragment = text[label.end():labels[i+1].start() if i+1<len(labels) else len(text)]
+        if part == 'crs':
+            codes = re.findall(r'WGS[ -]?84|EPSG\s*:\s*4326|GCJ[ -]?02', fragment, re.I)
+            if any(_coordinate(part, code, '') == _coordinate(part, record['raw_value'], '') for code in codes):
+                return True
+        else:
+            value = _coordinate(part, record['raw_value'], record['unit'].strip())
+            if value is not None and any(float(x)==value for x in re.findall(r'[+-]?\d+(?:\.\d+)?',fragment)):
+                return True
+    return False
 
 
 def _is_endpoint(record, objects):
@@ -45,8 +69,10 @@ def _is_endpoint(record, objects):
         return False
     if source['kind'] in {'manual','field_observation'}:
         basis = source.get('basis') if source['kind']=='manual' else source.get('original_description')
-        return bool(basis) and not _CONTROL.search(basis)
+        return bool(basis) and _coordinate_basis(record,basis)
     if source['kind'] != 'document_excerpt' or not source.get('source_record_id'):
+        return False
+    if not _coordinate_basis(record,'\n'.join(r.get('quote','') for r in source.get('references',[]))):
         return False
     obj = (objects or {}).get(source['binding_id'])
     if not obj or _CONTROL.search(obj['label']) or _CONTROL.search(str(obj['kind'])):

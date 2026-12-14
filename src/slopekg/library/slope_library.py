@@ -599,6 +599,12 @@ def detail(paths, *, slope_id='', binding_id='', snapshot_id='', db=None, compac
             document = {'id': snapshot_id, **state, 'source_summary': stored['source_summary'],
                         'document_id': stored['document_id'], 'selection': stored['selection'],
                         'selected_pages': stored['selected_pages'], 'coverage': stored['coverage']}
+            if state.get('route') == 'agent':
+                rid = state.get('run_id') or ''
+                folder = paths.output_dir / 'agent-recognition'
+                document['task_available'] = bool(re.fullmatch(r'agent-[A-Za-z0-9-]+', rid)
+                    and ((folder / 'runs' / rid / 'run.json').is_file() or
+                         (folder / 'history' / (rid + '.json')).is_file()))
             bindings = [dict(r) for r in db.execute('SELECT DISTINCT b.* FROM bindings b JOIN records r ON r.binding_id=b.id WHERE r.snapshot_id=? ORDER BY b.label', (snapshot_id,))]
         elif slope_id:
             bindings = [dict(r) for r in db.execute('SELECT * FROM bindings WHERE slope_id=?', (slope_id,))]

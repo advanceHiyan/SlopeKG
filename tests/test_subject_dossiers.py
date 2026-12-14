@@ -34,6 +34,55 @@ class SubjectDossierTests(unittest.TestCase):
         return attrs.save_adopted(self.paths,self.audit(sid,field_code=code,raw_value=value,
                                  source={'kind':'manual','basis':'复核现场填报'},**extra))['record']
 
+    def test_renamed_and_moved_manual_object_cannot_capture_an_unrelated_label(self):
+        sid=self.empty()
+        first=self.field(sid,'body.length_m','20m',item_key='W1')
+        attrs.amend(self.paths,self.audit(sid,operation='update_subject',
+                    subject_id=first['subject_id'],subject_revision=1,label='W2'))
+        other=self.field(sid,'body.height_m','8m',item_key='W1')
+        self.assertNotEqual(first['subject_id'],other['subject_id'])
+        fixed=self.field(sid,'body.height_m','7m',item_key='W2')
+        self.assertEqual(fixed['subject_id'],first['subject_id'])
+        with self.assertRaisesRegex(ValueError,'同名'):
+            attrs.amend(self.paths,self.audit(sid,operation='update_subject',
+                        subject_id=other['subject_id'],subject_revision=1,label='W2'))
+        attrs.amend(self.paths,self.audit(sid,operation='update_subject',
+                    subject_id=first['subject_id'],subject_revision=2,parent_id=other['subject_id']))
+        root=self.field(sid,'body.height_m','6m',item_key='W2')
+        self.assertNotEqual(first['subject_id'],root['subject_id'])
+        subjects={s['id']:s['display_path'] for s in attrs.view(self.paths,sid)['subjects']}
+        self.assertEqual(subjects[first['subject_id']],'W1 / W2')
+        self.assertEqual(subjects[root['subject_id']],'W2')
+
+    def test_human_citation_and_field_record_never_promote_designed_slope_angle(self):
+        import fitz
+        from slopekg.assessment import evidence_binding
+        doc=self.make('design')
+        note='原设计坡度40°，实际坡度35°'
+        with fitz.open(doc['path']) as pdf:
+            pdf[0].insert_text((30,190),note+'，最大坡高约27米',fontname='china-s')
+            pdf.saveIncr()
+        doc['source_sha256']=lib.file_hash(Path(doc['path']))
+        sid=self.commit(self.show(doc))['slopes'][0]['id']
+        src=attrs.view(self.paths,sid)['adopted_records'][0]['source']
+        excerpt={k:src[k] for k in ('kind','source_hash','binding_id','snapshot_id')}
+        excerpt.update(physical_page=1,quote=note)
+        observation=dict(kind='field_observation',observer='甲',observed_at='2025-01-01',
+                         original_description=note)
+        scope={'subject':{'part_raw':'整坡'},'stage':'current','role':'observed'}
+        def write(value,source,code='slope_gradient',unit='°'):
+            return attrs.save_adopted(self.paths,self.audit(sid,field_code=code,raw_value=value,
+                                      unit=unit,source=source,fact_scope=scope))
+        for source in (excerpt,observation):
+            with self.subTest(source=source),self.assertRaisesRegex(ValueError,'design_note'):
+                write(40,source)
+        with self.assertRaisesRegex(ValueError,'保留'):
+            write(27,dict(excerpt,quote='最大坡高约27米'),'slope_height_m','m')
+        write(35,excerpt)
+        angle,=[r for r in attrs.adopted_evidence(self.paths,sid) if r['field_code']=='slope_gradient']
+        self.assertEqual(angle['source']['verification'],'native_text_match')
+        self.assertEqual(evidence_binding.parameter(angle)['value'],35)
+
     def test_legacy_database_open_is_non_mutating(self):
         path=lib.database_path(self.paths)
         path.parent.mkdir(parents=True,exist_ok=True)

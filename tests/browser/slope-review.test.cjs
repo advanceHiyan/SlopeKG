@@ -63,6 +63,41 @@ async function setup(t,{query='?snapshot_id=doc',initial=snapshot(),reply}={}) {
   };
   return {w,$,doc,requests,click,change,confirm};
 }
+test('同一行有同值与异值选项，操作名称、影响合计和最终确认对应每个取值',async t=>{
+  const rows=[{id:'h',field_code:'height',state:'conflict',label:'坡高',old:'约28 m',
+    choices:[{id:'keep',value:'约28 m',same:true},{id:'replace',value:'约29 m',same:false}]}];
+  const {$,change,click,requests,confirm}=await setup(t,{initial:snapshot([group('g',{rows})])});
+  assert.match($('[data-row="0"]').options[1].textContent,/只补依据 约28/);
+  assert.match($('[data-row="0"]').options[2].textContent,/替换为 约29/);
+  change('[data-row="0"]','1');click('#review');
+  assert.match($('#summary').textContent,/补依据 0 项 · 替换 1 项/);
+  assert.match($('#summary').textContent,/约28 m → 约29 m/);click('#back');
+  change('[data-row="0"]','0');
+  assert.match($('#impact').textContent,/新增 0 项 · 补依据 1 项 · 替换 0 项/);
+  click('#review');assert.doesNotMatch($('#summary').textContent,/→/);click('#back');
+  confirm();await tick();
+  assert.deepEqual(requests[1].groups,[{id:'g',accept:['keep']}]);
+});
+test('同一原件多个工点位置相同分别保留，不阻塞无关工点',async t=>{
+  const blocked={slope_id:'',slope_name:'',problem:'同一份资料中多个工点位置相同',targets:[{id:'@new',name:'新建档案'}]};
+  const ui=await setup(t,{initial:snapshot([group('x',blocked),group('y',blocked),group('z')])});
+  assert.equal(ui.doc.querySelectorAll('form[data-target]').length,2);
+  assert.equal(ui.doc.querySelectorAll('[data-include]').length,1);
+  ui.click('#includeAll');ui.confirm();await tick();
+  assert.deepEqual(ui.requests[1].groups,[{id:'z',accept:['a','b']}]);
+});
+test('two like-named source parts keep their parent and confirmed archive path through saving',async t=>{
+  const rows=['北段','南段'].map((p,i)=>({id:'r'+i,label:'长度',field_code:'body.length_m',state:'conflict',
+    part:'W1',subject_label:p+' / W1',old:'7 m',value:'9 m',source:[source(3,'实测')]}));
+  const subject_matches=[{id:'binding',name:'W1',display_path:'南段 / W1',choices:[{id:'s1',label:'W2',display_path:'南段 / W2'}]}];
+  const {doc,$,click,change}=await setup(t,{initial:snapshot([group('g',{rows,subject_matches})])});
+  assert.match($('.local-match .resolve summary').textContent,/南段 \/ W1/);
+  assert.match($('.local-match [name=subject_id]').textContent,/南段 \/ W2/);
+  assert.match(doc.querySelectorAll('.state-conflict th small')[0].textContent,/北段 \/ W1/);
+  change('[data-row="1"]','0');click('#review');
+  assert.match($('#summary').textContent,/南段 \/ W1/);assert.doesNotMatch($('#summary').textContent,/北段/);
+});
+
 test('equal conditions on different objects stay distinct from the comparison through evidence and confirmation',async t=>{
   const rows=['W5','W6'].map(id=>({id,label:'稳定性系数',field_code:'stability.factor',state:'conflict',stage:'current',
     part:'天然 · '+id,scenario:'天然',scope:'计算 · Fs',old:'1.19',value:'1.15',old_source:[source(5,id+' 旧')],source:[source(6,id+' 新')]}));
@@ -119,6 +154,8 @@ test('resolve selected conflicts, exclude a row and a group, and transmit only s
   const ui=await setup(t,{initial:snapshot([group(),group('g2',{name:'新边坡',slope_id:'',slope_name:''})])});
   const {$,change,click,requests}=ui;
   assert.match($('#groups').textContent,/新建档案/);
+  assert.equal($('#review').disabled,true);
+  click('#includeAll');
   change('#groupJump','1');assert.ok($('[data-group="1"] .group-body').open);
   click('[data-group="1"] [data-include]');
   assert.ok($('[data-group="1"] [data-row="0"]').disabled);
@@ -140,6 +177,11 @@ test('multiple sites are accepted together, with conflict-only and blocked sites
   ])});
   assert.match(ui.$('#groups').textContent,/归属资料不全/);
   assert.equal(ui.$('[data-group="2"] [data-include]'),null);
+  assert.equal(ui.$('#review').disabled,true);
+  ui.click('#includeAll');
+  ui.click('#clearAll');
+  assert.equal(ui.$('#review').disabled,true);
+  ui.click('#includeAll');
   ui.confirm();await until(()=>!ui.$('#receipt').hidden);
   assert.deepEqual(ui.requests[1].groups,[{id:'g1',accept:['a','b']},{id:'g2',accept:['a','b']}]);
 });
@@ -150,6 +192,7 @@ test('a disputed target requires a reason, resubmits a preview and retains unaff
   }});
   const {$,click,change,requests}=ui;
   assert.ok($('[data-group="1"] [data-row="0"]').disabled);
+  click('[data-group="0"] [data-include]');
   click('[data-group="0"] [data-row="1"]');
   change('[name=slope_id]','s2');
   change('[name=reason]','   ');

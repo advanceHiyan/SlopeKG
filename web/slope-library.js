@@ -12,7 +12,7 @@
   const documentId=query.get('document_id') || query.get('document');
   const recognitionLabels={partial:'识别部分完成',interrupted:'识别已中断',failed:'识别失败',cancelled:'识别已停止'};
   const fields={route_code:'路线编号',side:'左右侧',start_station_m:'起点桩号',end_station_m:'终点桩号',
-    namespace:'编号所属单位或项目',external_id:'边坡编号'};
+    station_system:'里程体系',namespace:'编号所属单位或项目',external_id:'边坡编号'};
   const join=values=>values.filter(Boolean).join(' · ');
   const views=new Map();
   let catalog={slopes:[],snapshots:[]},current,selected,profile,assessment;
@@ -126,18 +126,19 @@
     renderList();
     return true;
   }
-  const display=(attrs,code)=>code.endsWith('_m') ? station(attrs[code]) : attrs[code];
+  const display=(attrs,code)=>code.endsWith('_m') ? (attrs[code.slice(0,-1)+'raw'] || station(attrs[code])) : attrs[code];
   function identityHTML(identity) {
     if (!identity) return '<p class="library-warning">无法读取身份信息，请重新打开这处档案。</p>';
     const attrs=identity.attributes || {};
     const history=(identity.history || []).map(event=>{
       const changes=Object.entries(event.changes).map(([code,change])=>{
-        const title=code==='name'?'边坡名称':fields[code];
+        const title=code==='name'?'边坡名称':fields[code]||({label:'局部对象',parent_id:'上级对象',
+          start_station_raw:'起点原文',end_station_raw:'终点原文'})[code]||'身份记录';
         const value=v=>v==null?'未填':display({[code]:v},code);
         return `${title}　${value(change.before)} → ${value(change.after)}`;
       });
       return `<article><strong>${esc(event.actor)}</strong> · ${esc(new Date(event.at).toLocaleString('zh-CN'))}
-        <p>${esc(event.reason)}</p>${changes.map(c=>`<p>${esc(c)}</p>`).join('')}</article>`;
+        <p>${esc(join([event.subject_label,event.reason]))}</p>${changes.map(c=>`<p>${esc(c)}</p>`).join('')}</article>`;
     }).join('');
     return `<dl class="identity-grid">${Object.entries(fields).map(([code,title])=>
       `<div><dt>${title}</dt><dd>${esc(display(attrs,code) || '未填')}</dd></div>`).join('')}</dl>
@@ -162,6 +163,8 @@
         ${[...files].map(([id,file])=>`<p><a href="${esc(link('slope-library',{snapshot_id:id}))}">${esc(file.document)}</a>
           <a target="_blank" rel="noopener" href="${esc(local(file.pdf_url))}">打开原件 ↗</a></p>`).join('')}</details>`:''}
       <section id="attributes" data-attribute-panel></section>
+      <details class="library-manage" id="archiveCorrection"><summary>纠正归属或撤回采用</summary>
+        <p role="status"></p></details>
       <details class="library-manage"><summary>档案管理</summary><p>系统编号　${esc(slope.id)}</p>
         <button type="button" class="library-danger" data-remove-kind="slope" data-remove-id="${esc(slope.id)}">删除边坡…</button>
       </details>`;
@@ -185,6 +188,27 @@
     const extra=others.length?`<details data-embedded-figures><summary>未分类的内嵌区域（${others.length} 项，可能含重复或碎片）</summary>${links(others)}</details>`:'';
     return associated+`<details data-figure-catalog><summary>全文图片目录（${named.length?named.length+' 项':'仅有未分类区域'}）</summary>${links(named)}${extra}</details>`;
   }
+  function originalValues(rows, title) {
+    if (!rows.length) return '';
+    const format=value=>Array.isArray(value)?value.map(format).join('、'):
+      typeof value==='boolean'?(value?'是':'否'):value && typeof value==='object'?JSON.stringify(value):String(value??'');
+    return `<details class="source-values"${rows.length<10?' open':''}>
+      <summary>${title}（${rows.length} 条）</summary>
+      <p class="small">以下为这份资料的原始记录，打开「核对入库」可查看拟填值、差异和未填原因。</p>
+      <dl>${rows.map(({owner,fact})=>{
+        const raw=fact.raw || {};
+        const label=fact.field_label || raw.field || '原文';
+        const body=format(raw.value);
+        const refs=Array.from(new Set((fact.evidence || []).map(ref=>ref.physical_page || ref.page)));
+        const note=join([...new Set([owner,raw.scope,raw.item_key,raw.condition,raw.time])]);
+        return `<div><dt>${esc(label)}${note?`<small>${esc(note)}</small>`:''}</dt><dd>${esc(body || '原文未给值')}${body && raw.unit && !body.endsWith(raw.unit)?' '+esc(raw.unit):''}
+          ${refs.map(p=>{
+            const ref=fact.evidence.find(e=>(e.physical_page || e.page)===p);
+            const url=local(ref.image_url);
+            return Number.isInteger(p) && p>0 && url?`<button type="button" class="text-link" data-page="${p}" data-image="${esc(url)}">原页 ${p}</button>`:'';
+          }).join(' ')}</dd></div>`;
+      }).join('')}</dl></details>`;
+  }
   function sourceHTML(data) {
     const {document:doc,sources}=data;
     const file=sources[0]?.snapshot;
@@ -193,9 +217,13 @@
     const active=sites.find(c=>c.id===views.get(doc.id)) || sites[0];
     const activeIndex=sites.indexOf(active);
     const members=new Set(active?.member_ids || []);
-    const pages=new Map();
+    const pages=new Map(), values=[], common=[];
+    const assigned=new Set(sites.flatMap(s=>[s.id,...(s.member_ids || [])]));
     for (const source of sources) {
+      const rows=(source.snapshot?.object?.facts || []).filter(f=>f.raw).map(fact=>({owner:source.label===active?.label?'':source.label,fact}));
+      if (active && !assigned.has(source.id)) common.push(...rows);
       if (active && active.id!==source.id && !members.has(source.id)) continue;
+      values.push(...rows);
       for (const fact of source.snapshot?.object?.facts || []) {
         for (const ref of fact.evidence || []) {
           const p=ref.physical_page || ref.page;
@@ -203,7 +231,7 @@
         }
       }
     }
-    const task=doc.route==='agent' && doc.run_id ? link('pdf-ingestion',{run:doc.run_id,tab:'results',stage:'facts'}) : '';
+    const task=doc.task_available!==false && doc.route==='agent' && doc.run_id ? link('pdf-ingestion',{run:doc.run_id,tab:'results',stage:'facts'}) : '';
     const detail=[recognitionLabels[doc.recognition_status],doc.selected_pages?.length && `已选 ${doc.selected_pages.length} 页`,
       sites.length && `${sites.length} 处边坡`, `${doc.adopted_fields || 0} 项已采用`].filter(Boolean).join(' · ');
     const go=(index,title)=>sites[index] ? `<button type="button" data-case="${esc(sites[index].id)}" class="button secondary">${title}</button>` :
@@ -225,6 +253,8 @@
         ${active.slope_id?`<p class="small">采用 ${esc(active.adopted_fields || 0)} 项</p>`:'<p class="small">尚无对应的边坡档案。</p>'}
       </section>`:''}
       <section class="source-pages">
+        ${originalValues(values,active?'本处原始识别值':'原始识别值')}
+        ${originalValues(common,'公共及未归属资料')}
         ${pages.size?`<details><summary>${active?'本处':'资料'}原页（${pages.size} 页）</summary>
           <div class="page-links">${[...pages].sort(([a],[b])=>a-b).map(([p,url])=>
             `<button class="button secondary" data-page="${p}" data-image="${esc(url)}" type="button">第 ${p} 页</button>`).join('')}</div>
@@ -235,10 +265,124 @@
         <button type="button" class="library-danger" data-remove-kind="source" data-remove-id="${esc(doc.id)}">删除这份资料…</button>
       </details>`;
   }
+  async function corrections(data) {
+    const box=$('archiveCorrection'), status=box.querySelector('[role=status]');
+    if (box.dataset.ready) return;
+    box.dataset.ready='loading';
+    status.textContent='正在核对档案值和来源…';
+    const id=data.slope.id;
+    let view;
+    try {
+      view=await getJson(api+'/attributes?'+params({slope_id:id}));
+    } catch (error) {
+      delete box.dataset.ready;
+      status.textContent=error.message+' 收起后重新打开可重试。';
+      return;
+    }
+    if (!box.isConnected || current!==data || view.slope_id!==id) return;
+    box.dataset.ready='yes';
+    const subjects=view.subjects||[], values=view.adopted_records||[];
+    const subjectName=entry=>subjects.find(s=>s.id===entry)?.label||'直接属于边坡';
+    const sourceName=s=>s.document||s.basis||s.original_description||'现场记录';
+    const namedSubject=s=>join([s.parent_id&&subjectName(s.parent_id),s.label]);
+    const valueText=r=>join([r.field_label,r.subject_id&&subjectName(r.subject_id),r.item_key,
+      r.fact_scope?.topic,r.fact_scope?.scenario?.raw,r.fact_scope?.observation_time?.raw,
+      (Array.isArray(r.raw_value)?r.raw_value.join('、'):String(r.raw_value))+(r.unit||'')]);
+    const roots=data.sources.filter(s=>s.id===s.group_id);
+    const withdrawn=(view.records||[]).filter(r=>r.status==='withdrawn');
+    const panel=document.createElement('div');
+    box.append(panel);
+    const actions=[
+      ['update_subject','更正局部对象',subjects,namedSubject],
+      ['withdraw','撤回一项采用值',values,valueText],
+      ['release','解除资料工点关联',roots,s=>join([s.snapshot.document,s.label])]
+    ].filter(a=>a[2].length);
+    status.textContent=actions.length?'':'暂无可更正的对象、属性或资料。';
+    panel.innerHTML=(withdrawn.length?`<details><summary>已撤回（${withdrawn.length}）</summary>
+      ${withdrawn.map(r=>`<p>${esc(valueText(r))}<br>${esc(join([r.recorded_by,r.reason,sourceName(r.source)]))}</p>`).join('')}</details>`:'')+
+      (actions.length?`<form>
+       <div class="identity-grid"><label>操作<select name="operation">${actions.map(a=>`<option value="${a[0]}">${a[1]}</option>`).join('')}</select></label>
+       <label>更正对象<select name="entry" required></select></label></div>
+       <div data-editor></div><div data-impact></div>
+       <div class="identity-grid"><label>核对人<input name="actor" required maxlength="100"></label>
+       <label>更正依据<input name="reason" required maxlength="4000"></label></div>
+       <label><input name="accepted" type="checkbox" required> 我已核对目标和影响，确认更正</label>
+       <button class="button secondary" type="submit">保存更正</button></form>`:'');
+    if (!actions.length) return;
+    const form=panel.querySelector('form');
+    const control=name=>form.elements.namedItem(name);
+    const action=()=>actions.find(a=>a[0]===control('operation').value);
+    const entry=()=>action()[2][control('entry').value];
+    const editor=form.querySelector('[data-editor]'), impact=form.querySelector('[data-impact]');
+    function showTarget(){
+      const item=entry(), op=action()[0];
+      control('accepted').checked=false;
+      editor.replaceChildren();
+      impact.textContent='';
+      if (!item) return;
+      if (op==='update_subject'){
+        const bound=data.sources.some(s=>s.subject_id===item.id);
+        const ids=new Set([item.id]);
+        for(let i=0;i<subjects.length;i++)
+          for(const s of subjects) if(ids.has(s.parent_id)) ids.add(s.id);
+        editor.innerHTML=`<div class="identity-grid"><label>名称<input name="label" required maxlength="500" value="${esc(item.label)}"></label>
+          <label>上级对象<select name="parent_id" ${bound?'disabled':''}><option value="">直接属于边坡</option>
+          ${subjects.filter(s=>!ids.has(s.id)).map(s=>`<option value="${esc(s.id)}">${esc(namedSubject(s))}</option>`).join('')}
+          </select></label></div>`;
+        control('parent_id').value=item.parent_id||'';
+        const refs=values.filter(r=>ids.has(r.subject_id));
+        const sources=[...new Set(refs.map(r=>sourceName(r.source)))];
+        impact.textContent=join([refs.length+' 项关联值',sources.join('、'),bound?'已连到原件，如需改归属请先解除错误关联。':
+          '仅改名不影响判断。改变上级后，相关值及其研判需复核。']);
+      }else if(op==='withdraw'){
+        impact.textContent=join([valueText(item),sourceName(item.source),
+          '撤回后退出当前档案和研判取值，原值、依据和修改记录保留。']);
+      }else{
+        const ids=new Set(data.sources.filter(s=>s.group_id===item.id).map(s=>s.id));
+        const affected=values.filter(r=>[r.source,...(r.supporting_sources||[]),...(r.source.verified_assets||[])].some(s=>ids.has(s.binding_id)));
+        impact.innerHTML=`<p>${esc(item.snapshot.document)} · ${esc(item.label)}，共 ${ids.size} 个来源对象，涉及 ${affected.length} 项。无其他有效依据的值将撤回，其他来源仍保留。原件和识别资料保留，可重新核对入库。</p>
+        ${affected.map(r=>`<div>${esc(valueText(r))}</div>`).join('')}`;
+      }
+    }
+    control('operation').onchange=()=>{
+      const [, ,list,label]=action();
+      control('entry').innerHTML='<option value="">请选择具体目标</option>'+
+        list.map((item,i)=>`<option value="${i}">${esc(label(item))}</option>`).join('');
+      showTarget();
+    };
+    control('operation').onchange();
+    control('entry').onchange=showTarget;
+    editor.oninput=()=>{control('accepted').checked=false;};
+    form.onsubmit=async event=>{
+      event.preventDefault();
+      const item=entry();
+      if(!item || form.inert || !form.reportValidity() || current!==data) return;
+      const body={operation:action()[0],slope_id:id,version:view.version,actor:control('actor').value.trim(),
+        reason:control('reason').value.trim(),confirmed:control('accepted').checked};
+      if(body.operation==='update_subject') Object.assign(body,{subject_id:item.id,subject_revision:item.revision,
+        label:control('label').value.trim(),parent_id:control('parent_id').value||null});
+      if(body.operation==='withdraw') Object.assign(body,{record_id:item.record_id,record_revision:item.revision});
+      if(body.operation==='release') body.binding_id=item.id;
+      form.inert=true; status.textContent='正在保存更正…';
+      try{
+        await requestJson(api+'/attributes',{method:'POST',body});
+      }catch(error){
+        form.inert=false; status.textContent=error.message;
+        return;
+      }
+      if(current===data){
+        message('已保存更正。原始资料和历史研判仍可查。');
+        await select('slope',id);
+      }
+      refresh().catch(e=>message('已保存，但列表刷新失败。'+e.message,true));
+    };
+  }
   function draw(hash='') {
     if (current.slope) {
       const {slope}=current;
       $('detail').innerHTML=dossier(current);
+      const context=current;
+      $('archiveCorrection').ontoggle=e=>{ if(e.target.open && current===context) corrections(context); };
       const host=$('attributes');
       if (window.SlopeKGAttributes) {
         window.SlopeKGAttributes.mount(host,slope,supplementURL).then(()=>{
@@ -306,7 +450,16 @@
     const attributes={};
     for (const code of Object.keys(fields)) {
       const value=$('master-'+code).value.trim();
-      if (value) attributes[code]=code.endsWith('_m')?meters(value):value;
+      if (!value) continue;
+      if(code.endsWith('_m')){
+        attributes[code.slice(0,-1)+'raw']=value;
+        const m=meters(value);
+        if(/^\d+(\.\d+)?$/.test(m)) attributes[code]=m;
+      } else attributes[code]=value;
+    }
+    if(!attributes.route_code || !attributes.start_station_m || !attributes.end_station_m){
+      delete attributes.start_station_m;
+      delete attributes.end_station_m;
     }
     Object.assign(body,{name:$('identityName').value.trim(),actor:$('identityActor').value.trim(),
       reason:$('identityReason').value.trim(),attributes,confirmed:true});

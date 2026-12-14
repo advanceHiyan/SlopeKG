@@ -292,10 +292,13 @@ def _read_family(db, families, specs, checks, group, resolutions, subjects, curr
                     continue
                 citations = _unique([c for row in current.values() if row.get('subject_id')==s['id']
                                      for c in _cites(row['source'])])
-                choices.append({'id':s['id'], 'label':s['label'], 'source':citations,
+                choices.append({'id':s['id'], 'label':s['label'], 'display_path':s['display_path'], 'source':citations,
                                 'revision':s['scope_revision']})
             if choices:
-                links[bid] = {'id':bid,'name':known[bid]['label'], 'choices':choices,
+                parent = stored.get(part.get('parent_id'))
+                name = known[bid]['label']
+                links[bid] = {'id':bid,'name':name, 'choices':choices,
+                              'display_path':parent['display_path']+' / '+name if parent else name,
                               'source':_cites(source),'parent':part.get('parent_id')}
 
 
@@ -460,8 +463,9 @@ def _preview(db, paths, body, inputs, checks):
                               {key:v['revision'] for key,v in item['members'].items()}])
             if not target and identity.compare(data,item['identity'])[1]:
                 group['problem'] = '多份资料指向同一位置但编号或范围不一致，请分资料核实'
-        incoming = _read_family(db,family,inputs.specs,checks,group,resolutions,
-                                dossier['subjects'] if target else [],current)
+        subjects = dossier['subjects'] if target else []
+        paths_by_id = {s['id']:s['display_path'] for s in subjects}
+        incoming = _read_family(db,family,inputs.specs,checks,group,resolutions,subjects,current)
         for link in group['subject_matches']:
             if link['id'] in resolutions:
                 chosen=resolutions[link['id']]['subject_id']
@@ -477,6 +481,8 @@ def _preview(db, paths, body, inputs, checks):
             old, values = current.get(key),incoming.get(key,[])
             spec = inputs.specs[(old or values[0])['field_code']]
             row, options = _row(group,key,old,values,spec)
+            if row.get('subject_id') in paths_by_id:
+                row['subject_label'] = paths_by_id[row['subject_id']]
             if spec['code']=='design_note':
                 row['reason'] = '仅保留设计依据，不改变现状，不参与现状研判。'
             group['rows'].append(row)

@@ -142,7 +142,7 @@
   function welcome(){
     if(waitingForOtherJob())return `<div class="welcome"><h2>正在等待后台任务</h2><p>${busyMessage()}</p><button class="primary" data-choose disabled>选择资料</button></div>`;
     if(busy)return `<p role="status">${esc(blockingJob.message||'正在准备所选资料…')}</p>`;
-    if(selected.size)return `<div class="welcome"><div class="agent-avatar">▤</div><h2>已选 ${selected.size} 份资料</h2><p>填写识别要求，点击开始识别。</p><button class="primary" data-choose>核对资料与发送范围</button></div>`;
+    if(selected.size)return `<div class="welcome"><div class="agent-avatar">▤</div><h2>已选 ${selected.size} 份资料</h2><p>本次处理整份所选 PDF。仅准备资料在本机完成，开始智能识别会向所选模型发送入模页面。</p><button class="primary" data-choose>查看或更换所选资料</button></div>`;
     return '<div class="welcome"><div class="agent-avatar">✦</div><h2>选择资料，开始识别</h2><p>上传或选择 PDF，再填写识别要求。</p><button class="primary" data-choose>选择资料</button></div>';
   }
   function dossierLink() {
@@ -174,8 +174,9 @@
     if (!current.can_resume) return '';
     const waiting = sending;
     const facts = current.summary?.facts || 0;
-    return `<p>${facts ? '沿用已有草稿。' : '沿用原资料和识别要求。'}${resumeNotice()}</p>
-      <p class="small">重试或继续识别会再次调用模型。</p><button type="button" class="button secondary" data-resume ${waiting || busy || sending ? 'disabled' : ''}>${waiting ? '正在启动…' : facts ? '继续识别' : '使用原资料重试'}</button>
+    const hasDraft=facts && current.summary?.valid_facts!==0;
+    return `<p>${hasDraft ? '沿用已有草稿。' : '沿用原资料和识别要求。'}${resumeNotice()}</p>
+      <p class="small">重试或继续识别会再次调用模型。</p><button type="button" class="button secondary" data-resume ${waiting || busy || sending ? 'disabled' : ''}>${waiting ? '正在启动…' : hasDraft ? '继续识别' : '使用原资料重试'}</button>
       ${resumeError ? `<p role="alert">${esc(resumeError)}</p>` : ''}`;
   }
   function recoveryPanel(errors){
@@ -187,12 +188,13 @@
     else if(/max_tokens|length limit|truncat|截断|输出.*上限/i.test(raw))reason='模型输出达到长度限制，结果不完整。';
     else if(/次数上限|max.?calls/i.test(raw))reason='已达到本次模型请求次数上限。';
     else if(/timeout|timed out|超时/i.test(raw))reason='等待模型服务响应超时。';
+    else if(current.usage?.incomplete_requests || /\btransport_error\b|HTTP 502/i.test(raw))reason='有模型请求未取得完整回执，当前结果无法交付。';
     else if(/Connection|disconnected|network|连接|断开/i.test(raw))reason='与模型服务的连接中断。';
     else if(current.processing_status==='cancelled')reason='任务已停止。';
     else if(current.processing_status==='interrupted')reason='任务执行已中断。';
     else if(!failed)reason='本次任务存在需要核对的问题。';
     return `<section class="assessment-handoff" data-task-recovery><h3>${failed?'识别未完成':'识别待处理'}</h3><p>${esc(reason)}</p>
-      <p>${facts?`已保存 ${number(facts)} 条原文记录，完整性检查通过后可核对采用。`:'本次保存了 0 条识别值，没有可采用的记录。'}</p>
+      <p>${facts && current.summary?.valid_facts===0 ? `保留 ${number(facts)} 条未通过校验的草稿，暂无可采用的识别值。` : facts?`已保存 ${number(facts)} 条原文记录，完整性检查通过后可核对采用。`:'本次保存了 0 条识别值，没有可采用的记录。'}</p>
       ${current.can_resume?recoveryAction():'<p>可新建识别任务，重新选择原资料。再次识别会调用模型。</p><button type="button" class="button secondary" data-new-task>新建识别任务</button>'}
       ${waitingForOtherJob()?`<p>${busyMessage()}</p>`:''}
       ${errors.length?`<details><summary>查看技术详情（${errors.length} 项）</summary><div>${errors.map(e=>`<p>${esc(e)}</p>`).join('')}</div></details>`:''}</section>`;

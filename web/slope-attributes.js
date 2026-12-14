@@ -63,10 +63,20 @@
     return [...words].join(' · ');
   }
 
+  // A name in the source (e.g. W1) can recur under two different parents or predate a correction.
+  function ownerLabel(view,subjectId,key) {
+    const subject=subjectId && view.subjects?.find(s=>s.id===subjectId);
+    const path=subject && (subject.display_path || subject.label);
+    if (!path || path===key) return key;
+    return !key || subject.label===key ? path : path+' · 原记录 '+key;
+  }
+
+  const measures = {metric:'测项',direction:'方向',type:'读数类型',basis:'基准说明',datum:'基准值',start:'起算时间'};
   function scopeText(scope={},key='') {
     return scopeLabel([scope.subject?.part_raw, stages[scope.stage] && scope.stage!=='unknown' && stages[scope.stage],
-      roles[scope.role] && scope.role!=='unknown' && roles[scope.role],scope.mode,scope.symbol,
-      scope.scenario?.raw,scopeTime(scope.observation_time),scope.note],key);
+      roles[scope.role] && scope.role!=='unknown' && roles[scope.role],scope.mode,scope.method,scope.topic,scope.parameter_kind,scope.measure_kind,scope.symbol,
+      ...Object.entries(measures).map(([k,title])=>scope.measurement?.[k] && title+' '+scope.measurement[k]),
+      scope.scenario?.status==='not_applicable'?'工况不适用':scope.scenario?.raw,scopeTime(scope.observation_time),scope.note],key);
   }
 
   function pageLink(source, page) {
@@ -150,6 +160,7 @@
   function attributeRows(fields,view) {
     const single = new Map(), groups = new Map(), byCode = new Map(fields.map(f=>[f.code,f]));
     for (const row of view.adopted_records) {
+      if (row.is_field_report) continue;
       const path = byCode.get(row.field_code)?.repeat_path;
       let values = single;
       if (path) {
@@ -157,10 +168,10 @@
         // same position as comparison. A new sibling inherits no source or method.
         const {subject,observation_time,stage,scenario} = row.fact_scope || {};
         const seed = {subject,observation_time,stage,scenario};
-        const id = row.position_key || JSON.stringify([row.item_key,seed]);
+        const id = JSON.stringify([row.subject_id,row.position_key || [row.item_key,seed]]);
         if (!groups.has(path)) groups.set(path,new Map());
         const positions = groups.get(path);
-        if (!positions.has(id)) positions.set(id,{key:row.item_key,seed,values:new Map()});
+        if (!positions.has(id)) positions.set(id,{key:row.item_key,subjectId:row.subject_id,seed,values:new Map()});
         values = positions.get(id).values;
       }
       if (!values.has(row.field_code)) values.set(row.field_code,[]);
@@ -168,23 +179,17 @@
     }
     const rows = [];
     const identity = view.identity_values || {};
-    function add(spec,{key='',seed,values=single}={}) {
+    function add(spec,{key='',seed,subjectId,values=single}={}) {
       const readOnly = spec.identity || Object.hasOwn(identity,spec.code);
       const records = values.get(spec.code) || [];
       const value = identity[spec.code];
-      if (readOnly || !records.length) rows.push({spec,key,seed,readOnly,value,filled:present(value)});
+      if (readOnly || !records.length) rows.push({spec,key,seed,subjectId,readOnly,value,filled:present(value)});
       else records.forEach((record,i)=>rows.push({spec,key:record.item_key,record,filled:true,last:i===records.length-1}));
     }
-    const seen = new Set();
     for (const spec of fields) {
-      const path = spec.repeat_path;
-      if (!path) { add(spec); continue; }
-      if (seen.has(path)) continue;
-      seen.add(path);
-      const children = fields.filter(child=>child.repeat_path===path);
-      for (const group of groups.get(path)?.values() || [{}]) {
-        for (const child of children) add(child,group);
-      }
+      // Preserve the dictionary order even when an object owns several fields.
+      if (!spec.repeat_path) add(spec);
+      else for (const group of groups.get(spec.repeat_path)?.values() || [{}]) add(spec,group);
     }
     return rows;
   }
@@ -201,9 +206,10 @@
     const list=lengths.includes(spec.unit) ? '<datalist id="attributeUnits">'+lengths.map(u=>`<option value="${u}"></option>`).join('')+'</datalist>' : '';
     return `<label>原单位<input name="unit" value="${esc(unitName(current))}" ${list?'list="attributeUnits"':''}></label>${list}`;
   }
-  function formMarkup({spec,record,key,seed},view,scopeUI) {
+  function formMarkup({spec,record,key,seed,subjectId},view,scopeUI) {
     const row = record || {}, scope = row.fact_scope || seed || {}, source = row.source || {};
-    const context=scopeLabel([key,scope.subject?.part_raw,scope.scenario?.raw]);
+    const owner=ownerLabel(view,row.subject_id || subjectId,key);
+    const context=scopeLabel([owner,scope.subject?.part_raw===key?'':scope.subject?.part_raw,scope.scenario?.raw]);
     const reference = isReference(spec), attachment = spec.collection_kind==='attachment';
     const figures = view.reference_options?.archived_figures || [];
     const selected = value => value ? ' selected' : '';
@@ -255,10 +261,16 @@
       </fieldset>
       <details data-scope-details ${scopeText(scope) || spec.repeat_path ? 'open':''}><summary>部位、时间及工况</summary>
         <div class="attribute-grid">
-          <label>阶段<select name="stage">${options(stages,scope.stage)}</select></label>
-          <label>用途<select name="role">${options(roles,spec.code==='stability.factor'?'computed':
-            spec.code==='stability.requirement'?'requirement':scope.role)}</select></label>
-          <label>破坏模式或方法<input name="mode" value="${esc(scope.mode)}"></label>
+          <label>阶段<select name="stage">${options(stages,spec.code==='design_note'?'design':scope.stage)}</select></label>
+          <label>用途<select name="role">${options(roles,spec.code==='design_note'?'design':spec.code==='stability.factor'?'computed':
+            spec.code==='stability.requirement'?'requirement':spec.code==='stability.conclusion'?'judgement':scope.role)}</select></label>
+          <label>破坏模式<input name="mode" value="${esc(scope.mode)}"></label>
+          ${(spec.code.startsWith('stability.') || scope.method)?`<label>计算方法<input name="method" value="${esc(scope.method)}"></label>`:''}
+          ${spec.code==='conclusion'||scope.topic?`<label>结论主题<input name="topic" value="${esc(scope.topic)}"></label>`:''}
+          ${spec.code.startsWith('material.')||scope.parameter_kind?`<label>参数口径<input name="parameter_kind" placeholder="如试验值、推荐值" value="${esc(scope.parameter_kind)}"></label>`:''}
+          ${spec.code==='seismic_fortification_level'||scope.measure_kind?`<label>设防类别<input name="measure_kind" value="${esc(scope.measure_kind)}"></label>`:''}
+          ${spec.code==='monitoring.measurement'||scope.measurement?Object.entries(measures).map(([k,title])=>
+            `<label>${title}<input name="measurement.${k}" ${k==='type'?'placeholder="绝对、累计或增量"':''} value="${esc(scope.measurement?.[k])}"></label>`).join(''):''}
           <label>原文符号<input name="symbol" value="${esc(scope.symbol)}"></label>
           <label>适用范围说明<input name="scope_note" value="${esc(scope.note)}"></label>
         </div>${reference?'':scopeUI.editor(scope,'attribute_scope')}
@@ -267,7 +279,11 @@
       <h4>${record?'修改':'填写'} · ${esc(label(spec))}${context?' · '+esc(context):''}</h4>
       <details class="attribute-form-help"><summary>查看属性说明</summary>${fieldHelp(spec)}</details>
       ${record ? `<p class="small">当前值　${esc(displayValue(row,view))}。原值和原依据保留在修改记录中。</p>`:''}
-      ${spec.repeat_path ? `<label>所属对象<input name="item_key" value="${esc(key)}" placeholder="填写具体部位、设施或记录名称" required ${key?'readonly':''}></label>`:''}
+      ${!reference && !record && !subjectId && view.subjects?.length?`<label>关联已有部位或对象<select name="subject_id">
+        <option value="">不关联已有对象</option>
+        ${view.subjects.map(s=>`<option value="${esc(s.id)}">${esc(s.display_path || s.label)}</option>`).join('')}
+      </select></label>`:''}
+      ${spec.repeat_path ? `<label>${key && owner!==key?'原记录名称':'所属对象'}<input name="item_key" value="${esc(key)}" placeholder="填写具体部位、设施或记录名称" required ${key?'readonly':''}></label>`:''}
       ${input}
       ${reference?registration:evidence}
       <div class="attribute-grid">
@@ -316,10 +332,16 @@
       const entered = scopeUI.read(form.querySelector('.scope-editor'),slopeId);
       scope={...original,...entered};
       // Editing a value must not create a scope change for previously absent options.
-      for (const key of ['stage','role','symbol','mode','note']) {
+      for (const key of ['stage','role','symbol','mode','method','topic','measure_kind','parameter_kind','note']) {
+        if (!form.elements.namedItem(key==='note'?'scope_note':key)) continue;
         const value=get(key==='note'?'scope_note':key);
         if (!value || (['stage','role'].includes(key) && value==='unknown' && !original[key])) delete scope[key];
         else scope[key]=value;
+      }
+      if (form.elements.namedItem('measurement.metric')) {
+        const details=Object.fromEntries(Object.keys(measures).map(k=>[k,get('measurement.'+k)]).filter(([,v])=>v));
+        if (Object.keys(details).length) scope.measurement=details;
+        else delete scope.measurement;
       }
       if (entered.scenario.raw===original.scenario?.raw && entered.scenario.status===original.scenario.status)
         scope.scenario=original.scenario;
@@ -328,6 +350,8 @@
     }
     const entry={operation:'save_adopted',confirmed:true,field_code:spec.code,raw_value:raw,unit:spec.unit==='1'?'1':get('unit'),
       item_key:get('item_key') || record?.item_key || '',source,fact_scope:scope};
+    const subjectId=record?.subject_id || editing.subjectId || get('subject_id');
+    if (subjectId) entry.subject_id=subjectId;
     if (record) Object.assign(entry,{record_id:record.record_id,record_revision:record.revision});
     return entry;
 }
@@ -355,6 +379,8 @@
     <div data-report-list></div>`;
 
     function renderTable() {
+      const onlyDesign=rows.some(r=>r.filled && r.spec.code==='design_note') &&
+        !rows.some(r=>r.filled && r.spec.code==='slope_height_m');
       const filters = {filled:'已有',all:'全部字段',blank:'空白'};
       select('[data-attribute-filters]').innerHTML=Object.entries(filters).map(([key,title])=>
         `<button type="button" data-view-mode="${key}" aria-pressed="${mode===key}">${title}</button>`).join('');
@@ -365,6 +391,7 @@
         const title = spec.section_label || '其他属性';
         if (!sections.has(title)) sections.set(title,[]);
         const name=esc(label(spec));
+        const owner=ownerLabel(view,record?.subject_id || item.subjectId,key);
         const position=scopeText(item.seed,key);
         const rendered = record ? currentHTML(record,view) :
           `<div class="attribute-current">${position?`<small>${esc(position)}</small>`:''}
@@ -375,7 +402,8 @@
         sections.get(title).push(`<article class="attribute-record" data-field="${esc(spec.code)}" ${record?`data-record="${esc(record.record_id)}"`:''}>
           <div class="attribute-line">
             <div><strong>${name}</strong> <button type="button" class="attribute-help-toggle" aria-label="${name}的说明" aria-expanded="false" aria-controls="fieldHelp${i}" data-show-help>？</button>
-              ${key?`<small class="attribute-object">${esc(key)}</small>`:''}
+              ${owner?`<small class="attribute-object">${esc(owner)}</small>`:''}
+              ${onlyDesign && spec.code==='slope_height_m'?'<small>未见现状坡高。设计资料另列，不能替代实况。</small>':''}
               ${!filled && spec.condition_label?`<small>${esc(spec.condition_label)}</small>`:''}
             </div>
             ${rendered}
@@ -389,22 +417,27 @@
         `<p class="attribute-empty">${mode==='blank'?'没有空白项。':mode==='filled'?'暂无已填属性，切换到“全部字段”即可填写。':'暂无字段定义。'}</p>`;
     }
 
+    const currentFor=report=>report?.current_record_id && view.adopted_records.find(r=>r.record_id===report.current_record_id);
     function renderReports(submitted) {
       const drafts = [...host.querySelectorAll('[data-report-form]')].filter(form=>form!==submitted);
       const reports = view.records.filter(isReport);
       const list=select('[data-report-list]');
       list.innerHTML=reports.length ? `<details class="archive-extra" data-reports ${drafts.length?'open':''}><summary>现场上报（${reports.length}）</summary>`+
         reports.map(r=>`<article class="attribute-record"><strong>${esc(r.field_label || contract.fields.find(f=>f.code===r.field_code)?.label || '现场记录')}</strong>
+          <small>${esc(ownerLabel(view,r.subject_id,r.item_key))}</small>
+          ${currentFor(r)?`<div>当前档案${currentHTML(currentFor(r),view,false)}</div><div>本次上报</div>`:''}
           ${currentHTML(r,view,false)}
           <button type="button" class="button secondary" data-handle-report="${esc(r.record_id)}">处理现场上报</button>
           <div data-report-host="${esc(r.record_id)}"></div></article>`).join('')+'</details>' : '';
       for (const form of drafts) {
         const id=form.dataset.reportForm;
         const report=reports.find(r=>r.record_id===id);
-        const changed=!report || report.revision!==Number(form.dataset.recordRevision);
+        const current=currentFor(report);
+        const changed=!report || report.revision!==Number(form.dataset.recordRevision) ||
+          (current?.record_id || '')!==form.dataset.currentId || String(current?.revision || '')!==form.dataset.currentRevision;
         if (!submitted || changed) form.elements.confirmed.checked=false;
         if (changed) form.querySelector('[type=submit]').disabled=true;
-        form.querySelector('[data-form-error]').textContent=changed?'原上报已变化或已处理。草稿仅供复制，请关闭后重新核对。':'';
+        form.querySelector('[data-form-error]').textContent=changed?'原上报或当前档案值已变化。草稿仅供复制，请关闭后重新核对。':'';
         (find('[data-report-host]',n=>n.dataset.reportHost===id) || list).append(form);
       }
     }
@@ -458,9 +491,8 @@
         editor.innerHTML=formMarkup(editing,view,scopeUI);
         if (row.spec.code.startsWith('stability.')) {
           const part=editor.querySelector('[name="attribute_scope.part_raw"]');
-          part.closest('label').replaceChildren('适用部位（默认整坡，可改具体对象）',part);
-          part.placeholder='如：上段、W5 危岩体';
-          if (!editing.record && !part.value) part.value='整坡';
+          part.closest('label').replaceChildren('适用部位（按原文填写）',part);
+          part.placeholder='如整坡、上段、W5 危岩体，范围不详可留空';
         }
         editor.hidden=false;
         notify('');
@@ -477,8 +509,13 @@
     function openReport(id) {
       const report=view.records.find(r=>r.record_id===id && isReport(r));
       const panel=find('[data-report-host]',n=>n.dataset.reportHost===id);
-      if (!panel.querySelector('form')) panel.innerHTML=`<form data-report-form="${esc(id)}" data-record-revision="${report.revision}">
-        <label>处理意见<select name="decision" required><option value="">请选择</option><option value="adopt">加入档案</option><option value="reject">不采用这条上报</option></select></label>
+      const current=currentFor(report);
+      if (!panel.querySelector('form')) panel.innerHTML=`<form data-report-form="${esc(id)}" data-record-revision="${report.revision}"
+          data-current-id="${esc(current?.record_id || '')}" data-current-revision="${current?.revision || ''}">
+        ${current?'<p>这项已有采用值。请展开两项依据核对。替换后，原值和依据保留在修改记录中。</p>':''}
+        <label>处理意见<select name="decision" required><option value="">请选择</option>
+          <option value="adopt">${current?'用本次上报替换当前值及依据':'加入档案'}</option>
+          <option value="reject">${current?'保留当前值，不采用本次上报':'不采用这条上报'}</option></select></label>
         <div class="attribute-grid">
           <label>处理人<input name="actor" required></label><label>处理依据<input name="reason" required></label>
         </div>
@@ -544,6 +581,10 @@
           Object.assign(body,{operation:'handle_report',record_id:form.dataset.reportForm,
             record_revision:Number(form.dataset.recordRevision),
             decision:values.get('decision'),confirmed:values.has('confirmed')});
+          if (body.decision==='adopt' && form.dataset.currentId) {
+            body.replace_record_id=form.dataset.currentId;
+            body.replace_revision=Number(form.dataset.currentRevision);
+          }
         } else Object.assign(body,readEntry(form,editing,view,slope.id,scopeUI));
         for (const input of controls) input.disabled=true;
         const next=await requestJson(endpoint,{method:'POST',body});

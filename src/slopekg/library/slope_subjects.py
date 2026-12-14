@@ -150,6 +150,10 @@ def preview(db, slope_id, binding, obj, entry, spec, resolutions=None, *, member
             'subject_scope_revision':pending[-1]['scope_revision']}
 
 
+def _manual_anchor(kind, label):
+    return 'manual:'+lib.digest([kind,normalized(label)])
+
+
 def prepare(body, record, spec, detail, previous):
     """Attach a validated draft from recognition or resolve a manual object."""
     scope=record['fact_scope']
@@ -179,8 +183,9 @@ def prepare(body, record, spec, detail, previous):
             raise ValueError('请填写局部对象或适用部位')
         # Editing an existing value carries its stable owner. A newly registered manual
         # item can be used again through its explicit ID or the same manual item key.
-        anchor='manual:'+lib.digest([kind,normalized(label)])
-        subject=next((s for s in detail['subjects'] if s['anchor']==anchor and s['kind']==kind),None)
+        anchor=_manual_anchor(kind,label)
+        subject=next((s for s in detail['subjects'] if s['anchor']==anchor and s['kind']==kind
+                      and not s['parent_id'] and normalized(s['label'])==normalized(label)),None)
         if not subject:
             subject={'id':'subject_'+uuid.uuid4().hex, 'kind':kind, 'label':label,
                      'anchor':anchor, 'parent_id':None, 'scope_revision':1}
@@ -274,8 +279,17 @@ def revise(db, slope_id, body, actor, reason):
         raise ValueError('局部对象名称和归属均未修改')
     next_rev=item['revision']+1
     scope=next_rev if 'parent_id' in changes else item['scope_revision']
-    db.execute('UPDATE slope_subjects SET label=?,parent_id=?,revision=?,scope_revision=? WHERE id=?',
-               (label.strip(),parent,next_rev,scope,item['id']))
+    anchor=item['anchor']
+    if (anchor or '').startswith('manual:'):
+        # A manual shorthand belongs to the current name within one parent.
+        # A PDF anchor, in contrast, reflects the immutable source wording.
+        anchor=_manual_anchor(item['kind'],label)
+        if db.execute('''SELECT 1 FROM slope_subjects WHERE slope_id=? AND parent_id IS ?
+                      AND kind=? AND anchor=? AND id<>?''',
+                      (slope_id,parent,item['kind'],anchor,item['id'])).fetchone():
+            raise ValueError('同级已有同名手工对象，请使用可区分的名称')
+    db.execute('UPDATE slope_subjects SET label=?,parent_id=?,anchor=?,revision=?,scope_revision=? WHERE id=?',
+               (label.strip(),parent,anchor,next_rev,scope,item['id']))
     event={'subject_id':item['id'],'subject_label':label.strip(),'at':lib.now(),
            'actor':actor,'reason':reason,'changes':changes}
     db.execute('INSERT INTO slope_identity_events(slope_id,at,payload) VALUES(?,?,?)',

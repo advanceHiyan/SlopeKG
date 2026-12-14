@@ -15,7 +15,7 @@
   const alternatives=row=>row.choices?.length ? row.choices : [row];
   const selected=row=>alternatives(row).find(choice=>choice.id===row.accept);
   const cards=()=>$('groups').querySelectorAll('[data-group]');
-  let preview, groups=[], sources=[], targets={}, busy=false, stale=false, attempt=null;
+  let preview, groups=[], sources=[], targets={}, resolutions={}, busy=false, stale=false, attempt=null;
   const params=values=>new URLSearchParams(values).toString();
   function destination(id,page) {
     const q={slope_id:id};
@@ -72,7 +72,7 @@
     open($('evidence'));
   }
   function scope(row) {
-    const parts=[row.part,stageLabels[row.stage] ?? row.stage,row.scenario,row.scope];
+    const parts=[row.subject_label,row.part,stageLabels[row.stage] ?? row.stage,row.scenario,row.scope];
     return [...new Set(parts.filter(Boolean).flatMap(s=>s.split(' · ')))].join(' · ');
   }
   function rowHTML(row,i,disabled) {
@@ -89,12 +89,12 @@
     if (state==='conflict') {
       const placeholder=text(row.old)?'保留当前值':'暂不采用';
       decision=`<select ${binding} aria-label="${esc(title)}采用哪个值"><option value="">${placeholder}</option>
-        ${alternatives(row).map((choice,j)=>`<option value="${j}"${row.accept===choice.id?' selected':''}>${text(row.old)?'替换为':'采用'} ${esc(choice.value)}</option>`).join('')}</select>`;
+        ${alternatives(row).map((choice,j)=>`<option value="${j}"${row.accept===choice.id?' selected':''}>${choice.same?'只补依据':text(row.old)?'替换为':'采用'} ${esc(choice.value)}</option>`).join('')}</select>`;
     } else if (state==='new' || state==='same') {
       decision=`<label class="check"><input type="checkbox" ${binding}${row.accept?' checked':''}>${state==='same'?'只补依据':'填入空白'}</label>`;
     } else decision=state==='attached'?'':'<span class="empty">保留当前值</span>';
     return `<tr class="state-${esc(state)}">
-      <th scope="row">${esc(label)}${context?`<small>${esc(context)}</small>`:''}</th>
+      <th scope="row">${esc(label)}${row.description?`<details class="review-help"><summary aria-label="查看${esc(label)}的说明">?</summary><p>${esc(row.description)}</p></details>`:''}${context?`<small>${esc(context)}</small>`:''}</th>
       <td data-column="当前值">${old}</td>
       <td data-column="本次资料">${next}</td>
       <td data-column="处理">${decision}${row.reason?`<small>${esc(row.reason)}</small>`:''}</td>
@@ -115,17 +115,43 @@
       </tr></thead><tbody>${body}</tbody></table>`:'';
   }
   function problemHTML(group) {
-    if (!group.problem) return '';
-    return `<div class="review-notice">${esc(group.problem)}
-      ${group.targets?.length ? `<details class="resolve"><summary>确认对应的档案</summary>
+    const selectable=group.targets?.length;
+    if (!group.problem && !selectable) return '';
+    if (!group.problem && selectable===1 && group.targets[0].id==='@new') return '<p class="location">当前没有已有档案可关联，将新建档案。</p>';
+    return `<div class="${group.problem?'review-notice':'target-choice'}">${esc(group.problem || '')}
+      ${group.targets?.length ? `<details class="resolve"><summary>${group.problem?'确认对应的档案':group.slope_id?'更改关联或新建档案':'补充已有档案'}</summary>
         <form data-target>
           <label>对应档案<select name="slope_id" required><option value="">选择档案</option>
-          ${group.targets.map(t=>`<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('')}</select></label>
+          ${group.targets.map(t=>`<option value="${esc(t.id)}">${t.origin?'从这里进入 · ':t.matching?'相似 · ':''}${esc(t.name)}</option>`).join('')}</select></label>
           <label>判断依据<input name="reason" required placeholder="填写辨认这处边坡的依据"></label>
           <button class="button secondary" type="submit">重新对照</button>
           <p role="alert" class="review-error"></p>
         </form></details>`:'<p>归属资料不全，本次跳过这处，其他边坡可以继续。</p>'}
     </div>`;
+  }
+  function subjectHTML(group) {
+    const matches=group.subject_matches || [];
+    if (!matches.length) return '';
+    const count=matches.filter(link=>resolutions[link.id]).length;
+    return `<details class="unchanged local-match"><summary>核实同一部位或对象 · 已关联 ${count} / ${matches.length}</summary>
+      <p>同名的危岩、结构面或设施可能分属不同部位。已有同一实物的证据时可合并对照，否则各自保留。</p>
+      ${matches.map((link,i)=>{
+        const chosen=resolutions[link.id];
+        const item=link.choices.find(c=>c.id===chosen?.subject_id);
+        const sourceName=link.display_path || link.name;
+        const heading=evidence(sourceName,link.source,sourceName);
+        if (item) return `<p>${heading} → ${evidence(item.display_path || item.label,item.source,item.display_path || item.label)} · ${esc(chosen.reason)}
+          <button class="source-link" type="button" data-detach="${i}">撤销本次关联</button></p>`;
+        return `<details class="resolve"><summary>${esc(sourceName)} · 分开保存</summary>
+          <p>本次资料　${heading}</p>
+          <form data-local="${i}">
+          <label>已有对象<select name="subject_id" required><option value="">选择有依据的同一对象</option>
+          ${link.choices.map((c,n)=>`<option value="${esc(c.id)}">${n+1}. ${esc(c.display_path || c.label)}${c.source?.[0]?' · '+esc(c.source[0].document)+' p'+esc(c.source[0].page):''}</option>`).join('')}</select></label>
+          <div>已有依据　${link.choices.map((c,n)=>evidence((n+1)+'. '+(c.display_path || c.label),c.source,c.display_path || c.label)).join('　')}</div>
+          <label>同一对象的依据<input name="reason" required maxlength="500" placeholder="例如原件中的共同编号和实测位置"></label>
+          <button type="submit" class="button secondary">关联后重新对照</button>
+          <p role="alert" class="review-error"></p></form></details>`;
+      }).join('')}</details>`;
   }
   function groupHTML(group,i) {
     const {rows,gaps}=group;
@@ -148,8 +174,10 @@
       <details class="group-body" ${i===0 || group.problem?'open':''}>
         <summary><strong>${esc(name(group))}</strong><span>${esc(summary || '暂无可填内容')}</span></summary>
         ${location?`<p class="location">${esc(location)}</p>`:''}
-        ${target?`<p class="location">已指定档案 · ${esc(target.reason)} <button type="button" class="source-link" data-clear-target>撤销指定</button></p>`:''}
+        ${target?`<p class="location">${target.slope_id==='@new'?'确认单独建档':'已指定档案'} · ${esc(target.reason)} <button type="button" class="source-link" data-clear-target>撤销指定</button></p>`:''}
+        ${group.match?`<p class="location">匹配依据 · ${esc(group.match)}</p>`:'' }
         ${problemHTML(group)}
+        ${subjectHTML(group)}
         ${table(group,['new','conflict'])}
         ${same?`<details class="unchanged"${!changes&&!conflicts?' open':''}><summary>相同 ${same} 项 · 只补依据</summary>${table(group,['same'])}</details>`:''}
         ${kept?`<details class="unchanged"><summary>本次未提及 ${kept} 项 · 保留当前值</summary>${table(group,['kept'])}</details>`:''}
@@ -162,8 +190,8 @@
   function plan() {
     return groups.filter(g=>g.include && g.available).map(group=>{
       const accepted=group.rows.filter(r=>r.accept && writable(r));
-      const supported=accepted.filter(r=>r.state==='same').length;
-      const replacements=accepted.filter(r=>r.state==='conflict' && text(r.old));
+      const supported=accepted.filter(r=>r.state==='same' || selected(r)?.same).length;
+      const replacements=accepted.filter(r=>r.state==='conflict' && text(r.old) && !selected(r)?.same);
       const added=accepted.length-supported-replacements.length;
       return {group,accepted,supported,replacements,added};
     }).filter(entry=>entry.accepted.length);
@@ -178,6 +206,9 @@
     const gaps=groups.reduce((n,g)=>n+g.gaps.length,0);
     $('impact').textContent=active.length?`${active.length} 处 · 新增 ${added} 项 · 补依据 ${sources} 项 · 替换 ${replaced} 项`:'暂无要写入的内容';
     $('excluded').textContent=[skipped&&`${skipped} 处不写入`,held&&`${held} 项差异不采用`,gaps&&`${gaps} 项未填成`].filter(Boolean).join(' · ');
+    $('batchLabel').textContent=`共 ${groups.length} 处，已选 ${active.length} 处。仅保存勾选内容。`;
+    $('includeAll').disabled=!groups.some(g=>g.available && !g.include);
+    $('clearAll').disabled=!groups.some(g=>g.include);
     $('review').disabled=busy || stale || !active.length;
   }
   function render(next,choices,focus) {
@@ -199,7 +230,8 @@
         }
         return {...row,accept};
       });
-      return {...g,rows,gaps:g.gaps || [],available,include:available && (!sameTarget || previous.include)};
+      const include=available && (sameTarget ? previous.include : next.groups.length===1 || g.id===focus);
+      return {...g,rows,gaps:g.gaps || [],available,include};
     });
     $('documents').textContent=[...new Set(next.documents.map(d=>d.name))].join('、');
     const notes = next.source_count? `<p>${esc(next.source_count)} 条背景和原文资料，可在识别结果中查阅。</p>`:'';
@@ -209,6 +241,7 @@
     $('notices').innerHTML=(next.errors || []).map(e=>`<p>${esc(e)}</p>`).join('')+issues+notes+(docs?`<p>${docs}</p>`:'');
     $('notices').hidden=!$('notices').textContent;
     $('jumpBox').hidden=groups.length<2;
+    $('batch').hidden=groups.length<2;
     $('groupJump').innerHTML=groups.map((g,i)=>`<option value="${i}">${i+1} · ${esc(name(g))}</option>`).join('');
     $('groups').innerHTML=groups.map(groupHTML).join('');
     $('workspace').hidden=!groups.length;
@@ -223,7 +256,20 @@
     status(!groups.length?'未找到可核对的边坡，当前没有写入档案。':restored?'已按最新资料重新对照，请核对本次影响。':'');
     update();
   }
-  async function load(nextTargets=targets,focus=null,form=null) {
+  function remaining(group,remove) {
+    const next={...resolutions};
+    const pending=[remove];
+    while (pending.length) {
+      const parent=pending.pop();
+      for (const item of group.subject_matches || []) {
+        if (!next[item.id] || (remove && item.id!==remove && parent!==item.parent)) continue;
+        pending.push(next[item.id].subject_id);
+        delete next[item.id];
+      }
+    }
+    return next;
+  }
+  async function load(nextTargets=targets,focus=null,form=null,local=resolutions) {
     if (busy) return;
     busy=true;
     $('workspace').inert=true;
@@ -234,7 +280,9 @@
     try {
       const body={operation:'preview',...input};
       if (Object.keys(nextTargets).length) body.targets=nextTargets;
+      if (Object.keys(local).length) body.resolutions=local;
       const result=await requestJson(endpoint,{method:'POST',body,timeoutMs:60000});
+      resolutions=local;
       if (input.run_id==='live' && result.run_id) input.run_id=result.run_id;
       render(result,nextTargets,focus);
     } catch (e) {
@@ -280,6 +328,7 @@
     const request={operation:'adopt',...input,version:preview.version,actor,confirmed:true,
       groups:active.map(({group,accepted})=>({id:group.id,accept:accepted.map(row=>row.accept)}))};
     if (Object.keys(targets).length) request.targets=targets;
+    if (Object.keys(resolutions).length) request.resolutions=resolutions;
     const key=JSON.stringify(request);
     if (attempt?.key!==key) {
       const operation_id=crypto.randomUUID?.() || [...crypto.getRandomValues(new Uint8Array(16))].map(n=>n.toString(16).padStart(2,'0')).join('');
@@ -316,8 +365,20 @@
       status('没有指定待核对的识别资料，请从识别结果或资料库打开。',true);
       return;
     }
-    $('retry').onclick=()=>load(stale?{}:targets);
+    $('retry').onclick=()=>load(stale?{}:targets,null,null,stale?{}:resolutions);
     $('review').onclick=ask;
+    function selectGroups(include) {
+      if (busy || stale) return;
+      cards().forEach((card,i)=>{
+        if (!groups[i].available) return;
+        groups[i].include=include;
+        card.querySelector('[data-include]').checked=include;
+        for (const input of card.querySelectorAll('[data-row]')) input.disabled=!include;
+      });
+      update();
+    }
+    $('includeAll').onclick=()=>selectGroups(true);
+    $('clearAll').onclick=()=>selectGroups(false);
     $('back').onclick=()=>$('confirm').close();
     $('confirm').oncancel=e=>{if (busy)e.preventDefault();};
     $('saveForm').onsubmit=save;
@@ -335,17 +396,30 @@
       if ('clearTarget' in button.dataset) {
         const group=groups[button.closest('[data-group]').dataset.group];
         const copy={...targets};delete copy[group.id];
-        load(copy,group.id);
+        load(copy,group.id,null,remaining(group));
+      }
+      if ('detach' in button.dataset) {
+        const group=groups[button.closest('[data-group]').dataset.group];
+        load(targets,group.id,null,remaining(group,group.subject_matches[button.dataset.detach].id));
       }
     };
     $('groups').onsubmit=e=>{
       e.preventDefault();
       const form=e.target;
-      if (!form.matches('[data-target]') || busy || !form.reportValidity()) return;
+      if (busy || !form.reportValidity()) return;
+      if (form.matches('[data-local]')) {
+        const group=groups[form.closest('[data-group]').dataset.group];
+        const link=group.subject_matches[form.dataset.local];
+        const reason=form.elements.reason.value.trim();
+        if (!reason) {form.querySelector('[role=alert]').textContent='请填写同一对象的依据。';return;}
+        load(targets,group.id,form,{...resolutions,[link.id]:{subject_id:form.elements.subject_id.value,reason}});
+        return;
+      }
+      if (!form.matches('[data-target]')) return;
       const group=groups[form.closest('[data-group]').dataset.group];
       const target={slope_id:form.elements.slope_id.value,reason:form.elements.reason.value.trim()};
       if (!target.reason) {form.querySelector('[role=alert]').textContent='请说明判断依据。';return;}
-      load({...targets,[group.id]:target},group.id,form);
+      load({...targets,[group.id]:target},group.id,form,remaining(group));
     };
     $('groups').onchange=e=>{
       const control=e.target;
@@ -354,6 +428,7 @@
       const group=groups[card.dataset.group];
       if ('include' in control.dataset && group.available) {
         group.include=control.checked;
+        if (group.include) card.querySelector('.group-body').open=true;
         for (const input of card.querySelectorAll('[data-row]')) input.disabled=!group.include;
       } else if ('row' in control.dataset && group.include) {
         const row=group.rows[control.dataset.row];

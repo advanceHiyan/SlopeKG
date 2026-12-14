@@ -155,6 +155,33 @@ test('only an actual field report offers handling with an explicit confirmation'
   assert.equal(body.record_revision,1);assert.equal(body.confirmed,true);assert.equal(body.decision,'adopt');
 });
 
+test('现场同位置有现值时必须核实新旧依据并明确替换，拒绝不附替换指令',async t=>{
+  for(const decision of ['adopt','reject']){
+    const current=record({record_id:'old',status:'adopted',revision:4,raw_value:'17',source:{kind:'manual',basis:'手工核过'}});
+    const report=record({is_field_report:true,current_record_id:'old',raw_value:'18'});
+    const ui=await setup(t,{records:[current,report],adopted_records:[current]});
+    const form=fillReport(ui,'r1');form.elements.decision.value=decision;
+    const text=form.closest('article').textContent;
+    assert.match(text,/当前档案.*17 m.*手工核过.*本次上报.*18 m/s);
+    assert.match(form.elements.decision.textContent,/用本次上报替换当前值及依据/);
+    await ui.submit('[data-report-form]');
+    const command=ui.state.requests[0];
+    assert.equal(command.decision,decision);
+    assert.equal(command.replace_record_id,decision==='adopt'?'old':undefined);
+    assert.equal(command.replace_revision,decision==='adopt'?4:undefined);
+  }
+});
+test('现场上报本身未变，但已有档案值发生更正，旧替换决定不能自动沿用',async t=>{
+  const current=record({record_id:'old',status:'adopted',revision:4});
+  const ui=await setup(t,{records:[current,record({is_field_report:true,current_record_id:'old'})],adopted_records:[current]});
+  const form=fillReport(ui,'r1');
+  ui.state.failNext={status:409,message:'旧版本'};await ui.submit('[data-report-form]');
+  current.revision++;
+  ui.click('[data-reload-attributes]');
+  await until(()=>form.querySelector('[type=submit]').disabled);
+  assert.equal(form.elements.confirmed.checked,false);
+});
+
 function fillReport(ui,id){
   ui.click('[data-handle-report="'+id+'"]');
   const form=ui.host.querySelector('[data-report-form="'+id+'"]');
@@ -313,6 +340,42 @@ test('default view keeps zero, false and identity, and holes are detected per re
   assert.equal(body.raw_value,'约5.050～20.08');assert.equal(body.unit,'cm');
 });
 
+test('the ordered project dictionary is visible on an empty and a populated dossier with field-specific help',async t=>{
+  const dictionary=JSON.parse(readFileSync(path.join(__dirname,'../../config/slope-fields.json'),'utf8'));
+  const fields=dictionary.sections.flatMap(section=>section.fields.map(f=>({...f,label_path:f.label_zh,section_label:section.label_zh})));
+  for (const adopted_records of [[],[record({field_code:'slope_height_m',status:'adopted'})]]) {
+    const ui=await setup(t,{adopted_records},{fields});
+    assert.equal(ui.host.querySelector('[aria-pressed=true]').dataset.viewMode,adopted_records.length?'filled':'all');
+    ui.click('[data-view-mode=all]');
+    const rows=[...ui.host.querySelectorAll('article[data-field]')];
+    assert.deepEqual(rows.map(r=>r.dataset.field),fields.map(f=>f.code));
+    for (const [i,row] of rows.entries()) {
+      row.querySelector('[data-show-help]').click();
+      const help=row.querySelector('.attribute-help');
+      assert.equal(help.hidden,false);
+      assert.ok(help.textContent.includes(fields[i].description),fields[i].code);
+      assert.equal(new URL(help.querySelector('a').href).searchParams.get('field'),fields[i].code);
+    }
+    assert.deepEqual(ui.state.requests,[]);
+  }
+});
+
+test('same source name in separate segments shows current ownership on values, missing siblings and edit forms',async t=>{
+  const fields=['length_m','height_m'].map((key,i)=>({code:'body.'+key,label:['长度','高度'][i],unit:'m',data_type:'number',repeat_path:'body'}));
+  const subjects=[{id:'a',label:'W1',display_path:'北段 / W1'},{id:'b',label:'W2',display_path:'南段 / W2'}];
+  const adopted_records=subjects.map((s,i)=>record({record_id:'r'+i,subject_id:s.id,field_code:fields[0].code,
+    status:'adopted',raw_value:i+6,item_key:'W1',fact_scope:factScope('W1')}));
+  const ui=await setup(t,{subjects,adopted_records},{fields});
+  ui.click('[data-view-mode=all]');
+  const owners=[...ui.host.querySelectorAll('.attribute-object')].map(el=>el.textContent);
+  assert.deepEqual(owners,['北段 / W1','南段 / W2 · 原记录 W1','北段 / W1','南段 / W2 · 原记录 W1']);
+  ui.click('[data-edit-record="r1"]');
+  assert.match(ui.host.querySelector('[data-attribute-form] h4').textContent,/南段 \/ W2 · 原记录 W1/);
+  ui.fill('actor','甲');ui.fill('reason','核对资料');await ui.submit();
+  assert.equal(ui.state.requests[0].subject_id,'b');
+  assert.equal(ui.state.requests[0].item_key,'W1');
+});
+
 test('same plane name in two segments leaves independent holes and prefills only the selected position',async t=>{
   const fields=['direction_deg','dip_deg'].map((key,i)=>({code:'plane.'+key,label:['倾向','倾角'][i],unit:'°',data_type:'number',repeat_path:'plane'}));
   const segment=(part,i)=>record({record_id:'yc'+i,field_code:fields[i].code,item_key:'YC',raw_value:['283','42'][i],unit:'°',
@@ -326,8 +389,8 @@ test('same plane name in two segments leaves independent holes and prefills only
   ui.click('[data-view-mode=all]');
   assert.equal(rows().length,4);
   ui.click('[data-view-mode=blank]');
-  assert.deepEqual(rows().map(r=>r.dataset.field),['plane.dip_deg','plane.direction_deg']);
-  assert.match(rows()[0].textContent,/上段 · 现状 · 天然/);assert.match(rows()[1].textContent,/下段 · 现状 · 天然/);
+  assert.deepEqual(rows().map(r=>r.dataset.field),['plane.direction_deg','plane.dip_deg']);
+  assert.match(rows()[0].textContent,/下段 · 现状 · 天然/);assert.match(rows()[1].textContent,/上段 · 现状 · 天然/);
   ui.click('[data-fill-field="plane.direction_deg"]');
   assert.match(ui.host.querySelector('[data-attribute-form] h4').textContent,/YC · 下段/);
   ui.fill('raw_value','295');ui.fill('actor','甲');ui.fill('reason','补充现场调查');
@@ -358,22 +421,41 @@ test('server position joins only equivalent rows and keeps the original spelling
   assert.equal(ui.host.querySelector('[name="attribute_scope.part_raw"]').value,'上 段');
 });
 
-test('manual stability rows start with an explicit, editable whole-slope position',async t=>{
+test('manual stability rows never infer whole-slope context and distinguish judgements',async t=>{
   const fields=['factor','requirement','conclusion'].map((code,i)=>({code:'stability.'+code,label:['计算系数','校核要求','结论'][i],
     data_type:i===2?'string':'number',unit:i===2?'':'1',repeat_path:'stability'}));
   const ui=await setup(t,{},{fields});
   for (const [i,field] of fields.entries()) {
     ui.click('[data-fill-field="'+field.code+'"]');
     const part=ui.host.querySelector('[name="attribute_scope.part_raw"]');
-    assert.match(part.closest('label').textContent,/适用部位（默认整坡，可改具体对象）/);
-    assert.equal(part.value,'整坡');
-    if (i===1) ui.fill('attribute_scope.part_raw','W6');
+    assert.match(part.closest('label').textContent,/适用部位/);
+    assert.equal(part.value,'');
+    ui.fill('attribute_scope.part_raw',i===1?'W6':'整坡');
     ui.fill('item_key','天然');ui.fill('raw_value',['1.13','≥1.15','不满足'][i]);
     ui.fill('actor','甲');ui.fill('reason','勘察表');await ui.submit();
     const scope=ui.state.requests[i].fact_scope;
     assert.equal(scope.subject.part_raw,i===1?'W6':'整坡');
-    if (i<2) assert.equal(scope.role,i===0?'computed':'requirement');
+    assert.equal(scope.role,['computed','requirement','judgement'][i]);
   }
+});
+
+test('a reading keeps its measurement basis and switches off the scenario without retaining a stale label',async t=>{
+  const fields=[{code:'monitoring.measurement',label:'监测读数',unit:'mm',data_type:'number',repeat_path:'monitoring'}];
+  const ui=await setup(t,{},{fields});
+  sharedEntry(ui,fields[0].code,'7');
+  ui.fill('item_key','测点 A');
+  const details={metric:'位移',type:'累计',direction:'横向',datum:'0',start:'2025-01-01',basis:'首次测量'};
+  for (const [key,v] of Object.entries(details)) ui.fill('measurement.'+key,v);
+  const raw=ui.fill('attribute_scope.scenario.raw','天然');
+  ui.fill('attribute_scope.scenario.status','not_applicable');
+  assert.equal(raw.value,'');assert.equal(raw.disabled,true);
+  ui.fill('attribute_scope.scenario.status','known');assert.equal(raw.value,'天然');
+  ui.fill('attribute_scope.scenario.status','not_applicable');
+  await ui.submit();
+  const scope=ui.state.requests[0].fact_scope;
+  assert.deepEqual(scope.measurement,details);
+  assert.deepEqual(scope.scenario,{status:'not_applicable',raw:''});
+  assert.match(ui.w.SlopeKGEvidenceScope.summary(scope),/不适用/);
 });
 
 test('repeated natural condition keeps the object visible once on edits and changed object in the journal',async t=>{

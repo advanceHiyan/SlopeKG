@@ -111,6 +111,9 @@ test('supplement opens its verified source, previews once and never forwards an 
   assert.deepEqual(ui.writes,[{url:'/api/slope-library/form',method:'POST',body:{operation:'preview',snapshot_id:'snap2',slope_id:'s2'}}]);
   const back=new URL(ui.$('#return').href);
   for(const [k,v] of Object.entries({run:'r',document:'d2',tab:'library',slope_id:'s2',hybrid_case:'c2'}))assert.equal(back.searchParams.get(k),v);
+  assert.match(ui.$('#impact').textContent,/暂无要写入/);
+  assert.equal(ui.$('#review').disabled,true);
+  ui.$('#includeAll').click();
   assert.match(ui.$('#impact').textContent,/2 处 · 新增 2 项/);
   ui.$('#review').click();
   assert.equal(ui.$('#confirm').open,true);assert.equal(ui.writes.length,1);
@@ -124,6 +127,15 @@ test('supplement opens its verified source, previews once and never forwards an 
   const links=ui.all('#receipt a');
   assert.equal(links.length,4);
   for(const a of links)assert.equal(params(a).get('hybrid_case'),params(a).get('slope_id')==='s2'?'c2':null);
+});
+
+test('a transport interruption with no valid row is described as an unverified draft',async t=>{
+  const p=await recognition(t,'tab=library',{run:{processing_status:'partial',can_resume:true,
+    summary:{facts:30,valid_facts:0,quarantined_facts:30},usage:{incomplete_requests:1},errors:['SDK/Gateway error']}});
+  const notice=p.$('[data-task-recovery]').textContent;
+  assert.match(notice,/未取得完整回执.*保留 30 条未通过校验的草稿.*暂无可采用/s);
+  assert.doesNotMatch(notice,/保存 30 条原文记录|沿用已有草稿/);
+  assert.equal(p.$(review),null);
 });
 
 test('partial recognition discloses retained records, withholds adoption and offers one explicit model retry',async t=>{

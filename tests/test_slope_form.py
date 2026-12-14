@@ -81,6 +81,19 @@ class FormTests(unittest.TestCase):
     def commit(self,view,selected=None):
         return form.handle(self.paths,self.body(view,selected))
 
+    def test_unscoped_judgments_keep_topics_without_splitting_real_alternatives(self):
+        def judgment(title, value):
+            return fact('stability.conclusion',value,item_key=title,role='judgement')
+        page = self.make(sites={SITE:[
+            judgment('structural features','weak interface'),
+            judgment('whole slope','stable'),
+            judgment('whole slope','unstable'),
+            judgment('surface weathering','local rockfall')]})
+        group, = self.show(page)['groups']
+        self.assertEqual(sorted(r['state'] for r in group['rows']),['conflict','new','new'])
+        self.assertEqual(sorted(c['value'] for row in group['rows'] for c in row['choices']),
+                         ['stable','unstable'])
+
     def start(self):
         view=self.show(self.make())
         return self.commit(view)['slopes'][0]['id']
@@ -288,6 +301,10 @@ class FormTests(unittest.TestCase):
             view=self.show(**scope,resolutions=resolutions)
         rows=view['groups'][0]['rows']
         self.assertEqual(sum(r['state']=='same' for r in rows),6)
+        self.assertEqual({r['subject_label'] for r in rows if r['field_code']=='plane.direction_deg'},
+                         {'north / L1','south / L1'})
+        self.assertEqual({m['display_path'] for m in view['groups'][0]['subject_matches'] if m['name']=='L1'},
+                         {'north / L1','south / L1'})
         changed, = [r for r in rows if r['state']=='conflict']
         self.assertEqual((changed['part'],changed['old'],changed['value']),('north','14 m','15 m'))
         self.commit(view)

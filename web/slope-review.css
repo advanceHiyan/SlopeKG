@@ -1,3 +1,14 @@
+
+.review-batch:not([hidden]) {display:flex;align-items:center;gap:.8rem;flex-wrap:wrap;margin:1rem 0}
+.review-batch span {flex:1 1 18rem;font-size:.92rem;color:var(--muted)}
+.review-batch button {font-size:.9rem}
+.target-choice {margin:.5rem 0 1rem;font-size:.9rem;color:var(--accent)}
+.target-choice form {padding:1rem;background:#f4f8f7;color:var(--text);border-radius:.6rem}
+.review-help {display:inline-block;vertical-align:baseline;font-size:.85rem}
+.review-help summary {display:inline-grid;place-items:center;width:1.3rem;height:1.3rem;border-radius:50%;border:1px solid currentColor;color:var(--accent);margin-left:.35rem}
+.review-help summary::-webkit-details-marker {display:none}
+.review-help[open] {display:block}
+.review-help p {margin:.4rem 0;color:var(--muted);font-weight:400;line-height:1.55}
 .review-main {max-width:1250px;padding-bottom:2rem}
 .review-main a:not(.button),#quotes a {color:var(--accent);text-underline-offset:3px}
 #return {display:inline-block;margin-bottom:1rem;font-size:.9rem}
