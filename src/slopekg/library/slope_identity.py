@@ -226,8 +226,9 @@ def source_identity(db, binding, cache=None):
     row = db.execute('''SELECT r.payload,r.snapshot_id AS id,s.route FROM records r
                         JOIN snapshots s ON s.id=r.snapshot_id WHERE r.binding_id=?''', (root['id'],)).fetchone()
     obj = json.loads(row['payload']) if row else {}
+    agent = row and row['route'] == 'agent'
     snapshot_key = ('snapshot', row['id']) if row else None
-    if row and snapshot_key not in cache:
+    if row and not agent and snapshot_key not in cache:
         objects = [json.loads(r['payload']) for r in db.execute(
             'SELECT payload FROM records WHERE snapshot_id=?', (row['id'],))]
         cache[snapshot_key] = (objects, {o['key']:o for o in objects})
@@ -235,7 +236,7 @@ def source_identity(db, binding, cache=None):
     # Read identity from this slope/hazard, never from siblings or a whole contract range.
     local = [obj] if obj else []
     ancestors = []; cursor = obj; seen = set()
-    while cursor and cursor.get('key') not in seen:
+    while not agent and cursor and cursor.get('key') not in seen:
         seen.add(cursor.get('key'))
         parent = cursor.get('parent')
         cursor = by_key.get(parent)
@@ -251,12 +252,18 @@ def source_identity(db, binding, cache=None):
         evidence.append({'field':field, 'value':val, 'evidence':original, 'fact_id':fact_id})
     for item in local + ancestors:
         inherited = item in ancestors
-        for field, val in from_label(item.get('label','')).items():
-            if not inherited or field == 'route_code':
-                add(field, val, [item.get('object',{}).get('source',{})])
+        # A smart-recognition display name is not a location observation.
+        # Only the current worksite's verified, dictionary-coded cells may match a dossier.
+        if not agent:
+            for field, val in from_label(item.get('label','')).items():
+                if not inherited or field == 'route_code':
+                    add(field, val, [item.get('object',{}).get('source',{})])
         for fact in item.get('facts', []):
             if fact.get('issues') or not fact.get('evidence'): continue
             raw = fact['raw']
+            if agent and (fact.get('admission') != 'candidate' or raw.get('status') != 'ok'
+                          or raw.get('validation_status') != 'valid'):
+                continue
             code = raw.get('field_code')
             if fact.get('attribute_mapping_status') == 'conflict' or not isinstance(code, str):
                 continue
@@ -334,7 +341,7 @@ def source_identity(db, binding, cache=None):
         attrs.pop('start_station_m',None)
         attrs.pop('end_station_m',None)
     label = normalized(obj.get('label'))
-    mixed = ('左侧' in label and '右侧' in label and not re.search('左右侧|双侧|两侧|对侧|左侧[、和及与/]右侧|右侧[、和及与/]左侧', label)
+    mixed = (not agent and '左侧' in label and '右侧' in label and not re.search('左右侧|双侧|两侧|对侧|左侧[、和及与/]右侧|右侧[、和及与/]左侧', label)
              and _same_range(label, attrs))
     refs = _side_references(obj, attrs)
     side_conflict = any(c.startswith(LABELS['side']) for c in conflicts)

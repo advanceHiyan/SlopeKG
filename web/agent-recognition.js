@@ -45,6 +45,7 @@
     return assessmentUrl('./slope-review.html?'+q);
   }
   function libraryEntry() {
+    if(current.read_only)return {state:current.resume_issue};
     const receipt=current.slope_library,summary=current.summary || {};
     if(current.processing_status!=='completed')return {state:'完成识别后可核对填表结果'};
     if(receipt?.run_id && receipt.run_id!==runId || receipt?.route && receipt.route!=='agent')
@@ -74,7 +75,7 @@
       if(docs.length)return {...scope,state,list:true,label:'查看资料与图片 →'};
     }
     const saved=source?.id;
-    const state=total ? ['识别到 '+total+' 处边坡',linked!=null && '已关联 '+linked+' 处',
+    const state=total ? ['识别到 '+total+' 处候选边坡',linked!=null && '已关联 '+linked+' 处',
       adopted!=null && '已采用 '+adopted+' 项'].filter(Boolean).join(' · ') :
       onlySheets?'工程图仅归档，未提取图内数据。':
       onlySources?'本次只有背景资料，没有可采用的边坡属性。':
@@ -90,7 +91,7 @@
     const {state,href,label,list}=libraryEntry();
     const status=$('finishedActions').querySelector('span');
     status.textContent=state;
-    status.hidden=tab==='library';
+    status.hidden=current.read_only||tab==='library';
     $('nextLibrary').hidden=(!href && !list)||tab==='library';
     $('nextLibrary').textContent=label||'核对填表结果 →';
   }
@@ -124,7 +125,7 @@
   function endpoint(){const p=profiles.find(p=>p.id===$('model').value);$('endpoint').textContent=p?`${p.model} · ${(p.input_modalities||['text','image']).includes('image')?'直接读图':'纯文本推理 + 设置中的 OCR 读页'} · ${p.endpoint}`:'模型列表暂不可读';updateActions();}
   async function catalog(){const [a,b]=await Promise.all([getJson('/api/recognition/profiles'),getJson('/api/recognition/documents')]);profiles=(a.profiles||[]).filter(p=>(p.tasks||(p.model==='deepseek-flash'&&p.endpoint==='https://api.deepseek.com'?['agent']:[])).includes('agent'));files=b.documents||[];const old=$('model').value;for(const p of selected)if(!files.some(f=>(f.source_ref||f.path)===p))selected.delete(p);$('model').innerHTML=profiles.map(p=>`<option value="${esc(p.id)}">${esc(p.name||p.id)} · ${esc(p.model)}</option>`).join('');$('model').value=profiles.some(p=>p.id===old)?old:profiles.some(p=>p.id===a.defaults?.agent)?a.defaults.agent:profiles[0]?.id||'';endpoint();renderFiles();}
   let historySignature='',runsLoaded=false;
-  function history(){ const html=runs.map(r=>`<div class="task-history-row"><button data-run="${esc(r.run_id)}" class="${!draft&&r.run_id===runId?'active':''}" title="${esc(r.title)}"><strong>${esc(r.title)}</strong><small><span>${shortDate(r.started_at)}</span><span>${esc(stateNames[r.processing_status]||r.processing_status)}</span></small>${r.library_counts?`<small>${r.library_counts.recognized_slopes??0} 处边坡 · 已关联 ${r.library_counts.linked_slopes??0} 处</small>`:""}</button><button class="task-delete" data-remove-kind="task" data-remove-id="${esc(r.run_id)}" data-remove-route="agent" aria-label="删除任务 ${esc(r.title)}">删除</button></div>`).join('')||`<p class="muted small">${runsLoaded?'暂无任务，添加资料开始。':'正在读取记录…'}</p>`;if(html!==historySignature){$('history').innerHTML=html;historySignature=html;} }
+  function history(){ const html=runs.map(r=>`<div class="task-history-row"><button data-run="${esc(r.run_id)}" class="${!draft&&r.run_id===runId?'active':''}" title="${esc(r.title)}"><strong>${esc(r.title)}</strong><small><span>${shortDate(r.started_at)}</span><span>${esc(stateNames[r.processing_status]||r.processing_status)}</span></small>${r.library_counts?`<small>${r.library_counts.recognized_slopes??0} 处候选边坡 · 已关联 ${r.library_counts.linked_slopes??0} 处</small>`:""}</button><button class="task-delete" data-remove-kind="task" data-remove-id="${esc(r.run_id)}" data-remove-route="agent" aria-label="删除任务 ${esc(r.title)}">删除</button></div>`).join('')||`<p class="muted small">${runsLoaded?'暂无任务，添加资料开始。':'正在读取记录…'}</p>`;if(html!==historySignature){$('history').innerHTML=html;historySignature=html;} }
   function busyMessage(){
     const route=blockingJob.options?.recognizer||'basic';
     const routeNames={basic:'基础解析',agent:'智能识别',document:'整读',knowledge:'知联',visual:'视读',multimodal:'视读'};
@@ -151,7 +152,7 @@
     const errors=(entry.errors || []).map(e=>`<p role="alert">${esc(e.document)} 保存失败，${esc(e.reason)}</p>`).join('');
     const sources=entry.original?'':snapshots.map(s=>{
       const scope=snapshots.length>1 && s.recognized_slopes!=null?
-        s.recognized_slopes?' · '+s.recognized_slopes+' 处边坡 · 已采用 '+(s.adopted_fields ?? 0)+' 项':' · 仅资料':'';
+        s.recognized_slopes?' · '+s.recognized_slopes+' 处候选边坡 · 已采用 '+(s.adopted_fields ?? 0)+' 项':' · 仅资料':'';
       return `<p><a href="${esc(sourceLink(s))}">${esc(s.name||s.document_id||'资料')} · 原文与图片</a>${esc(scope)}</p>`;
     }).join('');
     const unique=new Map(snapshots.flatMap(s=>s.slopes||[]).map(s=>[s.id,s]));
@@ -180,6 +181,10 @@
       ${resumeError ? `<p role="alert">${esc(resumeError)}</p>` : ''}`;
   }
   function recoveryPanel(errors){
+    const details=errors.length?`<details><summary>查看技术详情（${errors.length} 项）</summary><div>${errors.map(e=>`<p>${esc(e)}</p>`).join('')}</div></details>`:'';
+    if(current.read_only)return `<section class="assessment-handoff" data-read-only>
+      <h3>历史识别结果 · 只读</h3><p>${esc(current.resume_issue)}</p>
+      <button type="button" class="button secondary" data-new-task>新建识别任务</button>${details}</section>`;
     const failed=['failed','partial','cancelled','interrupted'].includes(current.processing_status);
     if(!failed&&!errors.length&&!current.can_resume)return '';
     const facts=Number(current.summary?.facts)||0,raw=errors.map(String).join('\n');
@@ -195,9 +200,9 @@
     else if(!failed)reason='本次任务存在需要核对的问题。';
     return `<section class="assessment-handoff" data-task-recovery><h3>${failed?'识别未完成':'识别待处理'}</h3><p>${esc(reason)}</p>
       <p>${facts && current.summary?.valid_facts===0 ? `保留 ${number(facts)} 条未通过校验的草稿，暂无可采用的识别值。` : facts?`已保存 ${number(facts)} 条原文记录，完整性检查通过后可核对采用。`:'本次保存了 0 条识别值，没有可采用的记录。'}</p>
-      ${current.can_resume?recoveryAction():'<p>可新建识别任务，重新选择原资料。再次识别会调用模型。</p><button type="button" class="button secondary" data-new-task>新建识别任务</button>'}
+      ${current.can_resume?recoveryAction():`<p>${esc(current.resume_issue || '可新建识别任务，重新选择原资料。')}再次识别会调用模型。</p><button type="button" class="button secondary" data-new-task>新建识别任务</button>`}
       ${waitingForOtherJob()?`<p>${busyMessage()}</p>`:''}
-      ${errors.length?`<details><summary>查看技术详情（${errors.length} 项）</summary><div>${errors.map(e=>`<p>${esc(e)}</p>`).join('')}</div></details>`:''}</section>`;
+      ${details}</section>`;
   }
   function errorLabel(error) {
     return String(error).replace(/^Fact\/object document mismatch:/, '事实和对象属于不同 PDF：')
@@ -211,11 +216,19 @@
   function runErrors(){return (workspace.errors||[]).map(e=>`<p class="small">${esc(e)}</p>`).join('');}
   function summary(){
     const s=current.summary||{},sheet=visiblePages().find(p=>p.archived_sheet);
-    const stats=[['pages','资料页'],['facts','原文记录'],['filled','对应属性']].map(([key,label])=>
-      `<div><b>${s[key]==null?'—':number(s[key])}</b><small>${label}</small></div>`).join('');
-    const context=active(current.processing_status)?'正在处理资料，结果持续保存':
+    const pending=active(current.processing_status);
+    const values=pending
+      ? [[s.model_pages ?? s.pages,'识别页'],[s.read_pages,'本轮已打开'],[s.checkpoint_pages,'已核验页']]
+      : [[s.pages,'资料页'],[s.facts,'原文记录'],[s.filled,'对应属性']];
+    const stats=values.map(([value,label])=>
+      `<div><b>${value==null?'—':number(value)}</b><small>${label}</small></div>`).join('');
+    const context=pending?(s.model_pages && s.read_pages===s.model_pages
+      ? '已打开全部选页，正在整理和核验，尚未交付'
+      : '正在处理资料，交付后显示识别值'):
       !s.facts?'本次没有可核对的识别值':
-      [s.source_notes!=null && '背景资料 '+number(s.source_notes)+' 条',
+      [current.field_conflicts>0 && '有差异的填表记录 '+number(current.field_conflicts)+' 条',
+       s.source_notes!=null && '背景资料 '+number(s.source_notes)+' 条',
+       s.already_filled>0 && '已并入其他记录 '+number(s.already_filled)+' 条',
        s.field_gaps!=null && '表中缺项 '+number(s.field_gaps)+' 条'].filter(Boolean).join(' · ');
     return `<div class="run-summary compact-summary"><div class="stats">${stats}</div><div class="summary-context">
       <p>${documentId?'任务合计 · ':''}${esc(context)}</p>
@@ -245,7 +258,8 @@
     return html;
   }
   function resultsHTML(){
-    const controls=tab==='results'?`<div class="result-toolbar"><span data-help="识别值说明">这里保留所有原文记录。打开核对表，可逐项查看已有值、填入值和依据。</span><select id="resultStage" aria-label="结果类型">${[['facts','原文记录'],['objects','对象与关系'],['coverage','逐页覆盖'],['errors','缺口与错误']].map(([k,l])=>`<option value="${k}" ${k===resultStage?'selected':''}>${l}</option>`).join('')}</select><select id="resultDocument" aria-label="筛选结果文档"><option value="">全部文档</option>${(current.documents||[]).map(d=>`<option value="${esc(d.id)}" ${d.id===documentId?'selected':''}>${esc(d.name)}</option>`).join('')}</select></div>`:'<p class="muted small">查看每次模型调用的用量、耗时和截断状态。新任务只保存调用回执。</p>';
+    const help=current.read_only?'可查看这次识别的原始记录和证据。':'这里保留所有原文记录。打开核对表，可逐项查看已有值、填入值和依据。';
+    const controls=tab==='results'?`<div class="result-toolbar"><span data-help="识别值说明">${help}</span><select id="resultStage" aria-label="结果类型">${[['facts','原文记录'],['objects','对象与关系'],['coverage','逐页覆盖'],['errors','缺口与错误']].map(([k,l])=>`<option value="${k}" ${k===resultStage?'selected':''}>${l}</option>`).join('')}</select><select id="resultDocument" aria-label="筛选结果文档"><option value="">全部文档</option>${(current.documents||[]).map(d=>`<option value="${esc(d.id)}" ${d.id===documentId?'selected':''}>${esc(d.name)}</option>`).join('')}</select></div>`:'<p class="muted small">查看每次模型调用的用量、耗时和截断状态。新任务只保存调用回执。</p>';
     const records=(current.rows||[]).map(({document_id,record:r,artifacts:links})=>{
       if (tab === 'results' && resultStage === 'coverage') {
         const document = (current.documents || []).find(item => item.id === document_id);
@@ -269,7 +283,7 @@
         return `<button data-source="${esc(p)}" data-quote="${esc(excerpts)}">核对原文 · ${esc(page.name)} 第 ${esc(page.page)} 页</button>`;
       }).join('');
       return `<article class="record-card"><h3>${esc(title)}</h3>${r.condition||r.error?`<p class="muted">${esc(r.condition||r.error)}</p>`:''}
-        ${tab==='results'&&resultStage==='facts'?'<p class="muted">'+esc(r.field_code==='@source'?'原文资料':r.field_code==='@gap'?'表中缺项 · '+(r.gap_reason||'保留出处'):r.status==='ok'&&r.attribute_code?'已对应 · '+(r.attribute_label||r.field):'未形成可采用值 · '+(r.uncertainty||'查看校验说明'))+'</p>':''}
+        ${!current.read_only&&tab==='results'&&resultStage==='facts'?'<p class="muted">'+esc(r.field_code==='@source'?'原文资料':r.field_code==='@gap'?'表中缺项 · '+(r.gap_reason||'保留出处'):r.status==='ok'&&r.attribute_code?'已对应 · '+(r.attribute_label||r.field):'未形成可采用值 · '+(r.uncertainty||'查看校验说明'))+'</p>':''}
         ${r.validation_errors?.length?`<p>${r.validation_errors.map(errorLabel).map(esc).join('<br>')}</p>`:''}
         ${quote?`<blockquote class="fact-quote">${esc(quote)}</blockquote>`:''}<details><summary>完整字段、归属与证据</summary><pre>${esc(JSON.stringify(r,null,2))}</pre></details><div class="record-links">${sourceButtons}
         </div></article>`;
@@ -277,6 +291,11 @@
     return controls+records+`<div class="pagination"><button data-page="${Math.max(0,offset-30)}" ${offset===0?'disabled':''}>上一页</button><span>${current.count?offset+1:0}–${Math.min(offset+30,current.count||0)} / ${current.count||0}</span><button data-page="${offset+30}" ${offset+30>=(current.count||0)?'disabled':''}>下一页</button></div>`;
   }
   function render(){
+    // Historical URLs can point straight to adoption or assessment.
+    for(const name of ['library','assessment']){
+      document.querySelector(`.tabs [data-tab="${name}"]`).hidden=!!current.read_only;
+      if(current.read_only&&tab===name)tab='results';
+    }
     $('taskTitle').textContent=draft?'新建智能识别任务':(current.documents||[]).map(d=>d.name.replace(/\.pdf$/i,'')).join('、')||(active(current.processing_status)?'正在准备所选资料':'选择资料，开始识别');$('taskTitle').title=$('taskTitle').textContent;
     $('runStatus').textContent=draft?'新任务':stateNames[current.processing_status]||'新任务';$('runStatus').className='status '+(current.processing_status||'');
     document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab));document.querySelector('.task-more>summary').textContent=tab==='trace'?'执行轨迹 ▾':tab==='calls'?'模型调用 ▾':'过程详情';
@@ -389,7 +408,7 @@
     }finally{sending=false;updateActions();}
   }
   async function resume(){
-    if(busy||sending||!current.can_resume)return;
+    if(busy||sending||current.read_only||!current.can_resume)return;
     const source=runId,selection=taskSelection;
     const names=(current.documents||[]).map(d=>{
       const pages=d.selection?.selected_pages||[];

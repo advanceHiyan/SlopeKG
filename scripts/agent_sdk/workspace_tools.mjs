@@ -30,50 +30,106 @@ export async function confined(root, name, write=false) {
   return absolute;
 }
 
-// Retain every unrelated row byte-for-byte. A failed correction cannot partially
-// overwrite a long running task or silently append a second copy of a fact.
-export async function replaceFacts(file, rows) {
-  if (!Array.isArray(rows) || !rows.length) throw Error('Supply complete replacement facts in an array');
-  const replacements=new Map();
-  for (const row of rows) {
-    if (typeof row?.id !== 'string' || !row.id || replacements.has(row.id) ||
-        !row.document_id || !row.object || !row.field_code || !('value' in row) || !row.evidence)
-      throw Error('Complete facts and unique existing ids are required');
-    replacements.set(row.id,row);
+function outputName(root,file) {
+  const target=path.relative(path.join(root,'outputs'),file);
+  return process.platform==='win32' ? target.toLowerCase() : target;
+}
+
+// A resumed task can start with a populated file. Both tools must consult it
+// for every batch, including the first one submitted in the new session.
+const factWrites=new Map();
+async function writeFacts(file,rows,mode,text) {
+  const key=process.platform==='win32' ? file.toLowerCase() : file;
+  const previous=factWrites.get(key)??Promise.resolve();
+  const writing=previous.catch(()=>{}).then(()=>commitFacts(file,rows,mode,text));
+  factWrites.set(key,writing);
+  try { return await writing; }
+  finally { if (factWrites.get(key)===writing) factWrites.delete(key); }
+}
+
+export function replaceFacts(file,rows) {
+  return writeFacts(file,rows,'replace');
+}
+
+const scopeRule='局部或范围未明的事实改为整坡时，须新增能证明整坡范围的逐字原文。';
+function checkScopeChange(saved,next) {
+  if (String(next.scope_kind).trim()!=='whole' || String(saved.scope_kind).trim()==='whole') return;
+  // Metadata, duplicated citations and shorter excerpts cannot add support.
+  const quotes=row=>[row.evidence].flat().map(ref=>String(ref?.quote??'')
+    .normalize('NFKC').replace(/[\s\u200b\u00ad]/gu,'').toLowerCase()).filter(Boolean);
+  const prior=quotes(saved);
+  if (!quotes(next).some(q=>!prior.some(previous=>previous.includes(q)))) {
+    throw Error('事实 '+saved.id+' 未写入。'+scopeRule+'仅改 locator、页码或空格无效。'
+      +'请回看原件。仅述局部时挂到对应局部对象，保留 scope_kind=local，不能改为整坡来消除冲突。'
+      +'确实无法确定范围时用 scope_kind=unknown、status=unclear，并在 uncertainty 写明原因。');
   }
-  const original=await fs.readFile(file,'utf8');
-  const found=new Set();
-  const result=original.split(/(\r?\n)/).map(line=>{
-    if (!line.trim()) return line;
+}
+
+async function commitFacts(file,rows,mode,text) {
+  if (!Array.isArray(rows) || (!rows.length && mode!=='full'))
+    throw Error('追加或更正时需提交非空的完整事实数组');
+  const incoming=new Map();
+  for (const row of rows) {
+    if (![row?.id,row?.document_id,row?.object].every(k=>typeof k==='string' && k.trim())
+        || !('field_code' in row) || !('value' in row) || !row.evidence)
+      throw Error('请提交完整事实，id、document_id 和 object 必须是非空字符串');
+    if (incoming.has(row.id)) throw Error('本批事实 id 重复: '+row.id);
+    incoming.set(row.id,row);
+  }
+  const read=()=>fs.readFile(file,'utf8').catch(error=>{
+    if (error.code!=='ENOENT') throw error;
+    return null;
+  });
+  const original=await read();
+  const current=original??'';
+  const seen=new Set();
+  const lines=current.split(/(\r?\n)/);
+  for (const [index,line] of lines.entries()) {
+    if (!line.trim()) continue;
     const saved=JSON.parse(line);
-    if (!replacements.has(saved.id)) return line;
-    if (found.has(saved.id)) throw Error('Ambiguous existing fact id: '+saved.id);
-    const next=replacements.get(saved.id);
-    if (next.document_id !== saved.document_id) throw Error('Cannot change the source document of '+saved.id);
-    if (Object.keys(saved).some(key=>!(key in next))) throw Error('Supply the complete fact, including all original fields: '+saved.id);
-    found.add(saved.id);
-    return JSON.stringify(next);
-  }).join('');
-  if (found.size!==replacements.size) throw Error('Unknown fact id in correction');
+    if (!saved?.id || seen.has(saved.id)) throw Error('Ambiguous existing fact id: '+saved?.id);
+    seen.add(saved.id);
+    const next=incoming.get(saved.id);
+    if (!next) {
+      if (mode==='full') throw Error('整表重交缺少已有事实 '+saved.id+'。新增用 append=true，局部更正用 replace_ids=true');
+      continue;
+    }
+    if (mode==='append') throw Error('已有事实 '+saved.id+'，更正请用 replace_ids=true');
+    if (next.document_id!==saved.document_id) throw Error('不能改变事实的来源资料: '+saved.id);
+    checkScopeChange(saved,next);
+    if (mode==='replace') {
+      if (Object.keys(saved).some(key=>!Object.hasOwn(next,key)))
+        throw Error('更正时需保留完整原行字段: '+saved.id);
+      lines[index]=JSON.stringify(next);
+    }
+  }
+  let result;
+  if (mode==='replace') {
+    for (const id of incoming.keys()) if (!seen.has(id)) throw Error('更正的事实 id 不存在: '+id);
+    result=lines.join('');
+  } else {
+    const before=mode==='append' ? current : '';
+    result=before+(before && !before.endsWith('\n') ? '\n' : '')+text;
+  }
   const temp=file+'.'+randomUUID()+'.tmp';
   try {
     await fs.writeFile(temp,result,{encoding:'utf8',flag:'wx'});
-    if (original!==await fs.readFile(file,'utf8')) throw Error('Facts have changed. Read them again before correcting.');
+    if (original!==await read()) throw Error('事实表已变动，请重新读取后再写入');
     await fs.rename(temp,file);
   } finally {
     await fs.rm(temp,{force:true});
   }
-  return {path:'outputs/facts.jsonl',replaced:found.size,bytes:Buffer.byteLength(result)};
+  return {path:'outputs/facts.jsonl',bytes:Buffer.byteLength(text??result),
+    ...(mode==='replace'?{replaced:rows.length}:{append:mode==='append'})};
 }
 
 // The host supplies the same required keys, roles and statuses as the final
 // verifier. Reject malformed batches before overwriting or appending to a
 // usable draft. Partial working notes belong in scratch/ and remain unrestricted.
 export function validateDeliveryWrite(schema, root, file, text, append=false) {
-  if (!schema) return;
-  const target = path.relative(path.join(root,'outputs'), file);
-  const name = process.platform === 'win32' ? target.toLowerCase() : target;
+  const name = outputName(root,file);
   if (!['objects.json','facts.jsonl'].includes(name)) return;
+  if (!schema) throw Error('缺少交付字段定义，未写入 '+name);
   const isFacts = name === 'facts.jsonl';
   const keys = isFacts ? schema.facts : schema.objects;
   function invalid(message, index) {
@@ -97,6 +153,10 @@ export function validateDeliveryWrite(schema, root, file, text, append=false) {
   for (const [index,row] of rows.entries()) {
     const missing=keys.filter(k=>!Object.hasOwn(row??{},k));
     if (missing.length) invalid('缺少 '+missing.join(', '),index);
+    if (isFacts) {
+      const forbidden=schema.forbidden_facts.filter(k=>Object.hasOwn(row,k));
+      if (forbidden.length) invalid('不支持 '+forbidden.join(', ')+'，请仅使用当前字段',index);
+    }
     if (isFacts && (!schema.roles.includes(row.role) || !schema.statuses.includes(row.status)))
       invalid('role 或 status 取值不正确',index);
     const refs=isFacts ? row.evidence : row.source;
@@ -106,6 +166,7 @@ export function validateDeliveryWrite(schema, root, file, text, append=false) {
         || (isFacts && (typeof r.quote!=='string' || !r.quote.trim()))))
       invalid('原页定位或逐字引文不完整',index);
   }
+  return rows;
 }
 
 export async function apply(ctx) {
@@ -180,31 +241,33 @@ export async function apply(ctx) {
         crop:hasCrop?{left:a.left,top:a.top,width:a.width,height:a.height}:null,image:ref};
     },textOnly?jsonOutput:{schema:{type:'json'},render:(_a,v)=>[{type:'text',text:JSON.stringify({...v,image:{...v.image}})},
       {type:'image',attachment:v.image}]});
-  register('write_text','Write or append a complete text file under outputs/ or scratch/. Split large deliverables into explicit batches instead of truncating them.',
-    {path:str('Output path'),text:str('Complete text for this write'),append:{type:'boolean'}},async a=>{
-      const p=await confined(root,a.path,true);await fs.mkdir(path.dirname(p),{recursive:true});
-      validateDeliveryWrite(shape,root,p,a.text,a.append);
-      await fs.writeFile(p,a.text,{encoding:'utf8',flag:a.append?'a':'w'});return {path:a.path,bytes:Buffer.byteLength(a.text),append:!!a.append};
-    },jsonOutput,false);
-  register('write_json','Write a JSON artifact, or append records to JSONL. For facts.jsonl use jsonl=true and supply an array of complete facts; append=true retains previous batches. replace_ids=true corrects only the supplied existing ids without rewriting unrelated rows.',
+  async function writeOutput(a,text,replace=false) {
+    const p=await confined(root,a.path,true);
+    const name=outputName(root,p);
+    if (replace && (a.append || !a.jsonl || !Array.isArray(a.value) || name!=='facts.jsonl'))
+      throw Error('replace_ids requires outputs/facts.jsonl, an array, jsonl=true and append=false');
+    const rows=validateDeliveryWrite(shape,root,p,text,a.append);
+    await fs.mkdir(path.dirname(p),{recursive:true});
+    if (name==='facts.jsonl') {
+      if (replace) return replaceFacts(p,rows);
+      return writeFacts(p,rows,a.append?'append':'full',text);
+    }
+    await fs.writeFile(p,text,{encoding:'utf8',flag:a.append?'a':'w'});
+    const result={path:a.path,bytes:Buffer.byteLength(text),append:!!a.append};
+    if(name==='coverage.json' && process.env.SLOPEKG_DELIVERY_CHECK_SCRIPT){
+      const checked=await checkDelivery({python:process.env.SLOPEKG_RECOGNITION_PYTHON,
+        script:process.env.SLOPEKG_DELIVERY_CHECK_SCRIPT,workspace:root,audit});
+      if(checked.recognition?.checkpoint)result.checkpoint=checked.recognition.checkpoint;
+    }
+    return result;
+  }
+  register('write_text','Write or append a complete text file under outputs/ or scratch/. For facts.jsonl use append=true for new ids or write_json with replace_ids=true for corrections. '+scopeRule,
+    {path:str('Output path'),text:str('Complete text for this write'),append:{type:'boolean'}},a=>writeOutput(a,a.text),jsonOutput,false);
+  register('write_json','Write a JSON artifact. For facts.jsonl use jsonl=true with complete rows. append=true adds new ids. replace_ids=true corrects existing ids. Full rewrites must retain all existing ids and source documents. '+scopeRule,
     {path:str('Output path'),value:{type:'json',required:true},jsonl:{type:'boolean'},append:{type:'boolean'},replace_ids:{type:'boolean'}},async a=>{
       if(a.append&&!a.jsonl)throw Error('Append is only supported for JSONL');
-      const p=await confined(root,a.path,true);await fs.mkdir(path.dirname(p),{recursive:true});
       const text=a.jsonl?(Array.isArray(a.value)?a.value:[a.value]).map(v=>JSON.stringify(v)).join('\n')+'\n':JSON.stringify(a.value,null,2)+'\n';
-      validateDeliveryWrite(shape,root,p,text,a.append);
-      if(a.replace_ids){
-        if(a.append||!a.jsonl||p!==path.join(root,'outputs','facts.jsonl'))
-          throw Error('replace_ids requires outputs/facts.jsonl, jsonl=true and append=false');
-        return replaceFacts(p,a.value);
-      }
-      await fs.writeFile(p,text,{encoding:'utf8',flag:a.append?'a':'w'});
-      const result={path:a.path,bytes:Buffer.byteLength(text),append:!!a.append};
-      if(p===path.join(root,'outputs','coverage.json') && process.env.SLOPEKG_DELIVERY_CHECK_SCRIPT){
-        const checked=await checkDelivery({python:process.env.SLOPEKG_RECOGNITION_PYTHON,
-          script:process.env.SLOPEKG_DELIVERY_CHECK_SCRIPT,workspace:root,audit});
-        if(checked.recognition?.checkpoint)result.checkpoint=checked.recognition.checkpoint;
-      }
-      return result;
+      return writeOutput(a,text,a.replace_ids);
     },jsonOutput,false);
   register('check_outputs','Check recognition deliverables and figure locations before storage in the slope library. Fix only issues supported by the original pages. Missing evidence and conflicts must remain explicit.',{},async()=>{
     const checked=await checkDelivery({python:process.env.SLOPEKG_RECOGNITION_PYTHON,

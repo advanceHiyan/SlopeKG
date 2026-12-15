@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 
 from . import attribute_contract, attribute_journal, slope_library as lib
 from . import recognition_cells, slope_subjects
+from .recognition_cells import part_key
 from .slope_identity import same_scope_since
 
 _REPORT_REASON = '现场人员提交，等待是否采用的决定'
@@ -286,12 +287,6 @@ def _record_issues(paths, record, detail, checks=None):
 
 def _key_text(raw):
     return re.sub(r'\s+', '', unicodedata.normalize('NFKC', raw or '')).casefold()
-
-
-def part_key(raw):
-    """Keep named parts distinct. Only explicit whole-slope wording means the root."""
-    part = _key_text(raw)
-    return '' if part in ('全坡','整坡','整处边坡','整体','整段边坡','整座边坡','整个边坡') else part
 
 
 def _position(row):

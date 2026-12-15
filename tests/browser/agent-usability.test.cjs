@@ -5,7 +5,7 @@ const {test} = require('node:test');
 const {JSDOM, VirtualConsole} = require('jsdom');
 const web = path.resolve(__dirname, '../../web');
 const tick = () => new Promise(resolve => setImmediate(resolve));
-async function page(t, {facts=0, summary={}, latest={status:'none'}, query='?run=failed&tab=library', viewedJob}={}) {
+async function page(t, {facts=0, summary={}, latest={status:'none'}, query='?run=failed&tab=library', viewedJob, resumeIssue='',run={}}={}) {
   const errors=[], requests=[];
   const console=new VirtualConsole();console.on('jsdomError',e=>errors.push(e.message));
   const dom=new JSDOM(readFileSync(path.join(web,'pdf-ingestion.html'),'utf8'), {url:'http://slopekg.test/web/pdf-ingestion.html'+query,runScripts:'outside-only',virtualConsole:console});
@@ -14,7 +14,7 @@ async function page(t, {facts=0, summary={}, latest={status:'none'}, query='?run
   w.HTMLDialogElement.prototype.close=function(){this.open=false;};
   w.eval(readFileSync(path.join(web,'api.js'),'utf8'));
   w.SlopeKGNav={withReturn:x=>x};
-  const fixture={latest};
+  const fixture={latest,run};
   w.SlopeKGApi.getJson=async url=>{
     if(url.endsWith('/runs'))return {runs:[{run_id:'failed',title:'核对报告.pdf',processing_status:'failed'}],latest_id:'failed'};
     if(url.endsWith('/latest'))return fixture.latest;
@@ -22,7 +22,7 @@ async function page(t, {facts=0, summary={}, latest={status:'none'}, query='?run
     if(url.endsWith('/profiles'))return {profiles:[{id:'test-model',model:'deepseek-flash',endpoint:'https://api.deepseek.com'}]};
     if(url.endsWith('/documents'))return {documents:[{path:'report.pdf',name:'报告.pdf'}]};
     if(url.includes('/workspace?'))return {rows:[],pages:[],files:[],errors:['Missing deliverable: D:/private/run/facts.json']};
-    return {run_id:'failed',processing_status:'failed',can_resume:true,summary:{facts,pages:32,...summary},documents:[{id:'doc',name:'核对报告.pdf'}],rows:[],count:0,errors:['ConnectionAbortedError: remote disconnected','识别会话未正常完成；已有候选已保留，需继续核对后才能标为完成。']};
+    return {run_id:'failed',processing_status:'failed',can_resume:!resumeIssue,resume_issue:resumeIssue,summary:{facts,pages:32,...summary},documents:[{id:'doc',name:'核对报告.pdf'}],rows:[],count:0,errors:['ConnectionAbortedError: remote disconnected','识别会话未正常完成；已有候选已保留，需继续核对后才能标为完成。'],...fixture.run};
   };
   w.SlopeKGApi.requestJson=async(url,options)=>{requests.push({url,...options});throw Error('synthetic retry rejection');};
   w.confirm=()=>false;
@@ -31,6 +31,24 @@ async function page(t, {facts=0, summary={}, latest={status:'none'}, query='?run
   await tick();await tick();
   return {w,doc,fixture,requests};
 }
+
+test('打开原页与交付分开显示，运行中不展示尚未统计的零项',async t=>{
+  const p=await page(t,{summary:{read_pages:6,model_pages:6,checkpoint_pages:2,filled:0},
+    run:{processing_status:'running',can_resume:false,errors:[]}});
+  const summary=p.doc.querySelector('.run-summary').textContent;
+  assert.match(summary,/6本轮已打开/);
+  assert.match(summary,/2已核验页/);
+  assert.match(summary,/尚未交付/);
+  assert.doesNotMatch(summary,/0对应属性|0原文记录/);
+});
+
+test('完成页单列有差异的记录，不让用户靠减法猜剩余记录的去向',async t=>{
+  const p=await page(t,{facts:488,summary:{filled:266,source_notes:216,field_gaps:0},
+    run:{processing_status:'completed',field_conflicts:6,errors:[]}});
+  const summary=p.doc.querySelector('.run-summary').textContent;
+  assert.match(summary,/有差异的填表记录 6 条/);
+  assert.match(summary,/背景资料 216 条/);
+});
 
 test('sheet archiving is optional per new task and never disables reading by accident on opt-out',async t=>{
   const p=await page(t,{query:'?new=1&file=report.pdf'});
@@ -68,6 +86,36 @@ test('failed task reports retained content without offering unverified values',a
   assert.match(p.doc.querySelector('[data-task-recovery]').textContent,/重新读取全部/);
 });
 
+test('开放包缺少 PDF 绑定时显示原因，不提供无法执行的重试按钮',async t=>{
+  const p=await page(t,{resumeIssue:'请从原资料包接续。'});
+  assert.match(p.doc.querySelector('[data-task-recovery]').textContent,/原资料包/);
+  assert.equal(p.doc.querySelector('[data-resume]'),null);
+  assert.equal(p.requests.length,0);
+});
+for(const [status,tab] of [['completed','library'],['completed','assessment'],['partial','results'],['failed','chat']]){
+  test(`旧版任务仅查阅原记录，不接续或转入核对及研判（${status} / ${tab}）`,async t=>{
+    const issue='旧任务只供查阅，请用原 PDF 重新识别后核对入库。';
+    const p=await page(t,{facts:1,resumeIssue:issue,query:'?run=failed&slope_id=example&tab='+tab,
+      run:{processing_status:status,read_only:true,rows:[{document_id:'doc',record:{
+        field:'坡高',value:'约28',unit:'m',attribute_code:'slope_height_m',status:'ok',evidence:{quote:'高约28米'}
+      }}],count:1,slope_library:{snapshots:[{id:'old',slopes:[{id:'example'}]}]}}});
+    const find=s=>p.doc.querySelector(s);
+    assert.equal(find('[data-read-only] p').textContent,issue);
+    assert.equal(find('[data-resume]'),null);
+    assert.equal(find('#nextLibrary').hidden,true);
+    assert.equal(find('[data-tab="library"]').hidden,true);
+    assert.equal(find('[data-tab="assessment"]').hidden,true);
+    assert.equal(find('#feed a[href*="slope-"]'),null);
+    assert.doesNotMatch(find('#feed').textContent,/打开核对表|已对应 ·|可核对采用/);
+    if(tab!=='chat')assert.equal(find('.fact-quote').textContent,'高约28米');
+    find('#nextLibrary').click();
+    find('[data-read-only] [data-new-task]').click();
+    await tick();await tick();
+    assert.equal(find('[data-read-only]'),null);
+    assert.equal(find('#taskComposer').hidden,false);
+    assert.equal(p.requests.length,0);
+  });
+}
 test('resume distinguishes checked pages from drafts and discloses a new session',async t=>{
   const p=await page(t,{facts:7,summary:{checkpoint_pages:8,read_pages:21,model_pages:25}});
   assert.match(p.doc.querySelector('[data-task-recovery]').textContent,/8 页.*重新读取/);

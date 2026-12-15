@@ -103,6 +103,9 @@ def project(doc, compiled):
             owner = _owner(row, groups)
             row['object'] = owner[-1]['id']
             row['parent_object'] = owner[-1].get('parent_object','')
+            if row['parent_object']:
+                # _owner verified both the child and its parent against this source.
+                row.setdefault('scope_kind','local')
             if checked == 'rejected':
                 continue
             if row['quality_issues'] or checked not in ('source_aligned','model_supported'):

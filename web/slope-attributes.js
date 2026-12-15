@@ -72,11 +72,25 @@
   }
 
   const measures = {metric:'测项',direction:'方向',type:'读数类型',basis:'基准说明',datum:'基准值',start:'起算时间'};
-  function scopeText(scope={},key='') {
+  function scopeText(scope={},key='',brief=false) {
     return scopeLabel([scope.subject?.part_raw, stages[scope.stage] && scope.stage!=='unknown' && stages[scope.stage],
       roles[scope.role] && scope.role!=='unknown' && roles[scope.role],scope.mode,scope.method,scope.topic,scope.parameter_kind,scope.measure_kind,scope.symbol,
       ...Object.entries(measures).map(([k,title])=>scope.measurement?.[k] && title+' '+scope.measurement[k]),
-      scope.scenario?.status==='not_applicable'?'工况不适用':scope.scenario?.raw,scopeTime(scope.observation_time),scope.note],key);
+      scope.scenario?.status==='not_applicable'?(!brief && '工况不适用'):scope.scenario?.raw,scopeTime(scope.observation_time),scope.note],key);
+  }
+
+  const compact = text => text.normalize('NFKC').toLowerCase().replace(/\s/g,'');
+  function matchesField(query,spec,owner,scope,value) {
+    const name=compact(label(spec));
+    if ([name,spec.section_label,owner,scope,value].some(s=>s && compact(s).includes(query))) return true;
+    // “稳定系数”也能找到“稳定性 / 计算系数”。数字和对象名只做连续匹配。
+    if (!/^[\p{Script=Han}]{3,}$/u.test(query)) return false;
+    let offset=0;
+    for (const char of query) {
+      offset=name.indexOf(char,offset)+1;
+      if (!offset) return false;
+    }
+    return true;
   }
 
   function pageLink(source, page) {
@@ -134,7 +148,10 @@
   // Keep the document wording primary. Conversions are supplementary, never JS numbers.
   function currentHTML(row,view,canRemove=true) {
     const value = displayValue(row,view), standard = normalizedText(row.normalized_value);
-    const meta = scopeText(row.fact_scope,canRemove ? row.item_key : '');
+    const scenario=row.fact_scope?.scenario;
+    const condition=scenario?.status==='known' && scenario.raw!==row.item_key ? scenario.raw : '';
+    const meta = scopeText(row.fact_scope,[canRemove && row.item_key,condition].filter(Boolean).join(' · '),true);
+    const comparable = text => compact(text).replace(/(\d)[～~–—-](?=\d)/g,'$1~');
     const reportDate = scopeTime(row.fact_scope?.report_time);
     const evidence = sourceHTML(row.source,view.sources)+(row.supporting_sources || []).map(s=>sourceHTML(s,view.sources)).join('');
     const log = row.changes || [];
@@ -144,12 +161,12 @@
       reportDate && '报告时间 '+reportDate
     ].filter(Boolean).join(' · ');
     return `<div class="attribute-current">
-      ${meta ? `<small>${esc(meta)}</small>` : ''}
-      <details class="attribute-source"><summary><span class="attribute-value">${esc(value)}</span> <small>依据${row.supporting_sources?.length ? `（${1+row.supporting_sources.length}）` : ''}</small></summary>
+      <details class="attribute-source"><summary>${condition?`<span class="attr-condition">${esc(condition)}</span> `:''}<span class="attribute-value">${esc(value)}</span> <small>依据${row.supporting_sources?.length ? `（${1+row.supporting_sources.length}）` : ''}</small></summary>
         <div class="attr-evidence">${evidence}${details ? `<p class="small">${esc(details)}</p>`:''}
         ${canRemove ? `<button type="button" class="attr-action danger" data-remove-kind="attribute" data-remove-id="${esc(row.record_id)}">删除这项属性…</button>`:''}</div>
       </details>
-      ${standard && standard.replace(/\s/g,'')!==value.replace(/\s/g,'') ? `<small class="attr-standard">统一值 ${esc(standard)}</small>`:''}
+      ${meta ? `<small>${esc(meta)}</small>` : ''}
+      ${standard && comparable(standard)!==comparable(value) ? `<small class="attr-standard">统一值 ${esc(standard)}</small>`:''}
       ${isReference(row) ? '<small>资料引用，不进入工程研判</small>':''}
       ${row.issues?.length ? `<p class="library-warning">${esc(row.issues.join('，'))}</p>`:''}
       ${log.length ? `<details class="attribute-log"><summary>修改记录（${log.length}）</summary>${log.map(c=>changeHTML(c,view.sources)).join('')}</details>`:''}
@@ -373,12 +390,21 @@
     </div>
     <p data-attribute-message role="status">正在读取档案属性…</p>
     <button type="button" class="button secondary" data-reload-attributes hidden>重新读取</button>
-    <div data-attribute-filters role="group" aria-label="显示字段"></div>
+    <div class="attribute-tools" hidden>
+      <div data-attribute-filters role="group" aria-label="显示字段"></div>
+      <input type="search" data-attribute-search aria-label="查找属性、部位、工况或数值" placeholder="查找属性、部位、工况或数值">
+    </div>
+    <div class="attribute-count small" role="status"></div>
     <div data-attribute-editor hidden></div>
     <div data-attribute-group="adopted"></div>
     <div data-report-list></div>`;
 
+    const search=select('[data-attribute-search]');
+    search.addEventListener('input',()=>{ if (view) renderTable(); });
     function renderTable() {
+      select('.attribute-tools').hidden=false;
+      const query=compact(search.value);
+      let matched=0,shown=0;
       const onlyDesign=rows.some(r=>r.filled && r.spec.code==='design_note') &&
         !rows.some(r=>r.filled && r.spec.code==='slope_height_m');
       const filters = {filled:'已有',all:'全部字段',blank:'空白'};
@@ -387,12 +413,15 @@
       const sections=new Map();
       rows.forEach((item,i)=>{
         const {spec,filled,record,value,readOnly,key,last}=item;
+        const owner=ownerLabel(view,record?.subject_id || item.subjectId,key);
+        const position=scopeText(record?.fact_scope || item.seed,key,true);
+        if (query && !matchesField(query,spec,owner,position,record?displayValue(record,view):asText(value))) return;
+        matched++;
         if (mode!=='all' && filled!==(mode==='filled')) return;
+        shown++;
         const title = spec.section_label || '其他属性';
         if (!sections.has(title)) sections.set(title,[]);
         const name=esc(label(spec));
-        const owner=ownerLabel(view,record?.subject_id || item.subjectId,key);
-        const position=scopeText(item.seed,key);
         const rendered = record ? currentHTML(record,view) :
           `<div class="attribute-current">${position?`<small>${esc(position)}</small>`:''}
           <span class="${filled?'attribute-value':'attribute-empty'}">${filled?esc(asText(value)):'未填'}</span></div>`;
@@ -412,9 +441,12 @@
           <div class="attribute-help" id="fieldHelp${i}" hidden></div>
         </article>`);
       });
+      select('.attribute-count').textContent=query
+        ? (matched ? `匹配 ${matched} 项，当前显示 ${shown} 项`+(matched>shown?'，切换到“全部字段”可看全。':'') : '没有匹配项，请换个关键词或清空搜索。')
+        : '';
       select('[data-attribute-group]').innerHTML=[...sections].map(([title,items])=>
         `<section class="attribute-section"><h4>${esc(title)} <small>（${items.length} 项）</small></h4>${items.join('')}</section>`).join('') ||
-        `<p class="attribute-empty">${mode==='blank'?'没有空白项。':mode==='filled'?'暂无已填属性，切换到“全部字段”即可填写。':'暂无字段定义。'}</p>`;
+        (query?'':`<p class="attribute-empty">${mode==='blank'?'没有空白项。':mode==='filled'?'暂无已填属性，切换到“全部字段”即可填写。':'暂无字段定义。'}</p>`);
     }
 
     const currentFor=report=>report?.current_record_id && view.adopted_records.find(r=>r.record_id===report.current_record_id);

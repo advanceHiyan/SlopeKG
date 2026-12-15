@@ -2,6 +2,7 @@
 from copy import deepcopy
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from tests.support import bind_fixture
 import unittest
 from unittest.mock import patch
 import fitz
@@ -21,7 +22,9 @@ class SlopeLibraryTests(unittest.TestCase):
         self.paths = workspace_paths(Path(self.temp.name))
         self.paths.raw_dir.mkdir(parents=True)
 
-    def run_data(self, filename='survey.pdf', route='agent', run_id='run-1'):
+    def run_data(self, filename='survey.pdf', route='document', run_id='run-1'):
+        # Generic storage tests have no SDK session. Agent intake is exercised
+        # with actual validator output in test_agent_library_intake.
         path = self.paths.raw_dir / filename
         pdf = fitz.open();page = pdf.new_page();page.insert_text((30, 40), filename+' height 10 m');pdf.save(path);pdf.close()
         return {'recognizer': route, 'run_id': run_id, 'processing_status': 'completed', 'documents': [{
@@ -33,7 +36,7 @@ class SlopeLibraryTests(unittest.TestCase):
 
     def confirm_first(self, name='测试边坡'):
         item=lib.catalog(self.paths)['unassigned'][0]
-        return lib.bind(self.paths,{'binding_id':item['id'],'revision':item['revision'],'name':name,
+        return bind_fixture(self.paths,{'binding_id':item['id'],'revision':item['revision'],'name':name,
             'actor':'tester','reason':'checked original identity','confirmed':True})['slope']
 
     def test_rerun_and_refresh_do_not_duplicate_or_depend_on_assessment(self):
@@ -61,11 +64,11 @@ class SlopeLibraryTests(unittest.TestCase):
         source=catalog['unassigned'][0]
         body={'binding_id':source['id'],'revision':0,'slope_id':slope['id'],'target_revision':1,
               'actor':'tester','reason':'matched source identity','confirmed':True}
-        with self.assertRaises(ValueError):lib.bind(self.paths,{**body,'confirmed':False})
-        result=lib.bind(self.paths,body)
+        with self.assertRaises(ValueError):bind_fixture(self.paths,{**body,'confirmed':False})
+        result=bind_fixture(self.paths,body)
         self.assertEqual(len(result['sources']),2)
         self.assertEqual(sum(len(s['history']) for s in result['sources']),2)
-        with self.assertRaises(ValueError):lib.bind(self.paths,body)
+        with self.assertRaises(ValueError):bind_fixture(self.paths,body)
 
     def test_changed_source_blocks_new_import_but_archived_original_survives(self):
         run=self.run_data();lib.ingest(self.paths,run)
@@ -112,7 +115,7 @@ class SlopeLibraryTests(unittest.TestCase):
         self.assertIn('坡脚',[s['label'] for s in detail['sources']])
         self.assertEqual(len(catalog['unassigned']),4)
         root=next(s for s in detail['sources'] if s['label']=='测试边坡')
-        moved=lib.bind(self.paths,{'binding_id':root['id'],'revision':0,'name':'核对后的边坡',
+        moved=bind_fixture(self.paths,{'binding_id':root['id'],'revision':0,'name':'核对后的边坡',
             'confirmed':True,'actor':'tester','reason':'same surveyed slope','include_related':True,
             'related_revisions':{s['id']:s['revision'] for s in detail['sources']}})
         self.assertEqual(len(moved['sources']),3)
@@ -127,7 +130,7 @@ class SlopeLibraryTests(unittest.TestCase):
         self.assertTrue(image.startswith(b'\x89PNG'))
 
     def test_dispatch_requires_explicit_intake_and_prepare_does_not_store(self):
-        run=self.run_data();run['processing_status']='partial'
+        run=self.run_data(route='agent');run['processing_status']='partial'
         pipeline=DemoPipeline(self.paths)
         with patch.object(pipeline,'_recognize',side_effect=lambda *a, **k: deepcopy(run)):
             self.assertEqual(pipeline.run(recognizer='agent')['slope_library']['status'],'not_stored')

@@ -153,6 +153,7 @@ class AgentReviewTests(unittest.TestCase):
         (self.outputs/'report.md').write_text('report',encoding='utf8')
         self.row = dict(id='r',document_id='a',object='s',parent_object='',field='坡高',
                         field_code='slope_height_m',scope='',time='',item_key='',role='observed',
+                        stage='',scope_kind='unknown',scenario='not_applicable',
                         condition='',value='约20',unit='m',status='ok',uncertainty='',
                         evidence={'physical_page':1,'quote':'坡高约20 m','locator':'工点页'})
 
@@ -170,6 +171,33 @@ class AgentReviewTests(unittest.TestCase):
         self.assertEqual(checked['facts'][0]['validation_errors'],
                          ['Missing fact fields: r 缺少 condition, role, status'])
         self.assertFalse(checked['usable_facts'])
+
+    def test_missing_axes_or_competing_keys_return_to_the_model(self):
+        for missing in ('stage','scenario','scope_kind'):
+            row = dict(self.row)
+            del row[missing]
+            checked = self.verify(row)
+            self.assertFalse(checked['usable_facts'])
+            self.assertIn(missing,checked['errors'][0])
+        for key in form_audit.DELIVERY_SHAPE['forbidden_facts']:
+            with self.subTest(key=key):
+                self.assertFalse(self.verify({**self.row,key:'other'})['usable_facts'])
+        row = {**self.row,'evidence':{**self.row['evidence'],'quote':'竣工时坡高约20 m'}}
+        self.assertEqual(self.verify(row)['usable_facts'][0]['stage'],'')
+
+    def test_only_the_declared_physical_object_receives_the_value(self):
+        def obj(key,kind,parent):
+            return dict(id=key,name=key,type=kind,parent_object=parent,document_id='a',
+                        source={'physical_page':1,'locator':key})
+        dump(self.outputs/'objects.json',{'objects':[obj('s','slope',''),obj('P1','section','s'),
+                obj('t','table','P1'),obj('c','calculation','s')]})
+        for owner, parent, extent in [('t','P1','local'),('c','s','whole'),('P1','s','unknown'),
+                                      ('s','','local'),('P1','s','whole')]:
+            checked = self.verify({**self.row,'object':owner,'parent_object':parent,'scope_kind':extent})
+            self.assertFalse(checked['usable_facts'])
+            self.assertIn('原页 [1]',checked['errors'][0])
+        self.assertEqual(self.verify({**self.row,'object':'P1','parent_object':'s','scope_kind':'local'})['errors'],[])
+        self.assertEqual(self.verify({**self.row,'scope_kind':'whole'})['errors'],[])
 
     def test_contract_must_be_read_completely(self):
         path = self.work/'attribute-dictionary.txt'

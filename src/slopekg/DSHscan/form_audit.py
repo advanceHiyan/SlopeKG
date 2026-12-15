@@ -16,9 +16,11 @@ from ..library.source_groups import slope_kind
 # Delivery tools and the final verifier use one set of required fields.
 FACT_KEYS = ('id', 'document_id', 'object', 'parent_object', 'field', 'value', 'unit',
              'condition', 'role', 'evidence', 'status', 'uncertainty')
-CELL_KEYS = ('field_code', 'scope', 'time', 'item_key')
+CELL_KEYS = ('field_code', 'item_key', 'scope', 'scope_kind', 'time', 'stage', 'scenario')
 DELIVERY_SHAPE = {
     'facts': FACT_KEYS + CELL_KEYS,
+    'forbidden_facts': ('fact_id', 'entity_id', 'object_id', 'subject', 'parent_subject', 'attribute_code',
+                        'attribute_mapping_status', 'classification_candidates'),
     'objects': ('id', 'document_id', 'name', 'type', 'source'),
     'roles': ('observed', 'design', 'computed', 'requirement', 'judgement', 'citation', 'method', 'figure', 'meta'),
     'statuses': ('ok', 'conflict', 'unclear', 'partial', 'inferred'),
@@ -38,7 +40,7 @@ def _origin(row):
     # Do not suppress a second parameter with the same numeric value. Even a
     # different table cell or an unproven subject stays independently visible.
     keys = ('document_id', 'object', 'item_key', 'scope', 'scope_kind', 'stage',
-            'condition', 'time', 'role', 'method', 'mode', 'symbol', 'topic',
+            'condition', 'scenario', 'time', 'role', 'method', 'mode', 'symbol', 'topic',
             'parameter_kind', 'measure_kind', 'measurement', 'field', 'unit', 'value')
     axes = json.dumps([row.get(k, '') for k in keys], ensure_ascii=False, sort_keys=True)
     return axes, tuple(sorted((e['physical_page'], _text(e['quote']), _text(e['locator']))
@@ -110,16 +112,20 @@ def review(objects, facts, specs, issue):
     roots = _worksites(objects)
     sites = {key: Counter() for key in dict.fromkeys(roots.values())}
     labels = _labels(specs)
-    clean = [row for row in facts if not row['validation_errors'] and row['status'] == 'ok']
-    filled = {_origin(row): row['id'] for row in clean if row['attribute_mapping_status'] == 'mapped'}
-    for row in clean:
+    other, filled = [], {}
+    for row in facts:
+        if row['validation_errors'] or row['status'] != 'ok':
+            continue
         root = roots.get(row['object'])
         if not root:
             continue
-        status = row['attribute_mapping_status']
-        if status == 'mapped':
-            sites[root]['design' if row['field_code'] == 'design_note' else 'filled'] += 1
+        if row['attribute_mapping_status'] != 'mapped':
+            other.append((root,row))
             continue
+        filled[_origin(row)] = row['id']
+        sites[root]['design' if row['field_code'] == 'design_note' else 'filled'] += 1
+    for root, row in other:
+        status = row['attribute_mapping_status']
         if status == 'gap' and (existing := filled.get(_origin(row))):
             # Same object, value, field, context and supporting text. Keep the
             # original immutable JSONL; expose just one filled item, no false gap.

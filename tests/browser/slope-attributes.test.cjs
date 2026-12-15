@@ -77,6 +77,32 @@ function enterField(ui) {
   ui.fill('observed_at','2026-11-20');ui.fill('original_description','原始现场记录：高度约十米');
 }
 
+test('按部位、工况、值和简写查找，可切到全部字段找未填写项，清空恢复原表',async t=>{
+  const rows=[record({raw_value:'约30-40',normalized_value:{range:[30,40],about:true,unit:'m'},
+    fact_scope:{subject:{part_raw:'坡面P'},scenario:{status:'not_applicable'}}}),
+    record({record_id:'r2',field_code:'factor',raw_value:'1.04',unit:'1',fact_scope:{scenario:{status:'known',raw:'暴雨'}}})];
+  const ui=await setup(t,{adopted_records:rows},{...compiled,fields:[...compiled.fields,{code:'factor',label:'稳定性 / 计算系数'}]});
+  const search=ui.host.querySelector('[data-attribute-search]');
+  const find=q=>{search.value=q;search.dispatchEvent(new ui.w.Event('input'));return [...ui.host.querySelectorAll('[data-record]')].map(a=>a.dataset.record);};
+  assert.deepEqual(find('坡面p'),['r1']);
+  assert.doesNotMatch(ui.host.textContent,/工况不适用|统一值/);
+  for (const q of ['暴雨','1.04','稳定系数']) assert.deepEqual(find(q),['r2']);
+  assert.match(ui.host.querySelector('.attribute-source summary').textContent,/暴雨 1\.04 依据/);
+  assert.deepEqual(find('104'),[]);
+  assert.match(ui.host.textContent,/没有匹配项/);
+  assert.deepEqual(find('部件宽度'),[]);
+  assert.match(ui.host.textContent,/切换到“全部字段”/);
+  ui.click('[data-view-mode=all]');
+  assert.equal(ui.host.querySelectorAll('[data-field]').length,1);
+  assert.equal(ui.host.querySelector('[data-field]').dataset.field,'components.items.width');
+  ui.click('[data-fill-field="components.items.width"]');
+  ui.fill('raw_value','9');
+  assert.deepEqual(find(''),['r1','r2']);
+  assert.equal(ui.host.querySelectorAll('[data-field]').length,compiled.fields.length+1);
+  assert.equal(ui.host.querySelector('[name="raw_value"]').value,'9');
+  assert.equal(ui.state.requests.length,0);
+});
+
 test('PDF entry posts the source identity, physical page, literal quote and original scope',async t=>{
   const ui=await setup(t);sharedEntry(ui);
   ui.fill('source_kind','document_excerpt');ui.fill('binding_id','b1');ui.fill('physical_page','2');ui.fill('quote','原文高度 10 m');

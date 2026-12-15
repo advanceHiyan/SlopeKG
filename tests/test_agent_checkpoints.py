@@ -31,7 +31,7 @@ class PageCheckpointTests(TestCase):
         self.receipts=[{'number':1,'status':'complete','image_hashes':['1','2','3'],
                         'finished_at':'2026-12-11T10:00:03Z'}]
         self.facts=[{'id':f'f{n}','object':'s','document_id':'d','parent_object':'','field':'height',
-                     'field_code':'slope_height_m','item_key':'','time':'','scope':'',
+                     'field_code':'slope_height_m','item_key':'','time':'','scope':'','scope_kind':'unknown','scenario':'not_applicable','stage':'',
                      'unit':'m','condition':'','value':n,'status':'ok','role':'observed','uncertainty':'',
                      'evidence':{'physical_page':n,'locator':'table','quote':f'{n}m'}} for n in (1,2,3)]
         self.pages=[{'document_id':'d','physical_page':n,'status':'complete','image_viewed':True,
@@ -133,9 +133,12 @@ class PageCheckpointTests(TestCase):
                 for n, item in enumerate(self.facts):
                     item['object']='abc'[n]
                     item['parent_object']=link.get('parent_object','') if n==0 else ''
+                self.facts[0]['scope_kind']='local' if 'parent_object' in link else 'unknown'
                 self.write(self.ws)
-                objects=[{'id':k,'type':'slope','document_id':'d','source':{'physical_page':i}}
+                objects=[{'id':k,'name':k,'type':'slope','document_id':'d','source':{'physical_page':i}}
                          for i,k in enumerate('abc',1)]
+                if 'parent_object' in link:
+                    objects[0]['type']='section'
                 objects[0].update(link)
                 dump(self.ws/'outputs/objects.json',{'objects':objects})
                 dump(self.control/'exchanges/receipts.json',self.receipts)

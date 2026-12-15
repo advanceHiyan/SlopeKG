@@ -79,7 +79,7 @@ test('one saved PDF opens its own table and counts, even when other files remain
   assert.equal(params($(source)).get('snapshot_id'),'snap2');
   assert.equal(all(source).length,1);
   assert.match($(review).textContent,/查看采用情况与差异/);
-  assert.match($('#feed').textContent,/设计\.pdf.*识别到 3 处边坡 · 已关联 3 处 · 已采用 7 项/s);
+  assert.match($('#feed').textContent,/设计\.pdf.*识别到 3 处候选边坡 · 已关联 3 处 · 已采用 7 项/s);
   assert.doesNotMatch($('#feed').textContent,/勘察\.pdf|工程图\.pdf/);
   assert.equal(all(dossier).length,3);
   assert.deepEqual(writes,[]);
@@ -92,7 +92,7 @@ test('whole run counts all sources, deduplicates dossier links and distinguishes
   assert.equal(params($(review)).has('snapshot_id'),false);
   assert.deepEqual(all(source).map(a=>params(a).get('snapshot_id')),['snap1','snap2','snap3']);
   assert.deepEqual(all(dossier).map(a=>params(a).get('slope_id')),['s1','s2','s3']);
-  assert.match($('#feed').textContent,/识别到 5 处边坡 · 已关联 4 处 · 已采用 8 项/);
+  assert.match($('#feed').textContent,/识别到 5 处候选边坡 · 已关联 4 处 · 已采用 8 项/);
   assert.match($('.stats').textContent,/22资料页15原文记录10对应属性/);
   assert.match($('.summary-context').textContent,/背景资料 3 条 · 表中缺项 2 条/);
   assert.equal(all(review).length,1);
@@ -112,6 +112,7 @@ test('supplement opens its verified source, previews once and never forwards an 
   const back=new URL(ui.$('#return').href);
   for(const [k,v] of Object.entries({run:'r',document:'d2',tab:'library',slope_id:'s2',hybrid_case:'c2'}))assert.equal(back.searchParams.get(k),v);
   assert.match(ui.$('#impact').textContent,/暂无要写入/);
+  assert.equal(ui.$('[data-row]:checked'),null);
   assert.equal(ui.$('#review').disabled,true);
   ui.$('#includeAll').click();
   assert.match(ui.$('#impact').textContent,/2 处 · 新增 2 项/);

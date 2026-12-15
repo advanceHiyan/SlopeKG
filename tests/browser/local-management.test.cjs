@@ -269,6 +269,16 @@ for(const deleted of ['current','other'])test('agent deletion updates in place: 
   }
 });
 
+test('停用的资料仍可查看原件，不再提供核对入口',async t=>{
+  const source={id:'snap',name:'evidence.pdf',route:'agent',source_hash:'test',can_review:false};
+  const p=page(t,'slope-library.html',{getJson:async url=>url.includes('snapshot_id=')?
+    {document:source,sources:[]}:{slopes:[],snapshots:[source]}},'?snapshot_id=snap');
+  p.load('navigation.js');p.load('slope-library.js');await tick();await tick();
+  assert.match(p.doc.querySelector('#detail').textContent,/重新识别/);
+  assert.ok(p.doc.querySelector('#detail [data-pdf]'));
+  assert.equal(p.doc.querySelector('#detail [data-review]'),null);
+});
+
 test('partial recognition and adopted fields remain distinct, with one review and one dossier link',async t=>{
   const draft={id:'snap',name:'partial.pdf',route:'agent',run_id:'kept',recognition_status:'partial',facts:2,
     slopes:[{id:'s1',name:'测试边坡'}],adopted_fields:0,slope_groups:[{id:'b',label:'测试边坡',slope_id:'s1',adopted_fields:0}]};

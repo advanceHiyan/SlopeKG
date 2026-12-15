@@ -1,6 +1,6 @@
 """Text-only SDK contract. OCR is attributed as transcription, never visual inspection."""
 
-from .prompts import FORM_TASK
+from .prompts import FORM_TASK, FACT_FORMAT
 
 SYSTEM = '''你负责从工程资料的文字转写中整理可追溯的识别候选。
 你是纯文本模型，不能看图。read_page 把原页交给单独的 OCR 服务并返回文字；这不是你亲眼查看原件。
@@ -21,8 +21,7 @@ TASK = '''先完整读取 manifest.json 和 attribute-dictionary.txt，再逐页
 "parent_object":"","relations":[],"source":{"physical_page":1,"locator":"..."}}]}。
 可区分的边坡、部件、案例或概念分别建对象；关系为 {type,target}，目标必须是本文件已有对象。
 父对象不能是自己，不成环；没有原文依据就留空。
-2. facts.jsonl：每行一个完整事实，字段 id,document_id,object,parent_object,field,field_code,item_key,
-scope,time,value,unit,condition,role,evidence,status,uncertainty 均须包含。
+2. facts.jsonl：''' + FACT_FORMAT + '''
 role 为 observed/design/computed/requirement/judgement/citation/method/figure/meta；status 为 ok/conflict/unclear/partial/inferred。
 evidence 为 {physical_page,quote,locator} 或同一 PDF 内此类对象的数组；quote 引用转写内容，locator 注明“OCR转写，待原页核对”。
 事实、对象和引文属于同一份 PDF，不能借用另一个 PDF 的页码。每条只表达一个指标。

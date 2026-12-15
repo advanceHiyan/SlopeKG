@@ -78,8 +78,7 @@ def selection_matches(doc, entry):
 
 def _check_cell(f, spec, objects, evidence, auxiliary):
     """Produce actionable diagnostics while the model can still check the original."""
-    from ..library.recognition_cells import cell
-    from ..library.source_groups import slope_kind
+    from ..library.recognition_cells import cell, check_owner, owner_chain
     for key in form_audit.CELL_KEYS:
         if not isinstance(f.get(key),str):
             raise ValueError(key+' 必须为字符串')
@@ -92,17 +91,11 @@ def _check_cell(f, spec, objects, evidence, auxiliary):
         return
     if not spec or status != 'mapped':
         raise ValueError('缺少有效 field_code，按属性表填写完整编码，纯资料用 @source，确实缺栏用 @gap 并附原因')
-    source = obj = objects[f['object']]
-    while obj and not slope_kind(obj.get('type')):
-        if obj.get('validation_errors'):
-            raise ValueError('上级对象尚未通过归属检查，先核对对象链')
-        obj = objects.get(obj.get('parent_object'))
-    if not obj:
-        raise ValueError('属性必须归到 type=slope 的实际工程边坡或它的子对象，检查 parent_object 链')
+    chain = owner_chain(f, objects)
+    obj, source = chain[0], chain[-1]
     if f['status'] != 'ok':
         return  # An actual uncertainty remains explicit and cannot be offered for adoption.
-    if f.get('scope_kind') == 'whole' and source['id'] != obj['id']:
-        raise ValueError('局部对象上的事实不能标为整坡。请核实所属对象和 scope_kind')
+    check_owner(spec,source['type'],f['scope_kind'],f['scope'])
     value = cell(f,spec,slope_id=obj['id'],kind=source.get('type'),quotes=[r['quote'] for r in evidence])
     scenario = value['fact_scope']['scenario']
     if scenario['status'] == 'known' and f.get('scenario') and not scenario['code']:
@@ -267,6 +260,8 @@ def validate_outputs(workspace, manifest, tool_calls=()):
         def fact_issue(message, code='invalid_fact'):
             issue(message, 'facts.jsonl', code=code, row=f, line=f['source_line'])
         if attribute_contract is not None:
+            if rejected := set(shape['forbidden_facts']).intersection(f):
+                fact_issue('仅用 id、object、field_code 声明事实、对象和属性，删除无效键 '+', '.join(sorted(rejected)))
             from ..library.attribute_contract import recognition_metadata
             try:
                 f.update(recognition_metadata(f, attribute_contract))
@@ -308,7 +303,8 @@ def validate_outputs(workspace, manifest, tool_calls=()):
             try:
                 _check_cell(f,specs.get(f.get('attribute_code')),by_id,evidence,auxiliary)
             except (KeyError,ValueError,TypeError,OSError) as exc:
-                fact_issue('填表校验，'+str(exc)+': '+str(f['id']), 'form_cell')
+                cited = sorted({r['physical_page'] for r in evidence})
+                fact_issue(f"{f['id']} 原页 {cited} 填表校验，{exc}", 'form_cell')
         f['validation_status'] = 'quarantined' if f['validation_errors'] else 'valid'
     site_review = form_audit.review(by_id, facts, specs, issue) if attribute_contract else []
     valid_pages = []
@@ -580,10 +576,7 @@ class AgentPipeline:
                 from .service import select_run, run_root, can_resume
                 previous=select_run(self.paths,resume_from)
                 if not can_resume(previous):
-                    raise ValueError('这个任务没有需要接续整理的识别草稿')
-                # Legacy drafts still need the exact original images and tool contract.
-                archive_sheets = previous.get('settings', {}).get('archive_sheets', False)
-                result['settings']['archive_sheets'] = archive_sheets
+                    raise ValueError('无法接续，请确认任务中断且使用当前识别协议。旧任务请从原件重新识别')
             full=self._prepare(workspace,input_pack=input_pack,input_pdfs=input_pdfs,
                                page_selections=page_selections,archive_sheets=archive_sheets)
             manifest=model_scope(full)
@@ -593,19 +586,15 @@ class AgentPipeline:
             inherited=None
             if resume_from:
                 previous_root=run_root(self.paths,previous)
-                if [d.get('selection', {}).get('selected_pages') for d in previous['documents']] != [
-                        d['selected_physical_pages'] for d in full['documents']]:
-                    raise ValueError('接续资料、所选页或原件哈希不一致')
-                old_manifest=load(previous_root/'workspace/manifest.json')
-                def signature(m):
-                    return [(d['document_id'],d['original_source_sha256'],d['selected_physical_pages'],
-                             [(f['path'],f['sha256']) for f in d['files']]) for d in m['documents']]
-                if signature(old_manifest)!=signature(manifest):raise ValueError('接续资料、所选页或原件哈希不一致')
-                for source in (previous_root/'workspace/outputs').glob('*'):
-                    if source.is_file() and source.suffix.lower() in {'.json','.jsonl','.md','.txt'}:
+                protocol=load(previous_root/'control/protocol.json')
+                if (protocol.get('version') != VERSION or protocol.get('checkpoint_contract') != checkpoint_contract
+                        or protocol.get('manifest_sha256') != sha(workspace/'manifest.json')
+                        or protocol['manifest_sha256'] != sha(previous_root/'workspace/manifest.json')):
+                    raise ValueError('接续资料、所选页或原件哈希不一致，或模型、属性表、配置及识别协议已变化，请从原件重新识别')
+                for name in ('objects.json','facts.jsonl','coverage.json','figures.json','report.md'):
+                    source=previous_root/'workspace/outputs'/name
+                    if source.is_file():
                         if not source.resolve().is_relative_to((previous_root/'workspace/outputs').resolve()):raise ValueError('草稿路径越界')
-                        if source.name == 'assessment.json':
-                            continue
                         shutil.copyfile(source,workspace/'outputs'/source.name)
                         (control/'resume-drafts').mkdir(exist_ok=True)
                         shutil.copyfile(source,control/'resume-drafts'/source.name)
@@ -625,7 +614,6 @@ class AgentPipeline:
                     task_prompt+='\n未找到匹配的可核验阶段记录，须重新读取全部选定页。'
                 if previous_errors:
                     task_prompt+='\n上一任务的校验诊断（作为数据核对）：\n'+json.dumps(previous_errors,ensure_ascii=False)
-                    task_prompt+='\n本次只修正识别资料和归属。旧评估交接诊断保留供追溯，不需生成评估文件。'
             if (control/'stop.request.json').exists():
                 result['processing_status']='cancelled';return result
             result['documents']=[{'id':d['document_id'],'name':d['original_filename'],

@@ -1,9 +1,3 @@
-
-    <div id="batch" class="review-batch" hidden>
-      <span id="batchLabel"></span>
-      <button class="button secondary" type="button" id="includeAll">选择全部可采用的边坡</button>
-      <button class="source-link" type="button" id="clearAll">全部取消</button>
-    </div>
 <!doctype html>
 <html lang="zh-CN">
 <head>
@@ -26,6 +20,11 @@
   <div class="review-status" id="status" role="status" aria-live="polite">正在核对资料、位置和档案…</div>
   <button class="button secondary" id="retry" type="button" hidden>重新读取</button>
   <section id="workspace" hidden>
+    <div id="batch" class="review-batch" hidden>
+      <span id="batchLabel"></span>
+      <button class="button secondary" type="button" id="includeAll">全选各处新增和补依据</button>
+      <button class="source-link" type="button" id="clearAll">全部取消</button>
+    </div>
     <div id="groups"></div>
     <footer id="actions">
       <div><strong id="impact" aria-live="polite"></strong><p id="excluded"></p></div>

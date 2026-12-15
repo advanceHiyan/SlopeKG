@@ -93,6 +93,7 @@ class DocumentFormTests(unittest.TestCase):
         roots = [r for r in doc['objects'] if r['type']=='slope']
         self.assertEqual(len(roots),1)
         self.assertEqual(doc['facts'][1]['parent_object'],roots[0]['id'])
+        self.assertEqual(doc['facts'][1]['scope_kind'],'local')
         receipt = slope_library.ingest(self.paths,result)
         self.assertEqual(receipt['status'],'stored',receipt.get('errors'))
         key = {'snapshot_id':receipt['snapshots'][0]['id']}
@@ -112,6 +113,8 @@ class DocumentFormTests(unittest.TestCase):
         fs = next(r for r in adopted if r['field_code']=='stability.factor')
         self.assertEqual(fs['page'],1)
         self.assertEqual(fs['item_key'],'B1')
+        self.assertTrue(fs['subject_id'])
+        self.assertEqual(fs['fact_scope']['scope_kind'],'local')
         self.assertEqual(fs['fact_scope']['subject']['part_raw'],'B1')
         self.assertEqual(fs['fact_scope']['scenario']['code'],'natural')
         self.assertEqual(fs['fact_scope']['symbol'],'Fs')

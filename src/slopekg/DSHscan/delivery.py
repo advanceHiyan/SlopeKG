@@ -5,6 +5,7 @@ from ..core.storage import read_json
 from ..library.source_catalog import resolve
 from .pipeline import validate_outputs, sha, selection_matches
 from .service import run_root
+from .settings import VERSION
 
 
 def verified_run(paths, run):
@@ -14,6 +15,11 @@ def verified_run(paths, run):
     workspace = root/'workspace'
     manifest = read_json(workspace/'manifest.json',{})
     protocol = read_json(root/'control/protocol.json',{})
+    if run.get('version') != VERSION or protocol.get('version') != VERSION:
+        raise ValueError('旧识别结果只供查阅，请从原 PDF 重新识别后核对入库')
+    if (not run.get('attribute_contract') or run['attribute_contract'] != manifest.get('attribute_contract')
+            or manifest.get('workflow') != 'recognition_to_library'):
+        raise ValueError('本次识别未按当前属性表交付，请核实任务')
     if not manifest.get('documents') or protocol.get('manifest_sha256') != sha(workspace/'manifest.json'):
         raise ValueError('原件清单已变化，请核对识别任务')
     entries = {d['document_id']:d for d in manifest['documents']}

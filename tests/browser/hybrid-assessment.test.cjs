@@ -741,9 +741,25 @@ test('原对象已不可用时清空草稿选择，并提示当前对象', async
   assert.equal(ui.find('[name=reason]').value,'');
 });
 
+test('剖面系数省略无量纲单位，保留数值、原文和有量纲字段', async t => {
+  const rows = [
+    {...fsEvidence, value:1.04, unit:'1', quote:'A-A′ 暴雨 1.04 1', scope_hint:'A-A′ · 暴雨'},
+    {...fsEvidence, evidence_id:'e2', value:'1.14', unit:'1', quote:'A-A′ 天然 1.14', scope_hint:'A-A′ · 天然'},
+    {...fsEvidence, evidence_id:'e3', value:1, unit:'1'},
+    {...evidence, evidence_id:'e4', field:'坡高', value:'约28', unit:'m'},
+    {...evidence, evidence_id:'e5', field:'坡度', value:'32°', unit:'°'}
+  ];
+  const ui = setup(t, 'slope-assessment.html', '?slope_id=s1', req =>
+    req.operation === 'library-sources' ? {...sources, evidence:rows} : undefined);
+  await waitFor(() => ui.find('#haEvidenceList'));
+  assert.deepEqual([...ui.document.querySelectorAll('#haEvidenceList label strong')].map(el => el.textContent),
+    ['计算系数：1.04', '计算系数：1.14', '计算系数：1', '坡高：约28 m', '坡度：32°']);
+  assert.equal(ui.find('#haEvidenceList blockquote').textContent, rows[0].quote);
+});
+
 test('计算只取档案参数，锁定规则固定值，其他字段不能充当 Fs', async t => {
   const ui=setup(t,'slope-assessment.html','?slope_id=s1',req=>{
-    if(req.operation==='library-sources')return {...sources,evidence:[evidence,{...fsEvidence,evidence_id:'fs'}]};
+    if(req.operation==='library-sources')return {...sources,evidence:[evidence,{...fsEvidence,evidence_id:'fs',unit:'1'}]};
     if(req.operation==='hybrid-create')return caseData();
   });
   await waitFor(()=>ui.find('#haCreateForm'));
@@ -756,6 +772,7 @@ test('计算只取档案参数，锁定规则固定值，其他字段不能充�
   assert.equal(ui.find('#haCalcQueue').textContent,'');
   ui.set('[name=haEvidence][value=fs]',true);ui.click('[data-action=add-calculation]');
   await waitFor(()=>ui.find('#haCalcQueue').textContent.includes('稳定系数判据'));
+  assert.doesNotMatch(ui.find('#haCalcQueue').textContent, /1\.(?:15|2) 1\b/);
   fillScope(ui);ui.click('[data-action=create-only]');
   await waitFor(()=>ui.requests.some(r=>r.operation==='hybrid-create')&&!ui.find('#haSlope').disabled);
   const calculation=ui.requests.find(r=>r.operation==='hybrid-create').body.calculation_requests[0];

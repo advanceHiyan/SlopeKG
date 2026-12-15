@@ -1,5 +1,6 @@
 """Master identity, staging and concurrency checks. No model requests."""
 from concurrent.futures import ThreadPoolExecutor
+from tests.support import bind_fixture
 import unittest
 from slopekg.library import slope_library as lib, slope_identity as identity
 from tests import test_slope_library as lifecycle
@@ -13,7 +14,7 @@ class SlopeIdentityTests(unittest.TestCase):
         return lib.catalog(self.paths)['unassigned'][0]
 
     def decide(self, item, **extra):
-        return lib.bind(self.paths, {'binding_id': item['id'], 'revision': item['revision'],
+        return bind_fixture(self.paths, {'binding_id': item['id'], 'revision': item['revision'],
             'actor':'reviewer', 'reason':'original-page identity check', 'confirmed':True, **extra})
 
     def test_staging_does_not_create_master_and_renamed_rerun_stays_pending(self):
@@ -201,6 +202,9 @@ class SlopeIdentityTests(unittest.TestCase):
         created=self.decide(item,name='测试边坡')
         h.command='POST';h.body={'operation':'bind','binding_id':item['id'],'revision':0,'slope_id':created['slope']['id'],
             'target_revision':1,'actor':'reviewer','reason':'stale click','confirmed':True}
+        route(h,urlparse('/api/slope-library'),paths)
+        self.assertEqual(h.status,400)
+        h.body={'operation':'ingest','route':'agent','run':'live'}
         route(h,urlparse('/api/slope-library'),paths)
         self.assertEqual(h.status,400)
         h.body={'operation':'update','slope_id':created['slope']['id'],'revision':0,

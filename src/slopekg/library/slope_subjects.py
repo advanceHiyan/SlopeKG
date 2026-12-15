@@ -2,7 +2,7 @@
 import json
 import uuid
 
-from . import slope_library as lib
+from . import recognition_cells, slope_library as lib
 from .slope_identity import normalized
 
 
@@ -24,50 +24,6 @@ def catalog(db, slope_id):
             sid = parent['parent_id']
         subject['display_path'] = ' / '.join(reversed(labels))
     return list(subjects.values())
-
-
-def _kind(kind):
-    return {'危岩':'body','危岩体':'body','危岩块体':'body','rock':'body','block':'body',
-            '设施':'facility','防护设施':'facility','结构面':'plane','节理':'plane',
-            '分段':'segment','坡段':'segment','剖面':'section','profile':'section',
-            '材料':'material','岩层':'material','灾点':'hazard_site','灾次':'event',
-            '裂缝':'crack','监测点':'monitoring_point'}.get(kind, kind or 'part')
-
-
-def _chain(db, binding, obj, members):
-    """Find the physical path, dropping calculation/table wrappers."""
-    if binding['id']==binding['group_id']:
-        return binding['label'], []
-    if members is not None:
-        # Review already holds the immutable objects. Avoid re-reading and
-        # decoding the whole dossier from SQLite for each local fact.
-        objects = {member['snapshot']['object']['key']:(member,member['snapshot']['object'])
-                   for member in members.values()}
-    else:
-        objects = {}
-        for row in db.execute("""SELECT b.id,b.group_id,b.subject_id,r.payload
-                FROM bindings b JOIN records r ON r.binding_id=b.id WHERE b.group_id=?""",
-                (binding['group_id'],)):
-            data = json.loads(row['payload'])
-            objects[data['key']] = (row,data)
-    path,seen=[],set()
-    key=obj['key']
-    while key in objects and key not in seen:
-        seen.add(key)
-        row,data=objects[key]
-        if row['id']==row['group_id']:
-            return data['label'], list(reversed(path))
-        if data['kind'] not in ('calculation','计算','稳定性计算','table','表格'):
-            name=data['object'].get('name') or data['object'].get('label')
-            if not name or not name.strip():
-                raise ValueError('局部对象缺少资料中的名称或部位')
-            # Two same-name siblings need distinct evidence even in a single PDF.
-            identical=sum(1 for _,x in objects.values() if x['parent']==data['parent'] and
-                          x['kind']==data['kind'] and normalized(x['label'])==normalized(name))
-            path.append((row['id'],row['subject_id'],_kind(data['kind']),name,
-                         row['id'] if identical>1 else None))
-        key=data['parent']
-    raise ValueError('局部对象归属不完整或循环')
 
 
 def _select(db, slope_id, anchor, kind, label, parent, linked):
@@ -105,20 +61,19 @@ def _select(db, slope_id, anchor, kind, label, parent, linked):
             'parent_id':parent,'anchor':anchor,'scope_revision':1}
 
 
-def preview(db, slope_id, binding, obj, entry, spec, resolutions=None, *, members=None):
-    """Non-writing subject resolution used by both review and commit."""
-    from .slope_attributes import part_key
-    scope=entry['fact_scope']
-    owner=scope['subject']
-    part=owner.get('part_raw','')
-    root,path=_chain(db,binding,obj,members)
-    # A report can contain many sites. No source-specific id or name crosses reports.
-    origin=[binding['source_hash'],normalized(root)]
-    pending=[]
-    parent=None
-    for bid,linked,kind,label,ambiguous in path:
-        anchor='source:'+lib.digest([origin,normalized(label),ambiguous])
-        resolution=(resolutions or {}).get(bid)
+def preview(db, slope_id, chain, members, resolutions):
+    """Resolve a verified source path within this worksite, never by name alone."""
+    root = chain[0]['id']
+    if any(obj['id'] not in members for obj in chain):
+        raise ValueError('资料局部对象不能跨边坡或跨文件引用')
+    pending = []
+    parent = None
+    for obj in chain[1:]:
+        key, kind, label = obj['id'], obj['type'], obj['name'].strip()
+        row = members[key]
+        bid, linked = row['id'], row['subject_id']
+        anchor = 'source:'+lib.digest([row['source_hash'],root,key,normalized(label)])
+        resolution = resolutions.get(bid)
         reason=''
         if resolution is not None:
             if linked or not slope_id or not isinstance(resolution,dict):
@@ -130,22 +85,8 @@ def preview(db, slope_id, binding, obj, entry, spec, resolutions=None, *, member
         item=_select(db,slope_id,anchor,kind,label,parent,linked)
         pending.append({**item,'binding_id':bid,'source_anchor':anchor,'resolution_reason':reason.strip()})
         parent=item['id']
-    requested=spec.get('subject_kind')
-    label=entry.get('item_key') or part or root
-    if not requested and not path and (part_key(part) or scope.get('scope_kind')=='local'):
-        requested='part'
-    if requested and (not path or path[-1][2]!=requested):
-        if requested=='hazard_site' and path and path[-1][2]=='event' and spec['code'].startswith('disaster_history.'):
-            pass
-        else:
-            if not label.strip():
-                raise ValueError('需明确局部对象的名称或位置')
-            anchor='detail:'+lib.digest([origin,requested,normalized(label)])
-            item=_select(db,slope_id,anchor,requested,label,parent,None)
-            pending.append(item)
     if not pending:
         return {'subject_id':None}
-    scope['scope_kind']='local'
     return {'subject_id':pending[-1]['id'],'subject':pending[-1],'subject_path':pending,
             'subject_scope_revision':pending[-1]['scope_revision']}
 
@@ -160,19 +101,26 @@ def prepare(body, record, spec, detail, previous):
     owner=scope['subject']
     subject_id=body.get('subject_id', (previous or {}).get('subject_id'))
     path=body.get('subject_path',[])
-    if path:
-        if not body.get('candidate_reference') or path[-1]['id']!=subject_id:
+    if body.get('candidate_reference'):
+        if not path:
+            if subject_id or scope.get('scope_kind') == 'local':
+                raise ValueError('资料缺少局部对象的实际归属')
+            record['subject_id'] = None
+            return
+        if path[-1]['id'] != subject_id or path[-1]['binding_id'] != body['candidate_reference']['binding_id']:
             raise ValueError('资料局部对象未经核对')
-        record['subject_path']=path
-        subject=path[-1]
+        record['subject_path'] = path
+        subject = path[-1]
     elif subject_id:
         subject=next((s for s in detail['subjects'] if s['id']==subject_id),None)
         if not subject:
             raise ValueError('局部对象不属于此处边坡')
     else:
-        from .slope_attributes import part_key
         part=owner.get('part_raw','')
-        kind=spec.get('subject_kind') or ('part' if part_key(part) or scope.get('scope_kind')=='local' else '')
+        local = recognition_cells.part_key(part) or scope.get('scope_kind') == 'local'
+        kind = spec.get('subject_kind') or ('part' if local else '')
+        if kind == 'hazard_site' and not local:
+            kind = ''
         if not kind:
             if owner.get('subject_id'):
                 raise ValueError('请明确选择本坡的局部对象')
@@ -190,11 +138,9 @@ def prepare(body, record, spec, detail, previous):
             subject={'id':'subject_'+uuid.uuid4().hex, 'kind':kind, 'label':label,
                      'anchor':anchor, 'parent_id':None, 'scope_revision':1}
             record['subject_path']=[subject]
-    allowed={spec.get('subject_kind')}
-    if spec['code'] in ('disaster_history.affected_length_m','disaster_history.severity'):
-        allowed.add('event')
-    if spec.get('subject_kind') and subject['kind'] not in allowed:
-        raise ValueError('此字段不能挂到所选局部对象类型')
+    if scope.get('scope_kind') == 'whole':
+        raise ValueError('局部对象的值不能同时标为整坡')
+    recognition_cells.check_owner(spec,subject['kind'],'local',owner.get('part_raw',''))
     if owner.get('subject_id') and owner['subject_id']!=subject['id']:
         raise ValueError('观察对象与实际归属不一致')
     scope['scope_kind']='local'

@@ -74,6 +74,20 @@ class AgentContracts(unittest.TestCase):
             rejected=pipeline.run([other],prepare_only=True,resume_from=before['run_id'])
             self.assertEqual(rejected['processing_status'],'failed');self.assertIn('不一致',rejected['errors'][0])
 
+    def test_web_resume_does_not_offer_unbound_task_pack_as_pdf_task(self):
+        from slopekg.DSHscan.service import resume_inputs, can_resume, web_resume_issue
+        from slopekg.DSHscan.settings import VERSION
+        prior={'processing_status':'partial','documents':[{'id':'guide'}]}
+        self.assertFalse(can_resume(prior))
+        self.assertIn('重新识别', web_resume_issue(prior))
+        run={'version':VERSION,'processing_status':'partial','documents':[{'id':'guide','path':None,'source_document_id':None}]}
+        self.assertTrue(can_resume(run))
+        self.assertIn('原资料包', web_resume_issue(run))
+        with self.assertRaisesRegex(ValueError, '原资料包'):
+            resume_inputs(None,run)
+        run['documents'][0]['source_document_id']='src_file'
+        self.assertFalse(web_resume_issue(run))
+
     def test_web_resume_uses_original_pages_and_dispatches_saved_draft(self):
         import fitz
         with TemporaryDirectory() as td:
@@ -254,9 +268,11 @@ class AgentContracts(unittest.TestCase):
             'files':[{'path':'inputs/p2.png','kind':'source_page_image','physical_page':2}]}]}
         from tests.support import write_form_contract
         write_form_contract(root,manifest)
-        objects={'objects':[{'id':'o','type':'slope','document_id':'d','parent_object':'','relations':[]}]}
+        objects={'objects':[{'id':'o','type':'slope','name':'slope','document_id':'d','parent_object':'','relations':[],
+                             'source':{'physical_page':2,'locator':'title'}}]}
         fact={'id':'f','document_id':'d','object':'o','parent_object':'','field':'height','value':2,'unit':'m',
             'field_code':'slope_height_m','item_key':'','scope':'','time':'',
+            'stage':'','scenario':'','scope_kind':'unknown',
             'condition':'','role':'observed','evidence':{'physical_page':2,'quote':'2m','locator':'table'},'status':'ok','uncertainty':''}
         dump(root/'outputs/objects.json',objects)
         (root/'outputs/facts.jsonl').write_text(json.dumps(fact)+'\n',encoding='utf-8')

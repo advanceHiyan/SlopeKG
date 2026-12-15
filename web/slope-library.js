@@ -239,7 +239,8 @@
     const visit=active?.slope_id?`<a class="button secondary" data-dossier href="${esc(dossierURL(active.slope_id))}">打开边坡档案</a>`:'';
     return `<header class="library-detail-heading">
       <h2>${esc(doc.name)}</h2>
-      <a class="button" data-review href="${esc(reviewURL({snapshot_id:doc.id}))}">核对入库 →</a>
+      ${doc.can_review===false ? '<span>请用原 PDF 重新识别后核对入库</span>' :
+        `<a class="button" data-review href="${esc(reviewURL({snapshot_id:doc.id}))}">核对入库 →</a>`}
       </header><p class="muted">${esc(detail)}</p>
       <div class="action-row">
         ${pdf?`<a class="button secondary" target="_blank" rel="noopener" data-pdf href="${esc(pdf)}">打开原件 ↗</a>`:''}

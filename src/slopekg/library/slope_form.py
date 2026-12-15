@@ -194,9 +194,14 @@ def _families(db, paths, body, inputs):
     for sid in ids:
         detail = lib.detail(paths,snapshot_id=sid,compact=True,db=db,inputs=inputs)
         snap = inputs.snapshot(db,sid,True)
+        if not lib.can_use_snapshot(snap):
+            raise ValueError('旧识别结果只供查阅，请从原 PDF 重新识别后核对入库')
         documents.append({'id':sid,'name':snap['name']})
         families = defaultdict(dict)
+        objects = {}
         for b in detail['sources']:
+            obj = b['snapshot']['object']
+            objects[obj['key']] = obj['object']
             families[b['group_id']][b['id']] = b
         for group_id, members in families.items():
             root = members.get(group_id)
@@ -222,7 +227,7 @@ def _families(db, paths, body, inputs):
                     problem = str(exc)
             family = {'id':group_id,'name':src['label'],'identity':proposed,'slope_id':target,
                       'problem':problem,'targets':options,'match':match,'reason':reason,'target_revision':revision,
-                      'snapshot_id':sid, 'members':members, 'src':src}
+                      'snapshot_id':sid, 'members':members, 'src':src, 'objects':objects}
             groups.setdefault(_family_key(family),[]).append(family)
     if set(targets)-seen:
         raise _CONFLICT('申请核对的位置已不在这次资料中')
@@ -235,41 +240,6 @@ def _gap(b, fact, reason):
     label = fact.get('field_label') or raw.get('field') or b['label']
     return {'label':str(label)+' · '+_show(raw.get('value',''),raw.get('unit','') or ''),
             'source':_cites(_excerpt(b,fact)), 'reason':reason}
-
-
-def _scoped_fact(raw, obj, objects, root):
-    """Preserve the named physical owner even when the form row omits a subpart.
-
-    A repeated key (e.g. a joint number) is local to its parent. Calculations
-    under a named object inherit that object. Technical object ids, including
-    document-specific calculation ids, must never become cross-report keys.
-    """
-    current = obj
-    seen, parts = set(), []
-    while current['key'] != root:
-        key = current['key']
-        if key in seen or current['parent'] not in objects:
-            raise ValueError('资料对象的所属关系不完整，无法核实适用部位')
-        seen.add(key)
-        original = current['object']
-        label = str(original.get('name') or original.get('label') or '').strip()
-        parent = objects[current['parent']]
-        calculation = current.get('kind') in ('calculation','计算','稳定性计算')
-        if not calculation or parent['key'] == root:
-            if not attrs.part_key(label):
-                raise ValueError('局部对象缺少明确名称，不能按整坡使用')
-            parts.append(label)
-        current = parent
-    scope = raw.get('scope', '')
-    if not isinstance(scope, str):
-        raise ValueError('适用部位须为原文中的简短文字')
-    if attrs.part_key(scope) or not parts:
-        parts.insert(0, scope.strip())
-    ordered = {attrs.part_key(p):p for p in reversed(parts) if p}
-    where = ' / '.join(ordered.values())
-    if not where and raw.get('scope_kind') == 'whole':
-        where = '整坡'
-    return {**raw, 'scope':where}
 
 
 def _read_family(db, families, specs, checks, group, resolutions, subjects, current):
@@ -306,8 +276,7 @@ def _read_family(db, families, specs, checks, group, resolutions, subjects, curr
     display = group['identity_source']
     names = set()
     for family in families:
-        objects = {v['key']:v for v in (b['snapshot']['object'] for b in family['members'].values())}
-        root = family['members'][family['id']]['snapshot']['object']['key']
+        members = {b['snapshot']['object']['key']:b for b in family['members'].values()}
         for binding in family['members'].values():
             version = binding['snapshot']
             obj = version['object']
@@ -329,8 +298,11 @@ def _read_family(db, families, specs, checks, group, resolutions, subjects, curr
                         raise ValueError('识别仍有疑点，未形成可采用值')
                     source = _excerpt(binding,fact)
                     source['references'] = checks.verify(source)
-                    scoped = _scoped_fact(raw, obj, objects, root)
-                    entry = recognition_cells.cell(scoped, spec, slope_id=group['slope_id'] or family['id'],
+                    chain = recognition_cells.owner_chain(raw,family['objects'])
+                    if chain[-1]['id'] != obj['key']:
+                        raise ValueError('识别值不属于当前资料对象')
+                    recognition_cells.check_owner(spec,obj['kind'],raw.get('scope_kind',''),raw.get('scope',''))
+                    entry = recognition_cells.cell(raw, spec, slope_id=group['slope_id'] or family['id'],
                         quotes=[r['quote'] for r in source['references']],
                         report=version['document_date'], kind=obj.get('kind'))
                     if spec['identity']:
@@ -341,8 +313,7 @@ def _read_family(db, families, specs, checks, group, resolutions, subjects, curr
                     ref = {'candidate_id':lib.digest([version['record_id'],index]),
                            'binding_id':binding['id'], 'snapshot_id':version['id'], 'fact_index':index}
                     entry.update(source=source,candidate_reference=ref)
-                    entry.update(slope_subjects.preview(db,group['slope_id'],binding,obj,entry,spec,
-                                                        resolutions=resolutions, members=family['members']))
+                    entry.update(slope_subjects.preview(db,group['slope_id'],chain,members,resolutions))
                     offer_links(entry,source)
                     cells[attrs._record_key(entry)].append(entry)
                 except (ValueError,TypeError,KeyError) as exc:
@@ -374,8 +345,11 @@ def _row(group, key, old, incoming, spec):
            'description':spec.get('description',''),'subject_id':example.get('subject_id'), 'section':spec['section_label'],
            'part':' · '.join(dict.fromkeys(filter(None,[example['item_key'],scope['subject']['part_raw']]))),
            'scope':' · '.join(filter(None,detail)), 'scenario':scope['scenario']['raw'],
-           'stage':scope.get('stage',''), 'old':'', 'value':'', 'source':[], 'old_source':[], 'choices':[],
+           'stage':scope.get('stage',''), 'scope_kind':scope.get('scope_kind','unknown'),
+           'old':'', 'value':'', 'source':[], 'old_source':[], 'choices':[],
            'state':'kept', 'reason':''}
+    if example.get('subject_path'):
+        row['subject_label'] = ' / '.join(part['label'] for part in example['subject_path'])
     attached = set()
     if old:
         row['old'] = _show(old['raw_value'],old['unit'])

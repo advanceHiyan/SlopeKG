@@ -73,8 +73,14 @@ class SlopeAttributeHTTPTests(unittest.TestCase):
         # Reading starts in a newly constructed HTTP server, with no request or
         # handler state from the saving service. Only SQLite and source archives persist.
         run = self.run_data('native-survey-original.pdf')
-        run['documents'][0]['facts'][0].update(field_code='height',scope='原报告断面 A')
-        run['documents'][0]['document_date']='2025'
+        doc = run['documents'][0]
+        root = doc['objects'][0]
+        root['type'] = 'slope'
+        doc['objects'].append(dict(id='section-a',name='原报告断面 A',type='section',document_id=doc['id'],
+                                   parent_object=root['id']))
+        doc['facts'][0].update(field_code='height',object='section-a',parent_object=root['id'],
+                               scope='原报告断面 A',scope_kind='local')
+        doc['document_date']='2025'
         snapshot = library.ingest(self.paths, run)['snapshots'][0]['id']
         with self.service() as request:
             restored = request('/api/slope-library/attributes?slope_id=' + slope_id)
@@ -92,6 +98,7 @@ class SlopeAttributeHTTPTests(unittest.TestCase):
             scope['targets'] = {group['id']:{'slope_id':slope_id,'reason':'同一处原件'}}
             matched = request(endpoint,{'operation':'preview',**scope})
             group = matched['groups'][0]
+            self.assertEqual(group['gaps'],[])
             row, = [r for r in group['rows'] if r['state']=='new']
             entry = {**scope,'operation':'adopt','confirmed':True,'actor':'原文核对人',
                      'groups':[{'id':group['id'],'accept':[row['id']]}],
@@ -115,6 +122,8 @@ class SlopeAttributeHTTPTests(unittest.TestCase):
                              {'document_excerpt', 'field_observation'})
             document_record = next(r for r in restored['adopted_records'] if r['source']['kind'] == 'document_excerpt')
             self.assertEqual(document_record['source']['physical_page'], 1)
+            section, = [s for s in restored['subjects'] if s['id']==document_record['subject_id']]
+            self.assertEqual((section['kind'],section['label']), ('section','原报告断面 A'))
             self.assertEqual(document_record['source']['quote'], 'height 10 m')
             self.assertEqual(document_record['fact_scope']['observation_time']['precision'], 'unknown')
             self.assertEqual(document_record['fact_scope']['report_time']['precision'], 'year')

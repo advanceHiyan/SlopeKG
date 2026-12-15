@@ -179,7 +179,7 @@
   function displayValue(e) {
     const raw = valueText(e.value);
     const unit = String(e.unit || '').trim();
-    return unit && !raw.trimEnd().endsWith(unit) ? raw + ' ' + unit : raw;
+    return unit && unit !== '1' && !raw.trimEnd().endsWith(unit) ? raw + ' ' + unit : raw;
   }
   function contextLabel(e) {
     return e.scope_use === 'local_observation' ? ['局部观察', e.subject_path || e.fact_scope?.subject?.part_raw].filter(Boolean).join(' · ') : '';
@@ -961,7 +961,7 @@
       const record = id && evidence.find(e => e.evidence_id === id);
       const source = ref?.source || (id ? 'archive' : fixedValue ? 'rule' : 'case_input');
       const name = prefix + (schema?.title || (path.startsWith('bracket') ? '' : path));
-      const amount = path === 'scenario' ? label(value) : String(value) + (schema?.unit ? ' ' + schema.unit : '');
+      const amount = path === 'scenario' ? label(value) : displayValue({value:String(value), unit:schema?.unit});
       rows.push('<tr><th scope="row">'+esc(name)+'</th><td>'+esc(amount)+'</td><td>'+esc(sourceNames[source]) +
         (record ? ' · ' + esc(evidenceLabel(record)) : id ? ' · 请重新选择依据' : '') + '</td></tr>');
     }
@@ -979,7 +979,7 @@
       const spec = method?.input_schema?.properties?.[key];
       if (key === 'x' && c.inputs.unit === 'deg') return `坡度 ${v}°`;
       const display = Array.isArray(v) ? `${v.length} 项` : typeof v === 'object' ? '见明细' : label(String(v));
-      return `${spec?.title || key} ${display} ${spec?.unit || ''}`;
+      return `${spec?.title || key} ${displayValue({value:display, unit:spec?.unit})}`;
     });
     const evidence = (packet.evidence || []).filter(e => c.evidence_ids?.includes(e.evidence_id));
     const revision = c.rule_revision || rule?.revision;

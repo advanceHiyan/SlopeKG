@@ -1,4 +1,5 @@
 """Exercise the real HTTP adapter against a tiny isolated business database."""
+from tests.support import bind_fixture
 import json
 from http.server import ThreadingHTTPServer
 from threading import Thread
@@ -69,7 +70,7 @@ class DeletionHttpTests(unittest.TestCase):
     def test_preview_block_release_delete_and_missing_artifact_over_http(self):
         run=self.run_data();receipt=lib.ingest(self.paths,run,explicit=True)
         binding=lib.catalog(self.paths)['unassigned'][0]
-        slope=lib.bind(self.paths,{'binding_id':binding['id'],'revision':binding['revision'],
+        slope=bind_fixture(self.paths,{'binding_id':binding['id'],'revision':binding['revision'],
             'name':'关联保护样例','actor':'tester','reason':'original checked','confirmed':True})['slope']
         class Handler(server.SlopeKGHandler):
             def log_message(self,*args):pass

@@ -52,11 +52,16 @@ try {
     const fact={id:'f',document_id:'d',object:'o',parent_object:'',field:'threatened_people',value:5,unit:'person',
       condition:'',role:'observed',status:'ok',uncertainty:'',evidence:{physical_page:1,quote:'5人',locator:'synthetic'}};
     const write=(opts,name='write_json')=>registered.find(t=>t.name===name).execute(opts,{});
-    const valid={...fact,field_code:'threatened_people',item_key:'',scope:'',time:''};
+    const valid={...fact,field_code:'threatened_people',item_key:'',scope:'',scope_kind:'',time:'',stage:'',scenario:''};
     const batch={path:'outputs/facts.jsonl',jsonl:true,value:[valid]};
     const partial={fact_id:'second',object_id:'o',value:5};
+    const readFacts=()=>fs.readFile(output('facts.jsonl'),'utf8');
+    const asText=(rows,append=false)=>write({path:batch.path,text:rows.map(r=>JSON.stringify(r)).join('\n'),append},'write_text');
+    // A source without business facts can declare an empty initial handoff.
+    await write({...batch,value:[]});
+    assert.equal((await readFacts()).trim(),'');
     await write(batch);
-    const original=await fs.readFile(output('facts.jsonl'),'utf8');
+    const original=await readFacts();
     for(const extra of [{},{append:true},{replace_ids:true}]){
       await assert.rejects(()=>write({...batch,...extra,value:[valid,partial]}),/未写入.*document_id.*role.*status/);
     }
@@ -64,11 +69,73 @@ try {
     await assert.rejects(()=>write({...batch,value:[{...valid,evidence:{quote:'5人'}}]}),/逐字引文/);
     await assert.rejects(()=>write({path:batch.path,text:JSON.stringify(partial)},'write_text'),/未写入/);
     await assert.rejects(()=>write({path:'outputs/objects.json',value:{objects:[{id:'o',kind:'slope'}]}}),/name.*type.*source/);
-    assert.equal(await fs.readFile(output('facts.jsonl'),'utf8'),original);
+    for (const key of JSON.parse(process.env.SLOPEKG_DELIVERY_SHAPE).forbidden_facts) {
+      const both={...valid,[key]:'bad'};
+      await assert.rejects(()=>write({...batch,replace_ids:true,value:[both]}),new RegExp('不支持 '+key));
+      await assert.rejects(()=>asText([both]),new RegExp('不支持 '+key));
+    }
+    for (const key of ['stage','scope_kind','scenario']) {
+      const missing={...valid};delete missing[key];
+      await assert.rejects(()=>write({...batch,value:[missing]}),new RegExp('缺少 '+key));
+    }
+    assert.equal(await readFacts(),original);
     await write({...batch,path:'scratch/draft.jsonl',value:[partial]});
-    await write({...batch,append:true,value:[{...valid,id:'f2'}]});
+    const second={...valid,id:'f2'};
+    await write({...batch,append:true,value:[second]});
     await write({...batch,replace_ids:true,value:[{...valid,value:7}]});
-    assert.deepEqual((await fs.readFile(output('facts.jsonl'),'utf8')).trim().split('\n').map(s=>JSON.parse(s).value),[7,5]);
+    const two=await readFacts();
+    assert.deepEqual(two.trim().split('\n').map(s=>JSON.parse(s).value),[7,5]);
+    for (const subset of [[],[valid],[{...valid,id:'unrelated'}]]) {
+      await assert.rejects(()=>write({...batch,value:subset}),/整表重交/);
+      await assert.rejects(()=>asText(subset),/整表重交/);
+    }
+    await assert.rejects(()=>write({...batch,value:[],replace_ids:true}),/非空/);
+    await assert.rejects(()=>asText([],true),/非空/);
+    await assert.rejects(()=>write({...batch,append:true}),/已有事实/);
+    await assert.rejects(()=>asText([second],true),/已有事实/);
+    await assert.rejects(()=>write({...batch,value:[valid,second,valid]}),/重复/);
+    await assert.rejects(()=>asText([valid,{...second,document_id:'other'}]),/来源资料/);
+    assert.equal(await readFacts(),two);
+    // Submit the full table without a terminal newline, then reopen as after an interruption.
+    await asText([valid,second]);
+    const resumed=[];
+    await apply({tools:{guard:()=>{},register:t=>resumed.push(t),schemas:()=>resumed}});
+    const resume=opts=>resumed.find(t=>t.name==='write_json').execute({...batch,...opts},{});
+    await assert.rejects(()=>resume({}),/整表重交/);
+    const f3={...valid,id:'f3'},f4={...valid,id:'f4'};
+    await Promise.all([resume({append:true,value:[f3]}),asText([f4],true)]);
+    const reread=async()=> (await readFacts()).trim().split('\n').map(s=>JSON.parse(s).id).sort();
+    assert.deepEqual(await reread(),['f','f2','f3','f4']);
+    const f5={...valid,id:'f5'};
+    const writes=await Promise.allSettled([resume({append:true,value:[f5]}),asText([f5],true)]);
+    assert.deepEqual(writes.map(r=>r.status).sort(),['fulfilled','rejected']);
+    await resume({replace_ids:true,value:[{...f5,value:9}]});
+    assert.deepEqual(await reread(),['f','f2','f3','f4','f5']);
+    await resume({value:[valid,second,f3,f4,f5]});
+    assert.deepEqual(await reread(),['f','f2','f3','f4','f5']);
+    // Both full-table tools and individual edits must check the saved row,
+    // including after a local value has been changed to an unknown scope.
+    const local={...valid,scope_kind:'local',scope:'下段',object:'segment',parent_object:'o',
+      evidence:[{...valid.evidence,quote:'受威胁人数'},valid.evidence]};
+    const whole={...local,object:'o',parent_object:'',scope_kind:'whole',scope:'整坡'};
+    const rest=[second,f3,f4,f5];
+    await asText([local,...rest]);
+    const beforeWiden=await readFacts();
+    await assert.rejects(()=>asText([whole,...rest]),/事实 f 未写入.*局部对象.*uncertainty/);
+    const cosmetic={...valid.evidence,quote:'５ \n 人',locator:'改过的定位'};
+    await assert.rejects(()=>resume({value:[{...whole,evidence:[cosmetic,local.evidence[0],cosmetic]},...rest]}),/新增.*原文/);
+    await assert.rejects(()=>resume({replace_ids:true,value:[{...f5,value:9},{...whole,evidence:cosmetic}]}),/新增.*原文/);
+    assert.equal(await readFacts(),beforeWiden);
+    const unknown={...whole,scope_kind:'unknown',scope:'',status:'unclear',uncertainty:'原页范围不明'};
+    await resume({replace_ids:true,value:[unknown]});
+    await assert.rejects(()=>resume({replace_ids:true,value:[whole]}),/新增.*原文/);
+    const supported={...whole,evidence:[...whole.evidence,{...valid.evidence,quote:'整坡合计5人'}]};
+    await resume({replace_ids:true,value:[supported]});
+    await asText([{...supported,field:'人数'},...rest]);
+    await resume({append:true,value:[{...whole,id:'fresh'}]});
+    const finalRows=(await readFacts()).trim().split('\n').map(JSON.parse);
+    assert.deepEqual(finalRows,[{...supported,field:'人数'},...rest,{...whole,id:'fresh'}]);
+    assert.deepEqual(await fs.readdir(path.join(root,'outputs')),['facts.jsonl']);
     const saveFact=()=>fs.writeFile(output('facts.jsonl'),JSON.stringify(fact)+'\n');
     await fs.writeFile(output('objects.json'),JSON.stringify([{id:'o',document_id:'d',type:'landslide_body'}]));
     await fs.writeFile(output('coverage.json'),JSON.stringify({pages:[page]}));

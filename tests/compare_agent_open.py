@@ -154,28 +154,7 @@ def checks(e, f, pages):
 
 
 
-def apply_current_gate(by_doc, docs, pages):
-    """Replay only already coded, valid proposals. Do not reclassify unfilled evidence."""
-    from slopekg.DSHscan.pipeline import _check_cell
-    from slopekg.library.attribute_contract import compile_dictionary
-
-    contract = compile_dictionary(read(Path(__file__).resolve().parents[1] / 'config/slope-fields.json'))
-    specs = {f['code']: f for f in contract['fields']}
-    rejected = []
-    for key, rows in by_doc.items():
-        objects = {o['id']: o for o in docs[key]['objects']}
-        for f in rows:
-            if not eligible(f):
-                continue
-            try:
-                _check_cell(f, specs.get(f['field_code']), objects, f['quotes'], lambda d, p: pages[d, p])
-            except (KeyError, TypeError, ValueError) as exc:
-                rejected.append({'doc': key, 'id': f['id'], 'field': f['field_code'], 'reason': str(exc)})
-                f['validation_status'] = 'quarantined'
-    return {'dictionary': contract['fingerprint'], 'rejected': rejected}
-
-
-def compare(ref, path, replay=False):
+def compare(ref, path):
     run = read(path)
     if run['processing_status'] != 'completed' or run.get('errors'):
         raise ValueError(f"未完成运行不可评分 {run['run_id']}")
@@ -193,8 +172,6 @@ def compare(ref, path, replay=False):
                 raise ValueError(f'原页图不符 {stem}')
             pages[key, p] = NativePage(stem.with_suffix('.txt').read_text(encoding='utf-8-sig'))
     by_doc = {key: list(locations(d)) for key, d in docs.items()}
-    original = sum(eligible(f) for rows in by_doc.values() for f in rows)
-    gate = apply_current_gate(by_doc, docs, pages) if replay else {}
     output, chosen = {}, set()
     for e in ref['expected']:
         options = [f for f in by_doc[e['doc']] if quote_pages(e, f) and f['field_code'] == e['field_code']]
@@ -227,7 +204,7 @@ def compare(ref, path, replay=False):
     external = {k: {'mapped': [f['id'] for f in by_doc[k] if f.get('attribute_mapping_status') == 'mapped'],
                     'worksites': [o['id'] for o in docs[k]['objects'] if slope_kind(o.get('type'))]}
                 for k in ('guide', 'paper')}
-    summary = {'gate': 'offline_current' if replay else 'as_delivered', 'original': original,
+    summary = {'gate': 'as_delivered',
                'eligible': sum(eligible(f) for rows in by_doc.values() for f in rows)}
     for name, predicate in [('same_page_field_value', lambda e: e['field_value']), ('scoped_pair', lambda e: e['pair'])]:
         counts = Counter(o['check'] for o in output.values() if predicate(o))
@@ -235,7 +212,7 @@ def compare(ref, path, replay=False):
     summary['forbidden_same_page_field_for_inspection'] = [r['id'] for r in forbidden if r['same_page_field']]
     return {'run': run['run_id'], 'run_sha256': sha256(path.read_bytes()).hexdigest(),
             'documents': {k: d['source_sha256'] for k, d in docs.items()}, 'summary': summary, 'external': external,
-            'gate_replay': gate, 'expected': output, 'forbidden': forbidden, 'uncertain': uncertain, 'designs_to_review': designs}
+            'expected': output, 'forbidden': forbidden, 'uncertain': uncertain, 'designs_to_review': designs}
 
 
 def main():
@@ -243,12 +220,9 @@ def main():
     parser.add_argument('reference', type=Path)
     parser.add_argument('runs', type=Path, nargs='+')
     parser.add_argument('--output', type=Path)
-    parser.add_argument('--replay', action='store_true', help='Also replay the first completed run through current typed cell checks')
     args = parser.parse_args()
     ref = read(args.reference, REFERENCE)
     results = [compare(ref, path) for path in args.runs]
-    if args.replay:
-        results.append(compare(ref, args.runs[0], replay=True))
     if any(r['documents'] != results[0]['documents'] for r in results):
         raise ValueError('前后原件哈希不一致')
     report = {'reference_sha256': REFERENCE, 'note': '同页同字段同值为线索。严格配对还核工点、主要部位锚点、'

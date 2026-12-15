@@ -194,7 +194,7 @@ def _evidence(fact):
 
 
 def normalize_objects(doc, compiled=None):
-    """Preserve source wording, explicit field codes and document-local ownership."""
+    """Adapt the non-agent recognizers, which use different object vocabularies."""
     from .attribute_contract import contract, recognition_metadata
     compiled = compiled or contract()
     groups = {}
@@ -247,6 +247,57 @@ def _admission(fact, issues):
     return 'candidate' if not issues and fact['attribute_mapping_status'] == 'mapped' else 'withheld'
 
 
+def _agent_objects(doc):
+    """Consume the verified rows as delivered, without adapting old recognizer formats."""
+    from ..DSHscan.form_audit import DELIVERY_SHAPE
+
+    def rows(name):
+        items = doc.get(name)
+        if not isinstance(items, list):
+            raise ValueError('智能识别缺少完整的对象表或事实表')
+        required = set(DELIVERY_SHAPE[name])
+        seen = set()
+        for row in items:
+            if (not isinstance(row, dict) or required - row.keys()
+                    or row.get('validation_status') != 'valid' or row.get('validation_errors')
+                    or row['document_id'] != doc['id'] or not isinstance(row['id'], str)
+                    or not row['id'].strip() or row['id'] in seen):
+                raise ValueError('智能识别有未通过核验的对象或事实，请回原任务检查')
+            seen.add(row['id'])
+            yield row
+
+    if 'entities' in doc:
+        raise ValueError('智能识别只接受已核验的 objects 对象表')
+    groups = {o['id']: {'key': o['id'], 'label': o['name'], 'kind': o['type'],
+                        'parent': o.get('parent_object', ''), 'object': o, 'facts': [], 'issues': []}
+              for o in rows('objects')}
+    for group in groups.values():
+        parent = group['parent']
+        if not isinstance(parent, str) or (parent and parent not in groups):
+            raise ValueError('智能识别的父对象不属于本份原件')
+    # Two reserved model output keys are present here as validator annotations.
+    forbidden = set(DELIVERY_SHAPE['forbidden_facts']) - {'attribute_code', 'attribute_mapping_status'}
+    for fact in rows('facts'):
+        key = fact['object']
+        if (fact.keys() & forbidden
+                or not isinstance(key, str) or key not in groups
+                or fact['parent_object'] != groups[key]['parent']):
+            raise ValueError('智能识别事实必须使用本份原件已核验的 object 和 parent_object')
+        evidence = fact['evidence'] if isinstance(fact['evidence'], list) else [fact['evidence']]
+        if not evidence or any(not isinstance(e, dict) or e.get('document_id', doc['id']) != doc['id']
+                               or type(e.get('physical_page')) is not int for e in evidence):
+            raise ValueError('智能识别的事实缺少本份原件的物理页依据')
+        status = fact.get('attribute_mapping_status')
+        code = fact.get('attribute_code')
+        if status not in ('mapped', 'source', 'gap') or (status == 'mapped' and code != fact['field_code']):
+            raise ValueError('智能识别的属性编码未通过核验')
+        issues = [] if fact['status'] == 'ok' else ['识别记录已有冲突、疑点或推断标记']
+        groups[key]['facts'].append({'raw': fact, 'field_label': fact['field'],
+            'attribute_mapping_status': status, 'attribute_code': code, 'evidence': evidence,
+            'issues': issues, 'admission': _admission(fact, issues)})
+    return list(groups.values())
+
+
 def _contract_identity(run, doc):
     # Freeze what the model actually saw. A later field edit cannot supply
     # a missing historical definition or silently replace a known one.
@@ -264,6 +315,7 @@ def _snapshot_key(run, doc, route, run_id):
         'selection', 'selected_pages', 'coverage', 'objects', 'entities', 'facts',
         'archived_figures', 'errors') if key in doc}
     return digest({'route': route, 'run_id': run_id, 'document': content,
+                   **({'agent_version': run['version']} if route == 'agent' else {}),
                    'status': run.get('processing_status'), 'errors': run.get('errors', []),
                    **_contract_identity(run, doc),
                    'image_policy': run.get('image_policy')})
@@ -306,6 +358,13 @@ def ingest(paths, run, *, route=None, run_id=None, explicit=False):
         raise ValueError('无效识别路线')
     if run.get('prepare_only') or run.get('processing_status') in {'prepared', 'preparing', 'running', 'ready'}:
         return {'status': 'waiting', 'message': '等待识别结果保存', 'snapshots': []}
+    if route == 'agent' or run.get('recognizer') == 'agent':
+        from ..DSHscan.settings import VERSION
+        if route != 'agent' or run.get('recognizer') != 'agent' or run.get('version') != VERSION:
+            raise ValueError('仅可接收当前版本的智能识别交付，请使用原件重新识别')
+        if (run.get('processing_status') != 'completed' or run.get('errors')
+                or not isinstance(run.get('attribute_contract'), dict) or not run['attribute_contract']):
+            raise ValueError('智能识别未完整交付或缺少属性表，请回原任务查看')
     if run.get('test_only') and not paths.assessment_test_only:
         raise ValueError('隔离测试任务不能写入正式边坡资料库')
     if route == 'basic' and run.get('debug_archive_id'):
@@ -398,18 +457,21 @@ def _ingest_document(paths, run, doc, route, run_id, *, db, source, snapshot_id,
         return {'id': snapshot_id, 'document_id': doc['id'], 'objects': state['objects'],
                 'facts': state['facts'], **group_counts(state['slope_groups']),
                 'url': '/web/slope-library.html?snapshot='+snapshot_id}
-    objects = normalize_objects(doc, compiled)
-    foreign_objects = {o.get('id'): o for d in run.get('documents', []) if d.get('id') != doc['id']
-                       for o in d.get('objects', [])}
-    for obj in objects:
-        if not obj['object'] and obj['key'] in foreign_objects:
-            foreign = foreign_objects[obj['key']]
-            obj.update(label='归属冲突：'+str(foreign.get('name') or '另一份文件中的对象'), kind='unresolved')
-            for fact in obj['facts']:
-                fact['issues'].append('候选引用的对象属于另一份文件')
-    if not objects:
-        objects = [{'key': '__document__', 'label': source.name+' · 文档附件', 'kind': 'document',
-                    'parent': '', 'object': {}, 'facts': [], 'issues': ['尚无可归属的边坡对象']}]
+    if route == 'agent':
+        objects = _agent_objects(doc)
+    else:
+        objects = normalize_objects(doc, compiled)
+        foreign_objects = {o.get('id'): o for d in run.get('documents', []) if d.get('id') != doc['id']
+                           for o in d.get('objects', [])}
+        for obj in objects:
+            if not obj['object'] and obj['key'] in foreign_objects:
+                foreign = foreign_objects[obj['key']]
+                obj.update(label='归属冲突：'+str(foreign.get('name') or '另一份文件中的对象'), kind='unresolved')
+                for fact in obj['facts']:
+                    fact['issues'].append('候选引用的对象属于另一份文件')
+        if not objects:
+            objects = [{'key': '__document__', 'label': source.name+' · 文档附件', 'kind': 'document',
+                        'parent': '', 'object': {}, 'facts': [], 'issues': ['尚无可归属的边坡对象']}]
     import fitz
     from .figure_catalog import build_catalog
     with fitz.open(source) as pdf:
@@ -456,6 +518,7 @@ def _ingest_document(paths, run, doc, route, run_id, *, db, source, snapshot_id,
                 'physical_pages': sorted(pages), 'admission': fact['admission'],
                 'attribute_mapping_status': fact['attribute_mapping_status']})
     payload = {'document_id': doc['id'], 'name': source.name, 'source_sha256': sha,
+        **({'agent_version': run['version']} if route == 'agent' else {}),
         'source_document_id': doc.get('source_document_id', ''), 'source_summary': summary,
         **_contract_identity(run, doc),
         'route': route, 'run_id': run_id, 'status': doc.get('status', run.get('processing_status')),
@@ -566,6 +629,12 @@ def _display_attribute(fact, fields):
         fact['section_label'] = spec['section_label']
 
 
+def can_use_snapshot(snap):
+    """An older smart delivery can be read, but cannot supply current evidence."""
+    from ..DSHscan.settings import VERSION
+    return snap['route'] != 'agent' or snap.get('agent_version') == VERSION
+
+
 class DetailInputs:
     """Share immutable source data within one request. Always re-read bindings and revisions."""
     def __init__(self, db, paths):
@@ -577,7 +646,9 @@ class DetailInputs:
     def snapshot(self, db, sid, compact):
         key = (sid, compact)
         if key not in self.snapshots:
-            snap = json.loads(db.execute('SELECT payload FROM snapshots WHERE id=?', (sid,)).fetchone()[0])
+            row = db.execute('SELECT route,payload FROM snapshots WHERE id=?', (sid,)).fetchone()
+            snap = json.loads(row['payload'])
+            snap['route'] = row['route']
             if compact:
                 snap['figures'] = []
             for index, asset in enumerate(snap['figures']):
@@ -597,6 +668,7 @@ def detail(paths, *, slope_id='', binding_id='', snapshot_id='', db=None, compac
             if not state: raise KeyError('找不到这份识别资料')
             stored = inputs.snapshot(db, snapshot_id, compact)
             document = {'id': snapshot_id, **state, 'source_summary': stored['source_summary'],
+                        'can_review': can_use_snapshot(stored),
                         'document_id': stored['document_id'], 'selection': stored['selection'],
                         'selected_pages': stored['selected_pages'], 'coverage': stored['coverage']}
             if state.get('route') == 'agent':
@@ -640,7 +712,9 @@ def detail(paths, *, slope_id='', binding_id='', snapshot_id='', db=None, compac
             from .slope_identity import profile, source_identity, compare, confirmation_matches, same_scope_since
             identity_issues = []
             identity_ready = False
-            if binding['slope_id']:
+            if not can_use_snapshot(snap):
+                identity_issues.append('旧识别结果只供查阅，请从原 PDF 重新识别后核对入库')
+            elif binding['slope_id']:
                 master = profile(db, binding['slope_id'])
                 observed = source_identity(db, binding, identity_cache)
                 identity_issues = [*observed['conflicts'], *compare(observed['attributes'], master['attributes'])[1]]
@@ -665,13 +739,6 @@ def detail(paths, *, slope_id='', binding_id='', snapshot_id='', db=None, compac
         return {'subjects': subjects(db,slope_id) if slope else [],
                 'slope': dict(slope) if slope else None, 'sources': sources, 'document':document,
                 'identity': profile(db, slope_id) if slope else None}
-
-
-def bind(paths, body):
-    with database(paths) as db:
-        db.execute('BEGIN IMMEDIATE')
-        target = bind_in_transaction(db, paths, body)
-    return detail(paths, slope_id=target) if target else detail(paths, binding_id=body['binding_id'])
 
 
 def check_new_identity(db, source, body):

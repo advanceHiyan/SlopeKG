@@ -10,7 +10,7 @@ import re
 from .gateway import dump, utc_now
 from .trace import trace_snapshot
 from .pipeline import AgentPipeline, sha, selection_matches
-from .settings import AgentSettings
+from .settings import AgentSettings, VERSION
 from ..core.pipeline_lock import pipeline_run_guard
 from ..recognition.recognition import visual_job_options
 from ..core.storage import read_json
@@ -30,12 +30,24 @@ def run_agent_recognition(paths, *, input_pdfs, model_profile, agent_settings=No
 
 def can_resume(run):
     status = run.get('processing_status')
-    return status in {'failed', 'partial', 'cancelled', 'interrupted'}
+    return run.get('version') == VERSION and status in {'failed', 'partial', 'cancelled', 'interrupted'}
+
+
+def web_resume_issue(run):
+    if run.get('version') != VERSION:
+        return '旧任务只供查阅，请用原 PDF 重新识别后核对入库。'
+    if not can_resume(run) or not run.get('documents'):
+        return ''
+    if any(not (d.get('path') or d.get('source_document_id')) for d in run['documents']):
+        return '这次任务没有绑定可供网页接续的原 PDF。使用固定资料包的任务需从原资料包接续，网页重新选文件会新建任务。'
+    return ''
 
 
 def resume_inputs(paths, run):
     if not can_resume(run) or not run.get('documents'):
         raise ValueError('这个任务没有可以接续的选页草稿')
+    if issue := web_resume_issue(run):
+        raise ValueError(issue)
     root = run_root(paths, run)
     manifest = read_json(root/'workspace/manifest.json', {})
     saved = {d['document_id']: d for d in manifest.get('documents', [])}
@@ -177,8 +189,12 @@ def agent_payload(paths, *, document='', stage='facts', offset=0, limit=50, run_
     if stage not in {'facts','objects','coverage','calls','tools','errors'} or offset<0 or not 1<=limit<=100:
         raise ValueError('无效自主识别筛选')
     run = select_run(paths,run_id)
+    read_only = bool(run) and run.get('version') != VERSION
     docs = run.get('documents',[])
     if document and document not in {d['id'] for d in docs}: raise ValueError('文档不存在')
+    # Count the whole delivery, independent of the visible tab, page and document.
+    conflicts = sum(f.get('status') == 'conflict' and f.get('attribute_mapping_status') == 'mapped'
+                    for doc in docs for f in doc.get('facts', []) if isinstance(f, dict))
     rows = []
     if stage in {'facts','objects'}:
         rows=[{'document_id':d['id'],'record':r} for d in docs if not document or d['id']==document for r in d.get(stage,[])]
@@ -186,9 +202,10 @@ def agent_payload(paths, *, document='', stage='facts', offset=0, limit=50, run_
             rows.extend({'document_id': r.get('document_id', ''), 'record': r} for r in run.get('unassigned_facts', []))
         if stage=='facts' and run:
             from ..library.attribute_contract import contract
-            labels={f['code']:f['label_path'] for f in contract(paths)['fields']}
+            labels={} if read_only else {f['code']:f['label_path'] for f in contract(paths)['fields']}
             names={o['id']:o.get('name',o['id']) for d in docs for o in d.get('objects',[]) if isinstance(o.get('id'),str)}
-            rows=[{**row,'record':{**row['record'],'attribute_label':labels.get(row['record'].get('attribute_code')),
+            rows=[{**row,'record':{**row['record'],
+                     'attribute_label':row['record'].get('attribute_label') if read_only else labels.get(row['record'].get('attribute_code')),
                      'object_name':names.get(str(row['record'].get('object')),row['record'].get('object'))}} for row in rows]
             manifest=read_json(run_root(paths,run)/'workspace/manifest.json',{})
             images={(d['document_id'],f['physical_page']):'workspace/'+f['path']
@@ -232,12 +249,16 @@ def agent_payload(paths, *, document='', stage='facts', offset=0, limit=50, run_
         artifacts += [p.relative_to(root).as_posix() for p in sorted((root/'control/resume-drafts').glob('*')) if p.is_file()]
         artifacts += [p.relative_to(root).as_posix() for p in sorted((root/'control/delivery-repair-drafts').glob('*')) if p.is_file()]
     from ..library.slope_library import receipt_for_run
+    resume_issue = web_resume_issue(run) if run else ''
     return {k:run.get(k) for k in ('summary','usage','elapsed_seconds','metric_note','run_id','started_at','finished_at',
         'settings','model','run_directory','resumed_from','delivery_repair_attempted','workflow','image_policy',
         'attribute_contract','validation_diagnostics','errors')} | {
-        'slope_library': receipt_for_run(paths, run.get('run_id', '')),
+        'read_only':read_only,
+        'field_conflicts':conflicts,
+        'slope_library': None if read_only else receipt_for_run(paths, run.get('run_id', '')),
         'processing_status':run.get('processing_status','not_generated'),
-        'can_resume':bool(docs) and can_resume(run),
+        'can_resume':bool(docs) and can_resume(run) and not resume_issue,
+        'resume_issue':resume_issue,
         'documents':[{k:d.get(k) for k in ('id','name','status','selection')} for d in docs],
         'rows':rows[offset:offset+limit],'count':len(rows),'artifacts':artifacts}
 

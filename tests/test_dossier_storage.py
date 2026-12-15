@@ -2,6 +2,8 @@
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from pathlib import Path
+from tests.support import bind_fixture
+import json
 import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
@@ -9,11 +11,13 @@ from unittest.mock import patch
 
 import fitz
 
+from slopekg.DSHscan.pipeline import validate_outputs
+from slopekg.DSHscan.settings import VERSION
 from slopekg.assessment.hybrid_assessment import HybridAssessment
 from slopekg.core.storage import read_json, write_json
 from slopekg.library import deletion, slope_attributes as attrs, slope_library as lib, source_catalog
 from slopekg.library.slope_identity import IdentityConflict
-from tests.support import workspace_paths
+from tests.support import workspace_paths, write_form_contract
 
 
 SITE = 'G209 K1+200-K1+240 左侧边坡'
@@ -36,18 +40,50 @@ class DossierStorageTests(unittest.TestCase):
         self.reference = source_catalog.register(self.paths.root, self.pdf)
         self.current = self.run_data()
 
-    def run_data(self, *, run_id='agent-current', label=SITE, value=10, partial=False):
+    def run_data(self, *, run_id='agent-current', label=SITE, value=10, partial=False, conflict=False):
+        """Synthetic current-protocol delivery, validated offline against a disposable PDF."""
         directory = self.paths.output_dir / 'agent-recognition' / 'runs' / run_id
+        work, control = directory / 'workspace', directory / 'control'
         earlier = run_id == 'agent-earlier'
         oid = 'other' if earlier else 'first'
-        doc = {**self.reference, 'id': 'doc', 'name': self.pdf.name, 'path': str(self.pdf),
-               'selection': {'selected_pages': [1]},
-               'objects': [{'id': oid, 'document_id': 'doc', 'name': label, 'type': 'slope'}],
-               'facts': [{'id': 'fact', 'object': oid, 'document_id': 'doc', 'field': '坡高',
-                          'field_code': 'slope_height_m', 'unit': 'm', 'value': value, 'status': 'ok',
-                          'role': 'observed', 'evidence': {'physical_page': 1, 'locator': 'body',
-                                                         'quote': f'height {value} m'}}]}
-        result = {'recognizer': 'agent', 'run_id': run_id, 'run_directory': str(directory),
+        obj = dict(id=oid, document_id='doc', name=label, type='slope', parent_object='', relations=[],
+                   source=dict(physical_page=1,locator='site'))
+        fact = dict(id='fact', object=oid, document_id='doc', parent_object='', field='坡高',
+                    field_code='slope_height_m', value=value, unit='m', role='observed', condition='',
+                    scope='', scope_kind='unknown', stage='current', scenario='not_applicable', item_key='', time='',
+                    status='conflict' if conflict else 'ok', uncertainty='合成矛盾' if conflict else '',
+                    evidence=dict(physical_page=1,locator='body',quote=f'height {value} m'))
+        page = work / 'inputs/page.png'
+        page.parent.mkdir(parents=True)
+        with fitz.open(self.pdf) as pdf:
+            pdf[0].get_pixmap().save(page)
+        manifest = dict(workflow='recognition_to_library', documents=[dict(
+            document_id='doc', original_filename=self.pdf.name, original_source_sha256=self.reference['source_sha256'],
+            selected_physical_pages=[1], files=[dict(kind='source_page_image',physical_page=1,
+                                                      path='inputs/page.png',sha256=lib.file_hash(page))])])
+        write_form_contract(work, manifest)
+        fields = read_json(work/'attribute-contract.json')
+        manifest['attribute_contract'] = {k:fields[k] for k in ('version','dictionary_version','fingerprint','structure_hash')}
+        write_json(work/'manifest.json',manifest)
+        selected = {'selected_pages':[1]}
+        write_json(control/'protocol.json',dict(version=VERSION,manifest_sha256=lib.file_hash(work/'manifest.json'),
+                                                 selection={'doc':selected}))
+        calls = [dict(tool='view_image',status='ok',args={'path':'inputs/page.png'})]
+        (control/'tool_calls.jsonl').write_text(json.dumps(calls[0]),encoding='utf8')
+        if not partial:
+            write_json(control/'sdk-completion.json',dict(schema_version=1,session_id=run_id,status='completed'))
+        out = work/'outputs'
+        write_json(out/'objects.json',dict(objects=[obj]))
+        write_json(out/'coverage.json',dict(pages=[dict(document_id='doc',physical_page=1,status='complete')]))
+        write_json(out/'figures.json',dict(figures=[]))
+        (out/'facts.jsonl').write_text(json.dumps(fact), encoding='utf8')
+        (out/'report.md').write_text('Synthetic storage test',encoding='utf8')
+        checked = validate_outputs(work,manifest,calls)
+        self.assertFalse(checked['errors'], checked['errors'])
+        doc = dict(self.reference, id='doc', name=self.pdf.name, path=str(self.pdf),
+                   selection=selected,objects=checked['objects'],facts=checked['facts'])
+        result = {'recognizer': 'agent', 'version':VERSION, 'attribute_contract':manifest['attribute_contract'],
+                  'run_id': run_id, 'run_directory': str(directory),
                   'started_at': '2026-10-01' if earlier else '2026-12-13',
                   'processing_status': 'partial' if partial else 'completed',
                   'errors': ['合成任务有未交付内容'] if partial else [], 'documents': [doc]}
@@ -66,7 +102,6 @@ class DossierStorageTests(unittest.TestCase):
         self.assertEqual(response['status'], 'complete', response)
 
     def save(self, run):
-        # Supply the immutable output directly. Delivery validation is tested at the agent boundary.
         document = read_json(Path(run['run_directory']) / 'run.json')
         return lib.ingest(self.paths, document, explicit=True)
 
@@ -80,7 +115,7 @@ class DossierStorageTests(unittest.TestCase):
         earlier = self.run_data(run_id='agent-earlier', label=label, value=value, partial=partial)
         first = self.save(self.current)
         self.assertEqual(first['status'], 'stored', first)
-        sid = lib.bind(self.paths, self.bind_request(first))['slope']['id']
+        sid = bind_fixture(self.paths, self.bind_request(first))['slope']['id']
         state = attrs.view(self.paths, sid)
         attrs.save_adopted(self.paths, {'slope_id': sid, 'field_code': 'slope_height_m',
             'source': {**state['sources'][0], 'kind':'document_excerpt', 'physical_page':1, 'quote':'height 10 m'},
@@ -94,11 +129,15 @@ class DossierStorageTests(unittest.TestCase):
             self.pdf.rename(moved)
             source_catalog.relocate(self.paths.root, self.reference, moved)
             self.assertEqual(source_catalog.resolve(self.paths.root, self.reference), moved)
-        result = self.save(self.current if replay else earlier)
-        self.assertEqual(result['status'], 'stored', result)
-        if replay:
-            self.assertEqual(result, first)
-        size = 1 if replay else 2
+        if partial and not replay:
+            with self.assertRaisesRegex(ValueError, '未完整交付'):
+                self.save(earlier)
+        else:
+            result = self.save(self.current if replay else earlier)
+            self.assertEqual(result['status'], 'stored', result)
+            if replay:
+                self.assertEqual(result, first)
+        size = 1 if replay or partial else 2
         self.assertEqual(self.count('snapshots','sources','records','bindings','intakes'),
                          (size, 1, size, size, size))
         binding, = lib.detail(self.paths, slope_id=sid)['sources']
@@ -111,7 +150,7 @@ class DossierStorageTests(unittest.TestCase):
         self.assertTrue(adopted['assessment_eligible'], adopted['issues'])
         self.assertEqual(api.sources(sid), before)
         self.assertEqual(lib.receipt_for_run(self.paths, self.current['run_id'])['counts']['adopted_fields'], 1)
-        if not replay:
+        if not replay and not partial:
             other = lib.detail(self.paths, snapshot_id=result['snapshots'][0]['id'])
             self.assertEqual(other['document']['stage'], 'draft')
             self.assertNotEqual(other['sources'][0]['id'], binding['id'])
@@ -129,7 +168,7 @@ class DossierStorageTests(unittest.TestCase):
         self.assert_reingest(partial=False)
 
     def test_older_result_for_a_different_slope(self):
-        self.assert_reingest(label=SECOND)
+        self.assert_reingest(label=SECOND, partial=False)
 
     def test_same_run_reuses_original_receipt(self):
         self.assert_reingest(replay='same')
@@ -217,14 +256,14 @@ class DossierStorageTests(unittest.TestCase):
             lib.ingest_saved(self.paths, {'route':'agent','run':run['run_id']})
         self.assertFalse(lib.database_path(self.paths).exists())
         task = {'route':'agent','run':self.current['run_id']}
+        file = Path(self.current['run_directory'])/'workspace/manifest.json'
+        manifest = read_json(file)
+        write_json(file,dict(manifest,documents=[]))
         with self.assertRaisesRegex(ValueError, '原件清单'):
             lib.ingest_saved(self.paths, task)
         self.assertFalse(lib.database_path(self.paths).exists())
-        checked = deepcopy(self.current)
-        checked['documents'][0]['facts'][0]['status'] = 'conflict'
-        with patch('slopekg.DSHscan.delivery.verified_run', return_value=checked) as validator:
-            receipt = lib.ingest_saved(self.paths, task)
-        validator.assert_called_once()
+        conflict = self.run_data(run_id='agent-conflict', conflict=True)
+        receipt = lib.ingest_saved(self.paths, {'route':'agent','run':conflict['run_id']})
         doc = lib.detail(self.paths, snapshot_id=receipt['snapshots'][0]['id'])
         fact, = doc['sources'][0]['snapshot']['object']['facts']
         self.assertEqual((fact['raw']['status'], fact['admission']), ('conflict','withheld'))
@@ -303,7 +342,12 @@ class DossierStorageTests(unittest.TestCase):
         self.assertEqual(old.read_bytes(), b'unrelated database')
 
     def test_explicit_subtrees_and_source_only_facts_never_merge_by_name(self):
-        doc = self.current['documents'][0]
+        # Invalid metadata is a lower-layer test, not a verified AI delivery.
+        doc = dict(self.reference, id='doc', name=self.pdf.name, path=str(self.pdf),
+                   selection={'selected_pages':[1]}, objects=[dict(id='first',name=SITE,type='slope')],
+                   facts=[dict(id='fact',object='first',document_id='doc',field='坡高',
+                               field_code='slope_height_m',unit='m',value=10,status='ok',role='observed',
+                               evidence=dict(physical_page=1,locator='body',quote='height 10 m'))])
         doc['objects'].extend([
             dict(id='second', name=SITE, type='slope'),
             dict(id='section', name='剖面', type='section', parent_object='first'),
@@ -316,7 +360,8 @@ class DossierStorageTests(unittest.TestCase):
                          dict(fact, id='source', object='right', field_code='@source'),
                          dict(fact, id='empty', field_code='', field='slope_height_m'),
                          dict(fact, id='unknown', field_code='not_a_field', field='坡高')]
-        saved = lib.ingest(self.paths, self.current)['snapshots'][0]
+        saved = lib.ingest(self.paths,dict(recognizer='document',run_id='structures',documents=[doc],
+                                           processing_status='completed'))['snapshots'][0]
         detail = lib.detail(self.paths, snapshot_id=saved['id'])
         groups = detail['document']['slope_groups']
         self.assertEqual(len(groups), 2)

@@ -5,6 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from slopekg.DSHscan.gateway import dump
+from slopekg.DSHscan.settings import VERSION
 from slopekg.DSHscan.pipeline import sha
 from slopekg.DSHscan.pipeline import validate_outputs
 from slopekg.DSHscan.delivery import verified_run
@@ -29,7 +30,8 @@ def fixture(root):
             pdf.save(source)
         image = workspace / 'inputs' / (name+'.png')
         image.write_bytes(b'synthetic page image')
-        objects = [{'id': 'o'+name, 'document_id': name, 'name': name, 'type':'slope', 'parent_object': '', 'relations': []}]
+        objects = [{'id': 'o'+name, 'document_id': name, 'name': name, 'type':'slope', 'parent_object': '', 'relations': [],
+                    'source':{'physical_page':1,'locator':'title'}}]
         docs.append({'id': name, 'name': source.name, 'path': str(source), 'source_sha256': sha(source),
             'selection': {'selected_pages': [1]}, 'objects': objects, 'facts': []})
         entries.append({'document_id': name, 'original_filename': source.name, 'original_source_sha256': sha(source),
@@ -37,18 +39,21 @@ def fixture(root):
                 'path': 'inputs/'+image.name, 'sha256': sha(image)}]})
         calls.append({'tool': 'view_image', 'status': 'ok', 'args': {'path': 'inputs/'+image.name}})
     facts = [{'id': 'f', 'document_id': 'a', 'object': 'oa', 'parent_object': '',
-        'field_code':'slope_height_m','item_key':'','scope':'','time':'','field': 'height', 'value': '10', 'unit': 'm', 'condition': '', 'role': 'observed',
+        'scope_kind':'unknown','scenario':'not_applicable','stage':'','field_code':'slope_height_m','item_key':'','scope':'','time':'','field': 'height', 'value': '10', 'unit': 'm', 'condition': '', 'role': 'observed',
         'evidence': {'physical_page': 1, 'quote': 'slope 10 m', 'locator': 'row 1'}, 'status': 'ok', 'uncertainty': ''}]
     run = {'run_id': run_id, 'run_directory': str(folder), 'recognizer': 'agent',
         'workflow': 'recognition_to_library', 'processing_status': 'completed', 'documents': docs,
         'summary': {'facts': 1}, 'errors': []}
     manifest = {'documents':entries,'workflow':'recognition_to_library'}
     write_form_contract(workspace,manifest)
+    contract = json.loads((workspace/'attribute-contract.json').read_text(encoding='utf8'))
+    manifest['attribute_contract'] = {k:contract[k] for k in ('version','dictionary_version','fingerprint','structure_hash')}
+    run.update(version=VERSION,attribute_contract=manifest['attribute_contract'])
     dump(workspace / 'manifest.json', manifest)
-    dump(folder/'control/protocol.json',{'manifest_sha256':sha(workspace/'manifest.json'),
+    dump(folder/'control/protocol.json',{'version':VERSION,'manifest_sha256':sha(workspace/'manifest.json'),
                                         'selection':{d['id']:d['selection'] for d in docs}})
     dump(workspace / 'outputs/objects.json', {'objects': [o for d in docs for o in d['objects']]})
-    dump(workspace / 'outputs/coverage.json', {'pages': [{'document_id': n, 'physical_page': 1, 'status': 'complete', 'remaining': []} for n in ('a', 'b')]})
+    dump(workspace / 'outputs/coverage.json', {'pages': [{'document_id': n, 'physical_page': 1, 'status': 'complete', 'remaining': [], 'no_facts_reason':'标题页' if n=='b' else ''} for n in ('a', 'b')]})
     dump(workspace / 'outputs/figures.json', {'figures': []})
     (workspace / 'outputs/facts.jsonl').write_text('\n'.join(json.dumps(f) for f in facts), encoding='utf-8')
     (workspace / 'outputs/report.md').write_text('Synthetic report', encoding='utf-8')
@@ -79,6 +84,19 @@ class DeliveryTests(unittest.TestCase):
         self.assertEqual([sha(f) for f in files],before)
         self.assertEqual(result,handle(self.paths,self.preview))
 
+    def test_incompatible_versions_cannot_reenter_via_run_or_an_archived_snapshot(self):
+        from slopekg.library import slope_library
+        with self.assertRaisesRegex(ValueError,'重新识别'):
+            verified_run(self.paths,{**self.run_data,'version':'older'})
+        result=handle(self.paths,self.preview)
+        sid=result['documents'][0]['id']
+        with slope_library.database(self.paths) as db:
+            db.execute("UPDATE snapshots SET payload=json_remove(payload,'$.agent_version') WHERE id=?",(sid,))
+        with self.assertRaisesRegex(ValueError,'重新识别'):
+            handle(self.paths,dict(operation='preview',snapshot_id=sid))
+        with self.assertRaisesRegex(ValueError,'重新识别'):
+            handle(self.paths,self.preview)
+
     def test_missing_or_abnormal_terminal_receipt_blocks_delivery(self):
         for receipt in ({},{'status':'failed'},{'status':'completed','schema_version':1,'session_id':'other'}):
             dump(self.root/'control/sdk-completion.json',receipt)
@@ -94,7 +112,7 @@ class DeliveryTests(unittest.TestCase):
             path.write_text(json.dumps({**old,**change}),encoding='utf-8')
             with self.subTest(change=change),self.assertRaisesRegex(ValueError,'核验'):
                 handle(self.paths,self.preview)
-        path.write_text(json.dumps({**old,'scope':'other'}),encoding='utf-8')
+        path.write_text(json.dumps({**old,'value':'10.0'}),encoding='utf-8')
         with self.assertRaisesRegex(ValueError,'不一致'):
             handle(self.paths,self.preview)
 

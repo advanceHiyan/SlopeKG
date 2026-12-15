@@ -93,10 +93,7 @@ def route(handler, parsed, paths):
                       if get('slope_id') or get('binding_id') or get('snapshot_id') else
                       library.catalog(paths, snapshot=get('snapshot'), run_id=get('run'), route=get('route')))
         else:
-            body = handler.read_json_body()
-            if not isinstance(body, dict) or body.get('operation') != 'ingest':
-                raise ValueError('请从核对表采用实际填写的值')
-            result = library.ingest_saved(paths, body)
+            raise ValueError('请从核对表采用实际填写的值')
         handler.write_json(result)
     except CleanupPending as exc:
         handler.write_json(error_response(exc), status=409)

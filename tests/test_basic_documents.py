@@ -101,6 +101,11 @@ class BasicReceiptTests(TestCase):
             self.assertEqual(item['fact_scope']['subject']['part_raw'],'A1 · 1-1')
             self.assertEqual(item['source']['references'][0]['physical_page'],2)
         self.assertEqual(by_code['plane.direction_deg']['item_key'], 'J1')
+        self.assertEqual(by_code['plane.direction_deg']['subject_id'],by_code['plane.dip_deg']['subject_id'])
+        self.assertEqual(by_code['stability.factor']['subject_id'],by_code['stability.requirement']['subject_id'])
+        owners = {s['id']:s['kind'] for s in slope_attributes.view(self.paths,adopted['slopes'][0]['id'])['subjects']}
+        self.assertEqual(owners[by_code['stability.factor']['subject_id']], 'section')
+        self.assertEqual(owners[by_code['plane.direction_deg']['subject_id']], 'plane')
         self.assertEqual(by_code['plane.dip_deg']['unit'], '°')
         self.assertEqual(lib.receipt_for_run(self.paths, 'basic-one','basic')['counts']['adopted_fields'],5)
 
@@ -279,7 +284,10 @@ class BasicReceiptTests(TestCase):
         doc, = lib.basic_documents(self.paths)
         objects = {obj['kind']:obj for obj in lib.normalize_objects(doc)}
         self.assertEqual(objects['unresolved']['facts'][0]['admission'],'withheld')
-        material, dimension = objects['slope']['facts']
+        material, = objects['material']['facts']
+        dimension, = objects['slope']['facts']
+        self.assertEqual(objects['material']['parent'],objects['slope']['key'])
+        self.assertEqual(material['raw']['scope_kind'],'local')
         self.assertEqual((material['attribute_code'], material['admission']),('material.cohesion','candidate'))
         self.assertEqual((material['raw']['item_key'],material['raw']['unit']),('砂岩','kPa'))
         self.assertEqual((dimension['raw']['scope'], dimension['raw']['role']),('设计单级 · A1','design'))

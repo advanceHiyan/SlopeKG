@@ -1,4 +1,5 @@
 """Synthetic lifecycle integration: no production records or model calls."""
+from tests.support import bind_fixture
 import json
 from contextlib import closing
 import os
@@ -13,6 +14,7 @@ from slopekg.core.storage import write_json, read_json
 from slopekg.core.task_state import execution, reconcile_run
 from slopekg.jobs import PipelineJobManager
 from tests.support import workspace_paths, sample_graph
+from tests.test_agent_library_intake import agent_fixture
 
 
 class DeletionTests(unittest.TestCase):
@@ -22,13 +24,21 @@ class DeletionTests(unittest.TestCase):
         self.pdf=self.paths.raw_dir/'sample.pdf'
         pdf=fitz.open();pdf.new_page().insert_text((30,30),'Height 10 m');pdf.save(self.pdf);pdf.close()
 
-    def run_data(self,rid='agent-test-1',facts=True,route='agent'):
+    def run_data(self,rid='agent-test-1',facts=True,route='agent', *, owners=None,cells=None,original=None):
         root=self.paths.output_dir/delete.ROUTES[route]/'runs'/rid
-        run={'recognizer':route,'run_id':rid,'started_at':'2026-12-07T00:00:00Z','processing_status':'completed',
-             'run_directory':str(root),'documents':[{'id':'d1','path':str(self.pdf),'name':'sample.pdf','source_sha256':lib.file_hash(self.pdf),
-             'objects':[{'id':'o1','name':'测试边坡','type':'边坡'}],
-             'facts':[{'id':'f1','object':'o1','document_id':'d1','field':'坡高','value':10,'role':'observed','status':'ok',
-                       'evidence':{'physical_page':1,'quote':'Height 10 m','locator':'body'}}] if facts else []}]}
+        if route=='agent':
+            if owners is None:
+                owners=[dict(id='o1',name='测试边坡',type='slope')]
+            if cells is None:
+                cells=[('o1','slope_height_m',10,'m','Height 10 m')] if facts else []
+            run=agent_fixture(self.paths,original or self.pdf,owners,cells,rid)
+        else:
+            run={'recognizer':route,'run_id':rid,'processing_status':'completed',
+                 'run_directory':str(root),'documents':[{'id':'d1','path':str(self.pdf),'name':'sample.pdf','source_sha256':lib.file_hash(self.pdf),
+                 'objects':[{'id':'o1','name':'测试边坡','type':'边坡'}],
+                 'facts':[{'id':'f1','object':'o1','document_id':'d1','field':'坡高','value':10,'role':'observed','status':'ok',
+                           'evidence':{'physical_page':1,'quote':'Height 10 m','locator':'body'}}] if facts else []}]}
+        run['started_at']='2026-12-07T00:00:00Z'
         base=self.paths.output_dir/delete.ROUTES[route]
         write_json(base/'run.json',run);write_json(base/'history'/(rid+'.json'),run)
         if route=='agent':
@@ -54,7 +64,7 @@ class DeletionTests(unittest.TestCase):
     def test_stored_task_blocks_then_source_slope_task_delete_without_orphans(self):
         run=self.run_data();receipt=lib.ingest(self.paths,run)
         source=lib.catalog(self.paths)['unassigned'][0]
-        slope=lib.bind(self.paths,{'binding_id':source['id'],'revision':0,'name':'测试边坡',
+        slope=bind_fixture(self.paths,{'binding_id':source['id'],'revision':0,'name':'测试边坡',
             'actor':'tester','reason':'checked','confirmed':True})['slope']
         task=delete.ref('task',run['run_id'],'agent')
         self.assertFalse(delete.preview(self.paths,task)['allowed'])
@@ -69,7 +79,7 @@ class DeletionTests(unittest.TestCase):
             for name in ('slopes','sources','snapshots','records','bindings','history','intakes','slope_identity_events','slope_identity_keys'):
                 self.assertEqual(db.execute('SELECT count(*) FROM '+name).fetchone()[0],0,name)
 
-    def test_empty_automatic_placeholder_is_removed_with_failed_task(self):
+    def test_unadopted_object_with_no_facts_is_removed_with_task(self):
         run=self.run_data(facts=False);lib.ingest(self.paths,run)
         self.remove(delete.ref('task',run['run_id'],'agent'))
         self.assertFalse(lib.catalog(self.paths)['snapshots'])

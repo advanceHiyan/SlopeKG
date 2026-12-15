@@ -184,11 +184,19 @@ def _parts(row):
         mode = item.get('failure_mode') or item.get('mode') or ''
         condition = item.get('condition') or row.get('condition','')
         key = item.get('item_key') or row.get('item_key','')
+        # Retain explicit structured owners at the point where the Basic
+        # table row is split. Its scalar cells all belong to the same row.
+        if prop in ('stability_scenarios','safety_factor_pairs','scoped_geometry'):
+            if item.get('body_id'):
+                base['_owner'] = ('body',str(item['body_id']),[item.get('section'),item['body_id']])
+            elif item.get('section'):
+                base['_owner'] = ('section',str(item['section']),[item.get('analysis_scope'),item['section']])
         if prop=='material_parameters':
             material = item.get('material')
             if not material or item.get('parameter') not in {'unit_weight','cohesion','friction_angle'}:
                 yield base
                 continue
+            base['_owner'] = ('material',str(material),[row.get('id'),n])
             code = 'material.'+item['parameter']
             yield {**base, 'id':f"{row.get('id','')}.{n}", 'field_code':code, 'field':code,
                    'unit':item.get('unit',''), 'value':item.get('value'), 'item_key':key or material,
@@ -207,6 +215,7 @@ def _parts(row):
         if prop == 'structural_planes':
             key = item.get('name','')
             scope = key
+            base['_owner'] = ('plane',key,[row.get('id'),n])
             if key in ('坡面','岩体','贯通裂隙') or not key:
                 issues.append('该产状不能直接视为已明确的层面或节理组')
         emitted = False
@@ -337,6 +346,7 @@ def basic_documents(paths, *, errors=None):
                 raise ValueError('基读断言与当前原件清单不匹配，无法借用其他原件')
         slope = matches[0] if len(matches)==1 else {}
         for row in _local_rows(assertion, slope):
+            owner = row.pop('_owner',None)
             local = defaultdict(list)
             issues = list(row.get('quality_issues', []))
             if not slope or slope.get('eligible_as_slope_root') is False:
@@ -381,6 +391,11 @@ def basic_documents(paths, *, errors=None):
                     'type':'slope' if slope and slope.get('eligible_as_slope_root') is not False else 'unresolved',
                     'document_id':did}
                 fact = _cell({**row, 'document_id':did, 'object':oid, 'evidence':refs}, specs, doc, oid, issues.copy())
+                if owner and fact['status']=='ok' and not fact.get('quality_issues'):
+                    kind, label, ref = owner
+                    key = 'basic:' + json.dumps([oid,kind,ref],ensure_ascii=False)
+                    objects[did][key] = dict(id=key,name=label,type=kind,document_id=did,parent_object=oid)
+                    fact.update(object=key,parent_object=oid,scope_kind='local')
                 doc['facts'].append(fact)
     for did, doc in docs.items():
         doc['objects'] = list(objects[did].values())

@@ -1,10 +1,6 @@
 """Exercise v2 storage on synthetic PDFs and an empty local dossier only."""
-import json
 import sqlite3
-from tempfile import TemporaryDirectory
 from pathlib import Path
-
-from scripts import check_dossier_migration as migration
 import unittest
 
 from slopekg.library import attribute_contract as definitions, deletion
@@ -148,39 +144,26 @@ class SubjectDossierTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'桩号原文'):
             identity.validate_attributes({**pair,'start_station_m':11999.1})
 
-    def test_dry_run_only_replays_saved_drafts_and_protects_occupied_target(self):
-        doc=self.make('saved')
-        root=self.paths.root
-        output=self.paths.output_dir
-        run={'run_id':'fixture','recognizer':'agent','processing_status':'completed','documents':[doc],
-             'attribute_contract':{'fingerprint':'before-review','structure_hash':'shape'}}
-        file=output/'agent-recognition/runs/fixture/run.json'
-        file.parent.mkdir(parents=True)
-        file.write_text(json.dumps(run),encoding='utf8')
-        self.assertEqual(lib.ingest(self.paths,run)['status'],'stored')
-        with lib.database(self.paths) as db:
-            data=json.loads(db.execute('SELECT payload FROM snapshots').fetchone()[0])
-            self.assertEqual((data['dictionary_fingerprint'],data['structure_hash']),('before-review','shape'))
-        with TemporaryDirectory() as temporary:
-            safe=Path(temporary)/'clean'
-            with self.assertRaisesRegex(ValueError,'原项目外'):
-                migration.rehearse(root,output/'unsafe')
-            report=migration.rehearse(root,safe)
-            self.assertTrue(report['rollback_verified'])
-            self.assertFalse(report['service_switched'])
-            self.assertEqual(report['rehearsal']['drafts'],report['source']['database']['drafts'])
-            with self.assertRaisesRegex(ValueError,'全新目录'):
-                migration.rehearse(root,safe)
-            lock=output/'.pipeline.lock'
-            lock.write_text('{}',encoding='utf8')
-            with self.assertRaisesRegex(ValueError,'流水线锁'):
-                migration.rehearse(root,Path(temporary)/'busy')
-            self.assertFalse((Path(temporary)/'busy').exists())
-            lock.unlink()
-            self.empty()
-            with self.assertRaisesRegex(ValueError,'受保护'):
-                migration.rehearse(root,Path(temporary)/'manual')
-            self.assertFalse((Path(temporary)/'manual').exists())
+    def test_protection_needs_own_site_evidence_and_no_future_installation(self):
+        from slopekg.library import recognition_cells
+        code = 'protection_engineering.has_protection'
+        spec = next(s for s in definitions.contract(self.paths)['fields'] if s['code']==code)
+        summary = '沿线各处基本未设置防护，仅在部分工点设挡墙'
+        for quotes in [[summary], [summary,'项目概述'], ['仅在部分边坡'], ['拟建挡墙']]:
+            with self.subTest(quotes=quotes), self.assertRaises(ValueError):
+                recognition_cells.check_evidence(spec,True,'',True,quotes)
+        recognition_cells.check_evidence(spec,True,'',True,[summary,'本坡已建挡墙'])
+        recognition_cells.check_evidence(spec,False,'',False,['本坡无防护工程'])
+
+    def test_manual_site_summary_and_separate_event_keep_their_declared_scope(self):
+        sid = self.empty()
+        site = self.field(sid,'disaster_history.affected_length_m',45,unit='m',
+                          fact_scope={'scope_kind':'whole'})
+        event = self.field(sid,'disaster_history.event_volume_m3',7,unit='m³',item_key='E1')
+        length = self.field(sid,'disaster_history.affected_length_m',23,unit='m',subject_id=event['subject_id'])
+        self.assertIsNone(site['subject_id'])
+        self.assertEqual(event['subject_id'],length['subject_id'])
+        self.assertEqual([s['kind'] for s in attrs.view(self.paths,sid)['subjects']],['event'])
 
     def test_independent_design_reference_and_conclusions(self):
         sid=self.empty()

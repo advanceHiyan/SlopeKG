@@ -34,3 +34,14 @@ def write_form_contract(workspace, manifest):
     path = workspace/'attribute-contract.json'
     dump(path,compile_dictionary(base))
     manifest['attribute_contract_sha256'] = sha(path)
+
+
+def bind_fixture(paths, body):
+    """Exercise the link transaction directly while setting up a test dossier."""
+    from slopekg.library import slope_library
+    with slope_library.database(paths) as db:
+        db.execute('BEGIN IMMEDIATE')
+        target = slope_library.bind_in_transaction(db, paths, body)
+    if target:
+        return slope_library.detail(paths, slope_id=target)
+    return slope_library.detail(paths, binding_id=body['binding_id'])

@@ -63,6 +63,14 @@ async function setup(t,{query='?snapshot_id=doc',initial=snapshot(),reply}={}) {
   };
   return {w,$,doc,requests,click,change,confirm};
 }
+test('资料层的缺项保留原页入口，不能直接当作可采用的属性',async t=>{
+  const initial=snapshot();
+  initial.gaps=[{label:'区域地震设防',source:[source(7,'本项目区域按六度设防')],reason:'无具体工点'}];
+  const {$,click}=await setup(t,{initial});
+  assert.equal($('#notices [data-row]'),null);
+  click('#notices [data-evidence]');
+  assert.match($('#evidenceTitle').textContent,/区域地震设防/);
+});
 test('同一行有同值与异值选项，操作名称、影响合计和最终确认对应每个取值',async t=>{
   const rows=[{id:'h',field_code:'height',state:'conflict',label:'坡高',old:'约28 m',
     choices:[{id:'keep',value:'约28 m',same:true},{id:'replace',value:'约29 m',same:false}]}];
@@ -158,7 +166,8 @@ test('resolve selected conflicts, exclude a row and a group, and transmit only s
   click('#includeAll');
   change('#groupJump','1');assert.ok($('[data-group="1"] .group-body').open);
   click('[data-group="1"] [data-include]');
-  assert.ok($('[data-group="1"] [data-row="0"]').disabled);
+  assert.equal($('[data-group="1"] [data-row]:checked'),null);
+  assert.equal($('[data-group="1"] [data-row="0"]').disabled,false);
   click('[data-group="0"] [data-row="0"]');
   change('[data-group="0"] [data-row="3"]','0');
   change('[data-group="0"] [data-row="4"]','1');
@@ -169,6 +178,80 @@ test('resolve selected conflicts, exclude a row and a group, and transmit only s
   $('#actor').value='乙';click('#save');await until(()=>!$('#receipt').hidden);
   assert.equal(requests[1].snapshot_id,'doc');
   assert.deepEqual(requests[1].groups,[{id:'g1',accept:['b','d','choice2']}]);
+});
+test('从 47 项清空后只选 6 项，确认框逐项显示范围和值，回执隐藏所有批量操作',async t=>{
+  const rows=Array.from({length:47},(_,i)=>({id:'r'+i,state:'new',label:'高度',part:'危岩体 W'+i,
+    stage:'current',value:i+' m'}));
+  const ui=await setup(t,{initial:snapshot([group('g1',{rows}),group('g2')])});
+  const {$,doc,requests,click}=ui;
+  assert.equal(doc.compatMode,'CSS1Compat');
+  assert.ok($('#workspace #batch'));
+  assert.equal($('[data-row]:checked'),null);
+  click('[data-group="0"] [data-row="4"]');
+  assert.match($('#impact').textContent,/1 处 · 新增 1 项/);
+  assert.equal($('[data-group="0"] [data-include]').indeterminate,true);
+  click('[data-group="0"] [data-include]');
+  assert.match($('[data-selected-count]').textContent,/47 项/);
+  click('[data-group="0"] [data-pick="clear"]');
+  assert.equal($('#review').disabled,true);
+  assert.equal($('[data-group="0"] [data-row]:checked'),null);
+  assert.equal($('[data-group="0"] [data-include]').checked,false);
+  assert.equal($('[data-group="0"] [data-row]:disabled'),null);
+  for (let i=0;i<6;i++) click(`[data-group="0"] [data-row="${i}"]`);
+  assert.match($('[data-selected-count]').textContent,/6 项/);
+  click('#review');
+  assert.equal($('#summary details'),null);
+  const items=[...doc.querySelectorAll('#summary li')];
+  assert.equal(items.length,6);
+  items.forEach((item,i)=>{
+    assert.equal(item.querySelector('span').textContent,'新增 · 高度 · 危岩体 W'+i+' · 现状');
+    assert.equal(item.querySelector('strong').textContent,i+' m');
+  });
+  $('#actor').value='核对员';click('#save');await until(()=>!$('#receipt').hidden);
+  assert.deepEqual(requests[1].groups,[{id:'g1',accept:['r0','r1','r2','r3','r4','r5']}]);
+  assert.ok($('#batch').hidden && $('#workspace').hidden && $('#jumpBox').hidden);
+});
+test('仅选可新增项清除此处的差异和补依据，不动另一处的选择',async t=>{
+  const ui=await setup(t,{initial:snapshot([group(),group('g2')])});
+  const {$,change,click,requests}=ui;
+  click('#includeAll');
+  change('[data-group="0"] [data-row="3"]','0');
+  change('[data-group="0"] [data-row="4"]','1');
+  click('[data-group="0"] [data-pick="new"]');
+  assert.equal($('[data-group="0"] [data-row="3"]').value,'');
+  assert.equal($('[data-group="0"] [data-row="4"]').value,'');
+  assert.equal($('[data-group="0"] [data-row="1"]').checked,false);
+  assert.equal($('[data-group="1"] [data-row="1"]').checked,true);
+  assert.match($('#impact').textContent,/新增 2 项 · 补依据 1 项 · 替换 0 项/);
+  click('#review');
+  assert.match($('#summary').textContent,/补依据 · 坡度 · 上边坡约76～85°/);
+  assert.doesNotMatch($('#summary').textContent,/296°|1\.14/);
+  $('#actor').value='核对员';click('#save');await until(()=>!$('#receipt').hidden);
+  assert.deepEqual(requests[1].groups,[{id:'g1',accept:['a']},{id:'g2',accept:['a','b']}]);
+});
+test('从空表直接选一项差异，全选新增和补依据不会动手选差异，全部取消才清空',async t=>{
+  const {$,click,change}=await setup(t,{initial:snapshot([group(),group('other')])});
+  change('[data-group="0"] [data-row="3"]','0');
+  assert.equal($('[data-group="0"] [data-include]').checked,false);
+  assert.match($('[data-selected-count]').textContent,/已选 1 项/);
+  click('#includeAll');
+  click('[data-group="0"] [data-include]');
+  assert.equal($('[data-group="0"] [data-row="3"]').value,'0');
+  assert.match($('[data-selected-count]').textContent,/已选 1 项/);
+  click('#clearAll');
+  assert.equal($('[data-group="0"] [data-row="3"]').value,'');
+  assert.equal($('#review').disabled,true);
+});
+test('大量新增和补依据可展开，手选的替换始终显示在折叠区外',async t=>{
+  const rows=[...group().rows,...Array.from({length:10},(_,i)=>({id:'r'+i,state:'new',label:'坡长',value:'<实测 '+i+'>'}))];
+  const {$,doc,click,change}=await setup(t,{initial:snapshot([group('g',{rows})])});
+  change('[data-row="3"]','0');click('#review');
+  assert.equal($('#summary details').open,false);
+  assert.equal($('#summary .replace').closest('details'),null);
+  assert.match($('#summary .replace').textContent,/1\.04 → 1\.14/);
+  click('#summary details summary');
+  assert.equal(doc.querySelectorAll('#summary details li').length,12);
+  assert.match($('#summary details').textContent,/<实测 9>/);
 });
 test('multiple sites are accepted together, with conflict-only and blocked sites omitted',async t=>{
   const ui=await setup(t,{initial:snapshot([

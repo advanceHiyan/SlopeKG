@@ -48,6 +48,8 @@ def replay(root, run_file, specs):
     if not __debug__:
         raise ValueError("Run replay without -O so its verification assertions are active")
     source = json.loads(run_file.read_text(encoding='utf-8-sig'))
+    from slopekg.DSHscan.settings import VERSION
+    assert source.get('version') == VERSION, '本项验收须使用本版智能识别从原件交付的结果'
     assert source['processing_status'] == 'completed' and not source['errors']
     doc, = source['documents']
     path = (root / doc['path']).resolve()

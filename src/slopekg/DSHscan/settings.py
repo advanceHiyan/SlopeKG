@@ -1,7 +1,7 @@
 """Fifth-route execution controls, separate from semantic reading decisions."""
 from dataclasses import InitVar, dataclass
 
-VERSION = 'agent-v2.0.0'
+VERSION = 'agent-v2.1.0'
 
 
 @dataclass(frozen=True)

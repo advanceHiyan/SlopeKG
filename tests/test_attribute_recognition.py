@@ -49,6 +49,10 @@ class AttributeRecognitionTests(unittest.TestCase):
             root=Path(td)
             manifest,fact=agent_fixtures.AgentContracts().fixture(root)
             calls=[{'tool':'view_image','status':'ok','args':{'path':'./inputs/p2.png'}}]
+            objects = json.loads((root/'outputs/objects.json').read_text(encoding='utf8'))
+            objects['objects'].append(dict(id='body',name='W1',type='body',document_id='d',parent_object='o',
+                                           source=dict(physical_page=2,locator='body')))
+            dump(root/'outputs/objects.json',objects)
             for changes,valid in [
                 ({'field_code':'@source'},True),
                 ({'field_code':'@gap','gap_reason':'缺少结构分类'},True),
@@ -56,7 +60,8 @@ class AttributeRecognitionTests(unittest.TestCase):
                 ({'field_code':'slope_height_m','value':12},False),
                 ({'field_code':'slope_height_m','value':'约2'},True),
                 ({'field_code':'body.height_m','item_key':''},False),
-                ({'field_code':'body.height_m','item_key':'W1'},True),
+                ({'field_code':'body.height_m','item_key':'W1'},False),
+                ({'field_code':'body.height_m','item_key':'W1','object':'body','parent_object':'o','scope_kind':'local'},True),
                 ({'field_code':'stability.factor','value':'2','unit':'1','item_key':'A','role':'requirement'},False),
                 ({'field_code':'stability.requirement','value':'2','unit':'1','item_key':'A','role':'requirement'},True)]:
                 with self.subTest(changes=changes):

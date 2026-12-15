@@ -176,6 +176,8 @@ def recognition_prompt(compiled=None, paths=None):
         parts = [f['code'], f['label_path'], f['data_type']]
         if f['identity']:
             parts.append('身份区')
+        if f.get('subject_kind'):
+            parts.append('对象 '+f['subject_kind'])
         if not f['selectable']:
             parts.append('仅引用')
         if f['repeat_path']:

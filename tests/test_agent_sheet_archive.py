@@ -88,7 +88,7 @@ class SheetRouting(unittest.TestCase):
         dump(out/'figures.json', {'figures': []})
         (out/'report.md').write_text('test')
         fact=dict(id='1',document_id=doc['id'],object='A',parent_object='',field='depth',
-                  field_code='@source',scope='',time='',item_key='',
+                  field_code='@source',scope='',time='',item_key='',scope_kind='unknown',scenario='',stage='',
                   value=4.5,unit='m',condition='',role='observed',status='ok',uncertainty='',
                   evidence=dict(physical_page=1,quote='depth: 4.5 m',locator='row'))
         (out/'facts.jsonl').write_text(json.dumps(fact))

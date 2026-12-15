@@ -1,5 +1,6 @@
 """Assessment controls using the archive boundary and a temporary SQLite store."""
 from copy import deepcopy
+from tests.support import bind_fixture
 import unittest
 from unittest.mock import Mock
 
@@ -428,12 +429,12 @@ class ArchiveAssessmentIntegrationTests(unittest.TestCase):
         sha = lib.file_hash(path)
         fact = dict(id='f1',document_id='d1',object='o1',field='坡度',field_code='slope_gradient',
                     value=32,unit='°',role='observed',status='ok',evidence=dict(physical_page=1,quote=quotes[0]))
-        run = dict(recognizer='agent',run_id='synthetic',processing_status='completed',documents=[
+        run = dict(recognizer='document',run_id='synthetic',processing_status='completed',documents=[
             dict(id='d1',path=str(path),source_sha256=sha,facts=[fact],objects=[
-                dict(id='o1',document_id='d1',name='合成边坡',type='边坡')])])
+                dict(id='o1',document_id='d1',name='合成边坡',type='slope')])])
         lib.ingest(self.paths,run)
         item = lib.catalog(self.paths)['unassigned'][0]
-        detail = lib.bind(self.paths,dict(self.audit,slope_id=self.slope_id,target_revision=1,
+        detail = bind_fixture(self.paths,dict(self.audit,slope_id=self.slope_id,target_revision=1,
                                  binding_id=item['id'],revision=item['revision']))
         self.assertEqual(self.api.sources(self.slope_id)['evidence'],[])
         source = detail['sources'][0]
@@ -454,7 +455,7 @@ class ArchiveAssessmentIntegrationTests(unittest.TestCase):
         body['subject_id'] = row['subject_id']
         case = self.api.create(body)['case']
         self.assertEqual(self.api.staleness(case),[])
-        lib.bind(self.paths,dict(self.audit,binding_id=source['id'],revision=source['revision'],release=True))
+        bind_fixture(self.paths,dict(self.audit,binding_id=source['id'],revision=source['revision'],release=True))
         self.assertEqual(self.api.sources(self.slope_id)['evidence'],[])
         self.assertTrue(self.api.staleness(case))
         with self.assertRaises(VersionConflict):

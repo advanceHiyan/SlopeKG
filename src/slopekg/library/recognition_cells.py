@@ -66,7 +66,90 @@ def explicit_scenario(raw):
     return _SINGLE_SCENARIO.get(term, term if term in SCENARIOS - {'unknown','other'} else '')
 
 
+LOCAL_KINDS = frozenset({
+    'segment', 'section', 'body', 'plane', 'material', 'rock', 'facility', 'hazard_site',
+    'event', 'monitoring_point', 'crack', 'collapse', 'uplift', 'seepage', 'part',
+})
+
+
+def part_key(raw):
+    """Only an explicit whole-slope description denotes the root."""
+    text = re.sub(r'\s+', '', unicodedata.normalize('NFKC', raw or '')).casefold()
+    return '' if text in ('全坡','整坡','整处边坡','整体','整段边坡','整座边坡','整个边坡') else text
+
+
+def check_part(part):
+    label = re.sub(r'\s+', '', part)
+    if re.fullmatch(r'(?:本|整个|全)?(?:项目(?:区|区域|范围|范围内)?|工程区|勘察区|研究区|调查区|测区|路线全线|沿线各工点)', label):
+        raise ValueError('项目共用资料不属于单坡部位。只有明确适用于本坡的依据才能单独填表')
+    if re.fullmatch(r'(?:本次|现场|本次现场)?(?:勘察|调查|勘查|踏勘|巡查|检查|检测|测量)(?:时|期间|之时)',label):
+        raise ValueError('调查时间不能作局部对象，请在观测时间填写，部位只填原文位置')
+
+
+def owner_chain(row, objects):
+    """Return the explicit slope → local owner path, excluding project context."""
+    key, doc = row.get('object'), row.get('document_id')
+    path, seen = [], set()
+    while isinstance(key, str) and key and key not in seen:
+        obj = objects.get(key)
+        if not obj or obj.get('id') != key or not doc or obj.get('document_id') != doc:
+            raise ValueError('属性与各级对象必须属于同一份原件')
+        if obj.get('validation_errors') or obj.get('validation_status') == 'quarantined':
+            raise ValueError('上级对象尚未通过归属检查，先核对对象链')
+        parent = obj.get('parent_object', '')
+        if not path and row.get('parent_object','') != parent:
+            raise ValueError('事实的 parent_object 与所属对象不符，不能跨部位或跨坡使用')
+        kind, name = obj.get('type'), obj.get('name')
+        if not isinstance(name,str) or not name.strip():
+            raise ValueError('对象须有明确的名称或部位')
+        if path and path[-1]['type'] == 'slope':
+            if kind != 'project' or parent:
+                raise ValueError('现实边坡只能独立存在或归属一个项目，不能嵌套边坡或挂在局部对象下')
+            return path[::-1]
+        if kind == 'slope':
+            if not parent:
+                return [obj, *reversed(path)]
+        elif kind not in LOCAL_KINDS:
+            raise ValueError('属性须直接归到实际边坡或局部对象，项目、控制点、表格和计算不能代替实体')
+        else:
+            check_part(name)
+            if not part_key(name):
+                raise ValueError('局部对象不能以整坡为名，请明确名称或部位')
+        seen.add(key)
+        path.append(obj)
+        key = parent
+    raise ValueError('对象链不完整或循环，请核对 parent_object，须归到唯一现实边坡')
+
+
+def check_owner(spec, kind, extent, part=''):
+    """Validate the declared physical owner. No inference from item keys or quotes."""
+    if not isinstance(part, str):
+        raise ValueError('适用部位须为原文中的简短文字')
+    check_part(part)
+    if spec['code'].startswith(('start_coordinate.', 'end_coordinate.')) and kind != 'slope':
+        raise ValueError('边坡起终点坐标须直接属于边坡，测量控制点、钻孔和局部对象坐标不能代替')
+    if kind == 'slope':
+        if extent == 'local' or part_key(part):
+            raise ValueError('局部事实须挂到明确的局部对象并填 scope_kind=local，不能直接挂在边坡')
+        if extent not in ('', 'unknown', 'whole') or (part.strip() and extent != 'whole'):
+            raise ValueError('整坡事实须填 scope_kind=whole，范围不明时留空部位并填 unknown')
+    elif kind not in LOCAL_KINDS:
+        raise ValueError('字段须直接归到边坡或实际局部对象，表格、计算和项目概述只作依据')
+    elif extent != 'local' or (part.strip() and not part_key(part)):
+        raise ValueError('局部对象须填 scope_kind=local，不能标为整坡')
+    if spec.get('identity') and kind != 'slope':
+        raise ValueError('边坡身份字段只能挂在边坡对象')
+    expected = spec.get('subject_kind')
+    if expected == 'hazard_site':
+        # A site-level summary need not invent a separate disaster event.
+        if kind == 'slope' or (kind == 'event' and spec['code'].startswith('disaster_history.')):
+            return
+    if expected and kind != expected:
+        raise ValueError(f"{spec['code']} 必须直接挂在 {expected} 对象，不能通过明细编号推断归属")
+
+
 def check_scope(code, scope):
+    check_part(scope.get('subject', {}).get('part_raw',''))
     scenario = scope['scenario']
     declared = scenario.get('code')
     if declared and declared not in SCENARIOS:
@@ -142,6 +225,17 @@ def _check_length_owner(raw, text):
 
 def _check_evidence(code, raw, text):
     """Reject incompatible source meanings, never relabel a source by keyword."""
+    if code == 'protection_engineering.has_protection':
+        # A route summary with exceptions cannot prove an individual site's
+        # status. Extra headings and unrelated quotes do not change that.
+        clauses = [x for x in re.split(r'[。；;\n]', text) if x]
+        general = r'(?:各(?:处|段|工点|灾害点|隐患点|边坡)|沿线|全线|大部分|多数|部分路段).{0,40}(?:基本|普遍|大多|多数|部分|一般|仅在|只在)'
+        work = r'防护|挡墙|护坡|护栏|路肩墙|锚杆|支挡|护面'
+        specific = rf'(?:[本此该](?:工点|段|坡|处)|K\d+\+\d+).{{0,24}}(?:{work})'
+        summary_only = any(re.search(general,x) for x in clauses) and not any(re.search(specific,x,re.I) for x in clauses)
+        fragment = all(re.match(r'(?:只|仅)在',x) and not re.search(work,x) for x in clauses)
+        if summary_only or fragment:
+            raise ValueError('沿线概述或残句不能证明本坡有无防护，请引用具体工点的防护情况')
     if code.startswith(('start_coordinate.', 'end_coordinate.')):
         if re.search(r'控制点|水准点|导线点|测站|钻孔|监测点', text) and not re.search(r'边坡[起止终]点', text):
             raise ValueError('不能拿测点或钻孔作边坡端点，请另引明确的坡端点依据')

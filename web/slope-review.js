@@ -12,6 +12,7 @@
   const name=group=>group.name || group.slope_name || group.location || '未命名边坡';
   const text=value=>value!=='' && value!=null;
   const writable=row=>['new','same','conflict'].includes(row.state);
+  const batchable=row=>row.state==='new' || row.state==='same';
   const alternatives=row=>row.choices?.length ? row.choices : [row];
   const selected=row=>alternatives(row).find(choice=>choice.id===row.accept);
   const cards=()=>$('groups').querySelectorAll('[data-group]');
@@ -108,7 +109,7 @@
         lastSection=row.section;
         body+=`<tr class="review-section"><th colspan="4" scope="rowgroup">${esc(row.section)}</th></tr>`;
       }
-      body+=rowHTML(row,i,!group.include);
+      body+=rowHTML(row,i,!group.available);
     });
     return body?`<table class="review-table"><thead><tr>
       <th scope="col">属性</th><th scope="col">当前值</th><th scope="col">本次资料</th><th scope="col">处理</th>
@@ -169,7 +170,7 @@
         <div><span class="destination${group.problem?' blocked':''}">${destination}</span>
           ${group.slope_id && group.slope_name ? `<a href="${esc('./slope-library.html?'+params({slope_id:group.slope_id})+'#attributes')}" target="_blank" rel="noopener">${esc(group.slope_name)} ↗</a>`:''}
           ${reference}</div>
-        ${group.available?`<label class="check"><input type="checkbox" data-include${group.include?' checked':''}>采用这处</label>`:''}
+        ${group.available && rows.some(batchable)?`<label class="check"><input type="checkbox" data-include>全选${changes && same?'新增和补依据':changes?'新增项':'补依据项'}</label>`:''}
       </div>
       <details class="group-body" ${i===0 || group.problem?'open':''}>
         <summary><strong>${esc(name(group))}</strong><span>${esc(summary || '暂无可填内容')}</span></summary>
@@ -178,6 +179,11 @@
         ${group.match?`<p class="location">匹配依据 · ${esc(group.match)}</p>`:'' }
         ${problemHTML(group)}
         ${subjectHTML(group)}
+        ${group.available?`<div class="review-batch field-actions" role="group" aria-label="${esc(name(group))}的字段选择">
+          <span data-selected-count></span>
+          <button type="button" class="source-link" data-pick="clear">清空本处勾选</button>
+          ${changes && (same || conflicts)?`<button type="button" class="button secondary" data-pick="new">仅选择可新增项</button>`:''}
+        </div>`:''}
         ${table(group,['new','conflict'])}
         ${same?`<details class="unchanged"${!changes&&!conflicts?' open':''}><summary>相同 ${same} 项 · 只补依据</summary>${table(group,['same'])}</details>`:''}
         ${kept?`<details class="unchanged"><summary>本次未提及 ${kept} 项 · 保留当前值</summary>${table(group,['kept'])}</details>`:''}
@@ -188,7 +194,7 @@
     </article>`;
   }
   function plan() {
-    return groups.filter(g=>g.include && g.available).map(group=>{
+    return groups.filter(g=>g.available).map(group=>{
       const accepted=group.rows.filter(r=>r.accept && writable(r));
       const supported=accepted.filter(r=>r.state==='same' || selected(r)?.same).length;
       const replacements=accepted.filter(r=>r.state==='conflict' && text(r.old) && !selected(r)?.same);
@@ -198,17 +204,31 @@
   }
   function update() {
     const active=plan();
+    const counts=new Map(active.map(p=>[p.group,p.accepted.length]));
+    cards().forEach((card,i)=>{
+      const label=card.querySelector('[data-selected-count]');
+      if (!label) return;
+      const count=counts.get(groups[i]) || 0;
+      label.textContent=`本处已选 ${count} 项`;
+      card.querySelector('[data-pick="clear"]').disabled=!count;
+      const toggle=card.querySelector('[data-include]');
+      if (toggle) {
+        const options=groups[i].rows.filter(batchable);
+        toggle.checked=options.every(r=>r.accept);
+        toggle.indeterminate=!toggle.checked && options.some(r=>r.accept);
+      }
+    });
     const added=active.reduce((n,p)=>n+p.added,0);
     const sources=active.reduce((n,p)=>n+p.supported,0);
     const replaced=active.reduce((n,p)=>n+p.replacements.length,0);
-    const held=groups.reduce((n,g)=>n+g.rows.filter(r=>g.include && r.state==='conflict' && !r.accept).length,0);
+    const held=active.reduce((n,p)=>n+p.group.rows.filter(r=>r.state==='conflict' && !r.accept).length,0);
     const skipped=groups.length-active.length;
     const gaps=groups.reduce((n,g)=>n+g.gaps.length,0);
     $('impact').textContent=active.length?`${active.length} 处 · 新增 ${added} 项 · 补依据 ${sources} 项 · 替换 ${replaced} 项`:'暂无要写入的内容';
     $('excluded').textContent=[skipped&&`${skipped} 处不写入`,held&&`${held} 项差异不采用`,gaps&&`${gaps} 项未填成`].filter(Boolean).join(' · ');
     $('batchLabel').textContent=`共 ${groups.length} 处，已选 ${active.length} 处。仅保存勾选内容。`;
-    $('includeAll').disabled=!groups.some(g=>g.available && !g.include);
-    $('clearAll').disabled=!groups.some(g=>g.include);
+    $('includeAll').disabled=!groups.some(g=>g.available && g.rows.some(r=>batchable(r) && !r.accept));
+    $('clearAll').disabled=!active.length;
     $('review').disabled=busy || stale || !active.length;
   }
   function render(next,choices,focus) {
@@ -223,15 +243,14 @@
       const available=!g.problem && g.rows.some(writable);
       const rows=g.rows.map(row=>{
         const before=previousRows.get(row.id);
-        let accept=['new','same'].includes(row.state) ? row.id : '';
+        let accept=available && !sameTarget && (next.groups.length===1 || g.id===focus) && batchable(row) ? row.id : '';
         if (before && before.state===row.state && before.old===row.old && before.value===row.value) {
           if (!before.accept) accept='';
           else if (alternatives(row).some(c=>c.id===before.accept && c.value===selected(before)?.value)) accept=before.accept;
         }
         return {...row,accept};
       });
-      const include=available && (sameTarget ? previous.include : next.groups.length===1 || g.id===focus);
-      return {...g,rows,gaps:g.gaps || [],available,include};
+      return {...g,rows,gaps:g.gaps || [],available};
     });
     $('documents').textContent=[...new Set(next.documents.map(d=>d.name))].join('、');
     const notes = next.source_count? `<p>${esc(next.source_count)} 条背景和原文资料，可在识别结果中查阅。</p>`:'';
@@ -293,12 +312,25 @@
       busy=false;$('workspace').inert=false;update();
     }
   }
+  function confirmationRows(accepted,replacements) {
+    const field=row=>esc([row.label,scope(row)].filter(Boolean).join(' · '));
+    const changes=replacements.map(row=>
+      `<p class="replace">替换 · ${field(row)}　${esc(row.old)} → ${esc(selected(row).value)}</p>`).join('');
+    const other=accepted.filter(row=>!replacements.includes(row));
+    const rows=other.map(row=>{
+      const choice=selected(row);
+      const action=row.state==='same' || choice.same?'补依据':'新增';
+      return `<li><span>${action} · ${field(row)}</span><strong>${esc(choice.value)}</strong></li>`;
+    }).join('');
+    const list=rows?`<ul class="confirm-fields">${rows}</ul>`:'';
+    return changes+(other.length>6?`<details><summary>查看新增及补依据的 ${other.length} 项</summary>${list}</details>`:list);
+  }
   function ask() {
     if (busy || stale || !plan().length) return;
-    $('summary').innerHTML=plan().map(({group,added,supported,replacements})=>
+    $('summary').innerHTML=plan().map(({group,accepted,added,supported,replacements})=>
       `<article><strong>${esc(name(group))}</strong>
       <p>${group.slope_id?'补充 '+esc(group.slope_name || '已有档案'):'新建档案'} · 新增 ${added} 项 · 补依据 ${supported} 项 · 替换 ${replacements.length} 项</p>
-      ${replacements.map(r=>`<p class="replace">${esc([r.label,scope(r)].filter(Boolean).join(' · '))}　${esc(r.old)} → ${esc(selected(r).value)}</p>`).join('')}</article>`).join('')+
+      ${confirmationRows(accepted,replacements)}</article>`).join('')+
       `<p class="muted">${esc($('excluded').textContent)}　未选内容不写入，已有值不会因缺项被清空。</p>`;
     $('saveStatus').textContent='';
     open($('confirm'));
@@ -306,6 +338,7 @@
   }
   function receipt(result) {
     $('workspace').hidden=true;
+    $('batch').hidden=true;
     $('notices').hidden=true;
     $('jumpBox').hidden=true;
     $('receipt').hidden=false;
@@ -367,13 +400,19 @@
     }
     $('retry').onclick=()=>load(stale?{}:targets,null,null,stale?{}:resolutions);
     $('review').onclick=ask;
+    function pickRows(card,group,pick) {
+      for (const input of card.querySelectorAll('[data-row]')) {
+        const row=group.rows[input.dataset.row];
+        if ((pick==='check' || pick==='uncheck') && !batchable(row)) continue;
+        row.accept=pick==='check' || (pick==='new' && row.state==='new') ? row.id : '';
+        if (row.state==='conflict') input.value='';
+        else input.checked=!!row.accept;
+      }
+    }
     function selectGroups(include) {
       if (busy || stale) return;
       cards().forEach((card,i)=>{
-        if (!groups[i].available) return;
-        groups[i].include=include;
-        card.querySelector('[data-include]').checked=include;
-        for (const input of card.querySelectorAll('[data-row]')) input.disabled=!include;
+        if (groups[i].available) pickRows(card,groups[i],include?'check':'clear');
       });
       update();
     }
@@ -389,10 +428,15 @@
       card.querySelector('.group-body').open=true;
       card.scrollIntoView({block:'start'});
     };
-    $('groups').onclick=e=>{
+    $('notices').onclick=$('groups').onclick=e=>{
       const button=e.target.closest('button');
       if (!button || busy) return;
       if ('evidence' in button.dataset) showEvidence(button.dataset.evidence);
+      if ('pick' in button.dataset && !stale) {
+        const card=button.closest('[data-group]');
+        pickRows(card,groups[card.dataset.group],button.dataset.pick);
+        update();
+      }
       if ('clearTarget' in button.dataset) {
         const group=groups[button.closest('[data-group]').dataset.group];
         const copy={...targets};delete copy[group.id];
@@ -427,10 +471,9 @@
       if (!card || busy) return;
       const group=groups[card.dataset.group];
       if ('include' in control.dataset && group.available) {
-        group.include=control.checked;
-        if (group.include) card.querySelector('.group-body').open=true;
-        for (const input of card.querySelectorAll('[data-row]')) input.disabled=!group.include;
-      } else if ('row' in control.dataset && group.include) {
+        pickRows(card,group,control.checked?'check':'uncheck');
+        if (control.checked) card.querySelector('.group-body').open=true;
+      } else if ('row' in control.dataset && group.available) {
         const row=group.rows[control.dataset.row];
         row.accept=row.state==='conflict' ? alternatives(row)[control.value]?.id || '' : control.checked?row.id:'';
       }

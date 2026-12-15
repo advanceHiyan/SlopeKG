@@ -37,10 +37,12 @@ class FormTests(unittest.TestCase):
             for original in rows:
                 r = copy.deepcopy(original)
                 child = r.pop('child','')
+                if child:
+                    r.setdefault('scope_kind','local')
                 if child and child not in linked:
                     key = oid+'_'+child
                     linked[child]=key
-                    d['objects'].append({'id':key,'type':r.pop('kind','rock'),'name':child,
+                    d['objects'].append({'id':key,'type':r.pop('kind','body'),'name':child,
                                          'parent_object':oid,'document_id':filename})
                 page = r.pop('page',1)
                 quote = r.pop('quote',str(r['value'])+' '+r['unit']).strip()
@@ -58,7 +60,9 @@ class FormTests(unittest.TestCase):
         return d
 
     def save(self,*docs,run_id=None):
-        run = {'recognizer':'agent','run_id':run_id or str(uuid.uuid4()),
+        # Deliberately malformed observations exercise the form below the
+        # smart recognition gateway. They are not an AI validation receipt.
+        run = {'recognizer':'document','run_id':run_id or str(uuid.uuid4()),
                'documents':list(docs),'processing_status':'completed'}
         return lib.ingest(self.paths,run)
 
@@ -66,7 +70,7 @@ class FormTests(unittest.TestCase):
         if docs:
             saved = self.save(*docs)
             self.assertEqual(saved['status'],'stored',saved)
-            params = {**params,'run_id':saved['run_id'],'route':'agent'}
+            params = {**params,'run_id':saved['run_id'],'route':'document'}
         self.scope = params
         return form.handle(self.paths,{'operation':'preview',**params})
 
@@ -259,15 +263,15 @@ class FormTests(unittest.TestCase):
                 rows.extend([fact('slope_height_m',height,'m',child=name,kind='segment'),
                              fact('plane.direction_deg',degree,'°',child='face-'+name,kind='plane',
                                   item_key='L1',quote=str(degree)),
-                             fact('stability.factor',result,'1',child='table-'+name,kind='calculation',
+                             fact('stability.factor',result,'1',child=name,kind='segment',
                                   item_key='natural',role='computed',condition='natural',scenario='natural')])
             doc = self.make(filename,{SITE:rows})
             for obj in doc['objects']:
-                if obj['type'] not in ('plane','calculation'):
+                if obj['type'] != 'plane':
                     continue
                 side = obj['name'].split('-')[-1]
                 parent = obj['parent_object']+'_'+side
-                obj.update(parent_object=parent,name='L1' if obj['type']=='plane' else 'calculation')
+                obj.update(parent_object=parent,name='L1')
                 for f in doc['facts']:
                     if f['object']==obj['id']:
                         f['parent_object']=parent
@@ -280,7 +284,9 @@ class FormTests(unittest.TestCase):
         sid = self.commit(preview)['slopes'][0]['id']
         adopted = attrs.view(self.paths,sid)['adopted_records']
         factors = [r for r in adopted if r['field_code']=='stability.factor']
-        self.assertEqual({r['fact_scope']['subject']['part_raw'] for r in factors},{'north','south'})
+        owners={s['id']:s['label'] for s in attrs.view(self.paths,sid)['subjects']}
+        self.assertEqual({owners[r['subject_id']] for r in factors},{'north','south'})
+        self.assertTrue(all(not r['fact_scope']['subject']['part_raw'] for r in factors))
         self.assertEqual(len({r['position_key'] for r in factors}),2)
         view = self.show(dossier('second',15))
         rows = view['groups'][0]['rows']
@@ -306,7 +312,7 @@ class FormTests(unittest.TestCase):
         self.assertEqual({m['display_path'] for m in view['groups'][0]['subject_matches'] if m['name']=='L1'},
                          {'north / L1','south / L1'})
         changed, = [r for r in rows if r['state']=='conflict']
-        self.assertEqual((changed['part'],changed['old'],changed['value']),('north','14 m','15 m'))
+        self.assertEqual((changed['subject_label'],changed['old'],changed['value']),('north','14 m','15 m'))
         self.commit(view)
         again = attrs.view(self.paths,sid)['adopted_records']
         self.assertEqual(sum(bool(r.get('supporting_sources')) for r in again),6)
@@ -375,9 +381,88 @@ class FormTests(unittest.TestCase):
         self.assertFalse(gap['rows'])
         self.assertEqual(len(gap['gaps']),1)
 
+    def test_facility_ownership_is_explicit_even_with_same_heading_and_quote(self):
+        quote = 'A wall 3 m, visible crack'
+        rows = [
+            fact('facility_dimensions',3,'m',child='A',kind='facility',item_key='A',quote=quote),
+            fact('facility_damages.items.severity','visible crack',item_key='A',quote=quote),
+            fact('facility_damages.items.severity','visible crack',child='A',item_key='damage',quote=quote),
+            fact('facility_dimensions',3,'m',child='B',kind='facility',item_key='A',quote=quote),
+        ]
+        doc = self.make('facilities',{SITE:rows})
+        doc['objects'][-1]['name'] = 'A'
+        group, = (preview := self.show(doc))['groups']
+        self.assertEqual(len(group['rows']),3,group['gaps'])
+        gap, = group['gaps']
+        self.assertIn('facility',gap['reason'])
+        self.assertEqual({r['subject_label'] for r in group['rows']},{'A'})
+        sid = self.commit(preview)['slopes'][0]['id']
+        entries = attrs.view(self.paths,sid)['adopted_records']
+        walls = {r['subject_id'] for r in entries if r['field_code']=='facility_dimensions'}
+        self.assertEqual(len(walls),2)
+        damage, = [r for r in entries if r['field_code']=='facility_damages.items.severity']
+        self.assertIn(damage['subject_id'],walls)
+        self.assertEqual(len(attrs.view(self.paths,sid)['subjects']),2)
+        self.assertTrue(all(r['state']=='attached' for r in self.show(doc)['groups'][0]['rows']))
+
+    def test_same_facility_across_documents_needs_a_verified_link_scoped_to_one_slope(self):
+        def wall():
+            return fact('facility_dimensions',3,'m',child='A',kind='facility',item_key='A')
+        result = self.commit(self.show(self.make('two-sites',{SITE:[wall()],NEXT:[wall()]})))
+        self.assertEqual(len(result['slopes']),2)
+        owners = {attrs.view(self.paths,s['id'])['subjects'][0]['id'] for s in result['slopes']}
+        self.assertEqual(len(owners),2)
+        doc = self.make('other',{SITE:[wall()]})
+        group, = self.show(doc)['groups']
+        self.assertEqual({r['state'] for r in group['rows']},{'kept','new'})
+        link, = group['subject_matches']
+        here, = link['choices']
+        other, = owners - {here['id']}
+        params = dict(self.scope)
+        def select(subject):
+            return self.show(**params,resolutions={link['id']:{'subject_id':subject,'reason':'核实为同一挡墙'}})
+        with self.assertRaises(ValueError):
+            select(other)
+        same = select(here['id'])
+        row, = same['groups'][0]['rows']
+        self.assertEqual(row['state'],'same')
+        sid = self.commit(same)['slopes'][0]['id']
+        value, = attrs.view(self.paths,sid)['adopted_records']
+        self.assertEqual(value['subject_id'],here['id'])
+        self.assertEqual(len(value['supporting_sources']),1)
+
+    def test_no_synthetic_entities_time_repair_or_project_scope_fallback(self):
+        rows = [
+            fact('slope_height_m',1,'m',scope='调查时'),
+            fact('slope_height_m',2,'m',scope='项目区'),
+            fact('slope_height_m',3,'m',scope='north',scope_kind='local'),
+            fact('slope_height_m',4,'m',child='north',kind='segment',scope_kind='whole'),
+            fact('body.height_m',5,'m',child='bed',kind='rock',item_key='bed'),
+            fact('stability.factor','1.17','1',child='cal',kind='calculation',item_key='K',role='computed'),
+            fact('body.height_m',6,'m',child='body',item_key='body'),
+            fact('slope_height_m',7,'m',time='调查时',scope_kind='whole'),
+            fact('disaster_history.affected_length_m',80,'m',scope_kind='whole'),
+            fact('rock.joint_set_count',2,'',child='bed',quote='2 sets'),
+        ]
+        doc = self.make('extent',{SITE:rows})
+        doc['facts'][6]['parent_object'] = 'other_slope'
+        preview = self.show(doc)
+        self.assertNotIn('shared',preview)
+        g, = preview['groups']
+        self.assertEqual(len(g['gaps']),7,g['gaps'])
+        self.assertEqual(len(g['rows']),3)
+        sid = self.commit(preview)['slopes'][0]['id']
+        detail = attrs.view(self.paths,sid)
+        self.assertEqual([x['kind'] for x in detail['subjects']],['rock'])
+        by_code = {x['field_code']:x for x in detail['adopted_records']}
+        self.assertIsNone(by_code['disaster_history.affected_length_m']['subject_id'])
+        scope = by_code['slope_height_m']['fact_scope']
+        self.assertEqual(scope['observation_time']['raw'],'调查时')
+        self.assertEqual(scope['subject']['part_raw'],'')
+
     def test_inconsistent_parent_and_children_stop_together_different_stages_are_independent(self):
-        values=[fact('cracks.exists',False,quote='no cracks',stage='current'),
-                fact('cracks.items.offset_mm',2,'mm',item_key='A',child='a',stage='current')]
+        values=[fact('cracks.exists',False,quote='no cracks',stage='current',scope_kind='whole'),
+                fact('cracks.items.offset_mm',2,'mm',item_key='A',child='a',kind='crack',stage='current')]
         data=self.show(self.make('contradiction',{SITE:values}))
         with self.assertRaisesRegex(ValueError,'矛盾'):
             self.commit(data)

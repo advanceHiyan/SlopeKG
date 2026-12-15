@@ -1,8 +1,4 @@
-"""Read-only preflight and isolated replay of archived smart-recognition drafts.
-
-No command in this module changes a service path, upgrades a database in place
-or re-applies a human decision. The output is an audit, never permission to switch.
-"""
+"""Read-only inventory of protected references and original hashes before a fresh start."""
 from __future__ import annotations
 
 from collections import Counter
@@ -13,12 +9,10 @@ from pathlib import Path
 import re
 import sqlite3
 import sys
-from tempfile import TemporaryDirectory
 
 if __name__ == '__main__':
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 
-from slopekg.config import DemoPaths
 from slopekg.core.task_state import ACTIVE
 from slopekg.library import slope_library as lib
 
@@ -120,67 +114,7 @@ def inspect(root):
             'independent_archives':sorted(set(previous['sources']) - {s['source'] for s in previous['drafts']})}
 
 
-def rehearse(root, target):
-    """Exercise a private output path and reopen the untouched source before returning."""
-    root, target = Path(root).resolve(strict=True), Path(target).resolve()
-    if target.is_relative_to(root) or root.is_relative_to(target):
-        raise ValueError('演练位置须在原项目外，不能与原工作区重叠')
-    if target.exists():
-        raise ValueError('演练目标必须是全新目录，禁止覆盖已有文件')
-    initial = inspect(root)
-    if initial['protected']:
-        raise ValueError('存在受保护的人工记录、关联或研判，请制定专项保留方案，禁止自动转写')
-    target.mkdir(exist_ok=False)
-    paths = DemoPaths(root=root, raw_dir=root/'data/rawPDF', output_dir=target)
-    with lib.database(paths):
-        pass
-    for rid, item in initial['runs'].items():
-        if not item['has_snapshot']:
-            continue
-        _quiet(root / 'output/demo')
-        path = root / 'output/demo/agent-recognition/runs' / rid / 'run.json'
-        if item['sha256'] != _sha(path):
-            raise ValueError('原任务在演练期间变化，停止回放')
-        run = _json(path)
-        expected = Counter(s['source'] for s in initial['database']['drafts'] if s['run_id']==rid)
-        if (run.get('recognizer')!='agent' or run.get('errors')
-                or Counter(d.get('source_sha256') for d in run['documents'])!=expected):
-            raise ValueError('识别原记录与已保存范围不一致，不能恢复未保存的资料')
-        first = lib.ingest(paths, run, route='agent')
-        again = lib.ingest(paths, run, route='agent')
-        if first['status']!='stored' or first!=again:
-            raise ValueError('回放结果不完整或二次回放不一致')
-    rebuilt = _query(lib.database_path(paths), library=True)
-    if (rebuilt['schema'] != 2 or rebuilt['drafts'] != initial['database']['drafts']
-            or rebuilt['linked'] or any(rebuilt['counts'].get(k) for k in PROTECTED)):
-        raise ValueError('新旧原始识别内容不一致，或演练意外产生业务值')
-    for sha in rebuilt['sources']:
-        if _sha(target/'slope-library/sources'/(sha+'.pdf')) != sha:
-            raise ValueError('回放 PDF 与原件不一致')
-    # Only this process used the private data path. Reopen the original using
-    # the same read-only checks, including its independent files and task digests.
-    restored = inspect(root)
-    if restored != initial:
-        raise ValueError('原工作区前后核查不一致，结果无效')
-    return {'source':initial, 'rehearsal':rebuilt, 'rollback_verified':True,
-            'source_unchanged':True, 'service_switched':False, 'authorized_for_cutover':False}
-
-
-def main():
-    parser = argparse.ArgumentParser(description='只读核对旧库，或在新建临时目录试放智能识别草稿。绝不切换服务。')
-    parser.add_argument('--source-root', required=True, type=Path, help='被核查项目根目录')
-    parser.add_argument('--rehearse', action='store_true', help='用临时库回放已入资料库的智能识别草稿后返回原路径')
-    args = parser.parse_args()
-    try:
-        if args.rehearse:
-            with TemporaryDirectory(prefix='slope-dossier-check-') as temp:
-                report = rehearse(args.source_root, Path(temp)/'isolated')
-        else:
-            report = {'source':inspect(args.source_root), 'authorized_for_cutover':False}
-        print(json.dumps(report, ensure_ascii=False, sort_keys=True, indent=2))
-    except (OSError, sqlite3.Error, ValueError, KeyError, TypeError) as exc:
-        parser.error(str(exc))
-
-
 if __name__ == '__main__':
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('root', type=Path)
+    print(json.dumps(inspect(parser.parse_args().root),ensure_ascii=False,indent=2))
