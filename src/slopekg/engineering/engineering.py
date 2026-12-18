@@ -523,7 +523,6 @@ def attach_engineering_records(slopes: list[dict[str, Any]], records: list[dict[
                         record["quality_issues"] = sorted(set([*record["quality_issues"], "text_table_status_conflict"]))
                     if record["quality_issues"]:
                         match["quality_issues"] = record["quality_issues"]
-                        match["eligible_for_screening"] = False
                     elif result.get("required_factor") is not None:
                         match["required_factor"] = result["required_factor"]
                 continue
@@ -534,11 +533,10 @@ def attach_engineering_records(slopes: list[dict[str, Any]], records: list[dict[
                 "evidence_document_id": record["document_id"], "evidence_page": record["page"],
                 "evidence_block_ids": [f["id"] for f in record.get("source_fragments", [])] or [record["id"]], "evidence_bbox": record["bbox"],
                 "evidence_text": "\n".join(" | ".join(str(c or "") for c in row) for row in record["rows"]),
-                "quality_issues": record["quality_issues"], "eligible_for_screening": False,
+                "quality_issues": record["quality_issues"],
             })
         if record["quality_issues"]:
             record["review_status"] = "needs_review"
             for scenario in slope.get("stability_scenarios", []):
                 if scenario.get("table_evidence_id") == record["id"]:
                     scenario["quality_issues"] = record["quality_issues"]
-                    scenario["eligible_for_screening"] = False

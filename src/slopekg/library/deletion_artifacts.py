@@ -3,11 +3,10 @@ from pathlib import Path
 from ..core.storage import read_json, read_jsonl
 
 
-def extend(paths, target, plan, tasks, dbs, block, library_row, index):
-    from .deletion import ROUTES, DBS, ref, slope_targets
+def extend(paths, target, plan, tasks, lib, block, library_row, index):
+    from .deletion import ROUTES, slope_targets
     from .slope_library import folder as library_folder
     references=index.references; payload=index.payload
-    lib=dbs.get(DBS[0],{})
     def rewrite(file,value,lines=False):
         plan['rewrites']=[r for r in plan['rewrites'] if r['path']!=str(file)]
         plan['rewrites'].append({'path':str(file),'value':value,'jsonl':lines})
@@ -21,16 +20,7 @@ def extend(paths, target, plan, tasks, dbs, block, library_row, index):
             if (item['target'] != target and item['target']['route'] == target['route']
                     and references(item['run'].get('resumed_from'), ids)):
                 block('续接任务仍在引用本次识别，请先处理续接任务：'+item['label'], item['target'])
-        # Evidence consumers can reference a run path/hash rather than its ID.
         hashes={d.get('source_sha256') or d.get('sha256') for d in run.get('documents',[])}-{None,''}
-        for database,tables in dbs.items():
-            if database==DBS[0]:continue
-            evidence={r['record_id'] for table in ('source_record','evidence_context') for r in tables.get(table,[])
-                if references(payload(r),ids)}
-            for table in ('assessment_case','hybrid_case'):
-                for row in tables.get(table,[]):
-                    if references(payload(row),ids|evidence):
-                        block('先删除引用任务原件的评估',ref('assessment',row['record_id'],database+'|'+table))
         route=target['route'];base=paths.output_dir/ROUTES[route]
         if route in {'knowledge','document','visual'}:
             survivors=[t['run'] for t in tasks if t['target']!=target and t['target']['route']==route]
@@ -45,7 +35,7 @@ def extend(paths, target, plan, tasks, dbs, block, library_row, index):
                 p=(p if p.is_absolute() else paths.root/p).absolute()
                 return {p} if p.is_relative_to(base) else set()
             protected=set().union(*(image_paths(r) for r in survivors),
-                *(image_paths(payload(r)) for ts in dbs.values() for rs in ts.values() for r in rs))
+                *(image_paths(payload(r)) for rows in lib.values() for r in rows))
             owned_images=image_paths(run)
             # Route-local assets are content addressed. Other routes have their own stores.
             for sha in hashes-shared:
@@ -84,29 +74,21 @@ def extend(paths, target, plan, tasks, dbs, block, library_row, index):
             sha=source['hash']
             if sha not in hashes:continue
             snapshots=[s for s in lib.get('snapshots',[]) if s['source_hash']==sha and s['id'] not in plan['draft_snapshots']]
-            consumers=any(references(r,{sha}) for r in others) or any(references(payload(r),{sha}) for db,ts in dbs.items() if db!=DBS[0] for rs in ts.values() for r in rs)
+            consumers = any(references(r, {sha}) for r in others)
             if not snapshots and not consumers:
                 library_row('sources',source)
                 if source['managed']:remove(library_folder(paths)/'sources'/(sha+'.pdf'))
         if route=='basic':
-            # Basic's optional exports may still be referenced by a separate assessment.
-            graph=read_json(paths.graph_json,{})
-            slopes={n['id'] for n in graph.get('nodes',[]) if n.get('type')=='Slope'}
+            # Other tasks may still depend on the parsed pages or shared OCR.
             for other in tasks:
                 if other['target']==target:continue
                 if any(d.get('source_adapter')=='basic_cache' or d.get('ocr_evidence') for d in other['run'].get('documents',[])):
                     block('先删除使用基读解析的任务：'+other['label'],other['target'])
-            for table in ('assessment_case','hybrid_case'):
-                for db,ts in dbs.items():
-                    for row in ts.get(table,[]):
-                        if references(payload(row),slopes):block('先删除基读关联评估',ref('assessment',row['record_id'],db+'|'+table))
             for folder in (paths.parsed_dir,paths.extracted_dir,paths.graph_dir):
                 remove(folder)
             for file in (paths.state_json,paths.basic_state_json,paths.graph_json,paths.basic_graph_json,paths.completeness_json,paths.evaluation_json,
                          paths.multimodal_catalog_json,paths.multimodal_quality_json):remove(file)
-            for name in ('screening.json','evaluation.json','screening.basic.json','evaluation.basic.json'):
-                remove(paths.output_dir/'risk'/name)
-            for name in ('SlopeKG_成果展示_离线版.html','SlopeKG_风险研判_离线版.html'):remove(paths.output_dir/'share'/name)
+            remove(paths.output_dir/'share/SlopeKG_成果展示_离线版.html')
             from .source_catalog import basic_files
             from .deletion import digest
             fingerprints=tuple((p.name,p.stat().st_size,p.stat().st_mtime_ns) for p in basic_files(paths.raw_dir))
@@ -127,55 +109,8 @@ def extend(paths, target, plan, tasks, dbs, block, library_row, index):
             for image in images:
                 file=Path(image);file=file if file.is_absolute() else paths.root/file
                 if file.is_relative_to(paths.assets_dir) and image not in other_refs and file.name not in other_names:remove(file)
-    if target['kind']=='assessment':
-        database,_,table=target['route'].partition('|')
-        case=next((payload(r) for r in dbs.get(database,{}).get(table,[]) if r['record_id']==target['id']),{})
-        lineage=case.get('recognition_lineage') or {}
-        other_cases=[payload(r) for ts in dbs.values() for name in ('assessment_case','hybrid_case')
-                     for r in ts.get(name,[]) if r['record_id']!=target['id']]
-        history=lineage.get('history_id')
-        if history and Path(history).name==history:
-            folder=paths.output_dir/'debug-history'/history
-            meta=read_json(folder/'record.json',{})
-            removed={(r['database'],r['table'],r['where'].get('record_id')) for r in plan['rows']}
-            shared=any(references(payload(r),{history,'history-'+history}) for db,ts in dbs.items()
-                       for name,rows in ts.items() for r in rows
-                       if (db,name,r.get('record_id')) not in removed)
-            if not shared and str(meta.get('label','')).startswith(('Agent国标提交','国标评估来源')) and not read_json(folder/'reviews.json',[]):
-                remove(folder)
-        # Intake receipts are derived indexes, not recognition facts.
-        for file in (paths.output_dir/'assessment-debug/intake').glob('*.json'):
-            receipt=read_json(file,{})
-            rows=receipt.get('cases',[])
-            kept=[r for r in rows if r.get('case_id')!=target['id']]
-            if kept!=rows:
-                if kept:rewrite(file,{**receipt,'cases':kept})
-                else:remove(file)
-        run_id=lineage.get('agent_run_id')
-        if run_id and not any(references(c,{run_id}) for c in other_cases):
-            for task in tasks:
-                if task['target']!=ref('task',run_id,'agent'):continue
-                for name in task['files']:
-                    file=Path(name);value=read_json(file,{})
-                    for field in ('assessment','assessment_submission','assessment_preview'):value.pop(field,None)
-                    rewrite(file,value)
-                root=paths.output_dir/'agent-recognition/runs'/run_id
-                for name in ('workspace/outputs/assessment.json','workspace/assessment-contract.json',
-                             'control/assessment-receipt.json','control/final-assessment-preview.json',
-                             'control/assessment-previews','control/assessment-receipts',
-                             'control/resume-drafts/assessment.json'):
-                    remove(root/name)
-    if target['kind'] in {'task','slope','slope_batch','assessment','monitoring','inspection'}:
+    if target['kind'] in {'task','slope','slope_batch','monitoring','inspection'}:
         ids={t['id'] for t in slope_targets(target)}
-        # Assessment runs include SDK dependencies; inspect their small ownership
-        # manifests, never traverse those trees to search report text.
-        for file in (paths.output_dir/'hybrid-assessment/agent-runs').glob('*/result.json'):
-            value=read_json(file,{})
-            if target['kind']=='assessment' and value.get('case_id')==target['id']:
-                from ..core.task_state import alive
-                if value.get('status')=='running' and (not value.get('execution') or alive(value['execution'])):block('相关研判执行记录仍在运行，请先确认退出')
-                elif value.get('sdk_execution') and alive(value['sdk_execution']):block('相关研判子进程仍在运行')
-                else:remove(file.parent)
         if target['kind']=='monitoring':
             folder=paths.output_dir/'monitoring_experiments'
             for file in folder.rglob('*.json'):

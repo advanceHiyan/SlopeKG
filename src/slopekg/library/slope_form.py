@@ -238,8 +238,37 @@ def _families(db, paths, body, inputs):
 def _gap(b, fact, reason):
     raw = fact['raw']
     label = fact.get('field_label') or raw.get('field') or b['label']
+    if raw.get('status') in ('conflict','unclear','partial','inferred') and raw.get('uncertainty'):
+        reason += '。' + str(raw['uncertainty'])
     return {'label':str(label)+' · '+_show(raw.get('value',''),raw.get('unit','') or ''),
             'source':_cites(_excerpt(b,fact)), 'reason':reason}
+
+
+def _resolve_combination(db, slope_id, entry, raw, objects, members, resolutions):
+    """Resolve a source-local group before comparing cells across documents."""
+    from . import slope_subjects
+    scope = entry['fact_scope']
+    keys = scope.get('related_subjects')
+    if not keys:
+        return
+    paths, labels = [], []
+    for key in keys:
+        obj = objects.get(key)
+        if not obj or key not in members or key == raw['object']:
+            raise ValueError('组合成员必须是同一原件同一边坡下的其他局部对象')
+        chain = recognition_cells.owner_chain(
+            {'object':key, 'document_id':raw['document_id'], 'parent_object':obj.get('parent_object','')}, objects)
+        if len(chain) < 2:
+            raise ValueError('组合成员必须是局部对象')
+        target = slope_subjects.preview(db,slope_id,chain,members,resolutions)
+        paths.append(target['subject_path'])
+        labels.append(obj['name'])
+    ids = sorted(p[-1]['id'] for p in paths)
+    if len(set(ids)) != len(ids) or entry.get('subject_id') in ids:
+        raise ValueError('组合成员不能归到同一对象或事实主体')
+    recognition_cells.check_scope_quotes(scope, [r['quote'] for r in entry['source']['references']], labels)
+    scope['related_subjects'] = ids
+    entry['related_paths'] = paths
 
 
 def _read_family(db, families, specs, checks, group, resolutions, subjects, current):
@@ -314,6 +343,9 @@ def _read_family(db, families, specs, checks, group, resolutions, subjects, curr
                            'binding_id':binding['id'], 'snapshot_id':version['id'], 'fact_index':index}
                     entry.update(source=source,candidate_reference=ref)
                     entry.update(slope_subjects.preview(db,group['slope_id'],chain,members,resolutions))
+                    _resolve_combination(db,group['slope_id'],entry,raw,family['objects'],members,resolutions)
+                    for path in entry.get('related_paths',[]):
+                        offer_links({'subject_path':path},source)
                     offer_links(entry,source)
                     cells[attrs._record_key(entry)].append(entry)
                 except (ValueError,TypeError,KeyError) as exc:
@@ -338,7 +370,8 @@ def _row(group, key, old, incoming, spec):
     scope = example['fact_scope']
     when = scope['observation_time']
     roles = {'observed':'调查','computed':'计算','requirement':'要求','design':'设计','judgement':'判断'}
-    detail = [when.get('raw') or when.get('start'),roles.get(scope.get('role')),scope.get('mode'),scope.get('method'),
+    detail = [when.get('raw') or when.get('start'),roles.get(scope.get('role')),scope.get('calculation_unit'),
+              scope.get('mode'),scope.get('method'),
               scope.get('symbol'),scope.get('topic'),scope.get('parameter_kind'),scope.get('measure_kind')]
     rid = lib.digest([group['id'],key])
     row = {'id':rid, 'field_code':spec['code'], 'label':spec['label_path'],
@@ -350,6 +383,9 @@ def _row(group, key, old, incoming, spec):
            'state':'kept', 'reason':''}
     if example.get('subject_path'):
         row['subject_label'] = ' / '.join(part['label'] for part in example['subject_path'])
+    if incoming and incoming[0].get('related_paths'):
+        row['scope'] = ' · '.join(filter(None,[row['scope'], '组合：'+'、'.join(
+            path[-1]['label'] for path in incoming[0]['related_paths'])]))
     attached = set()
     if old:
         row['old'] = _show(old['raw_value'],old['unit'])
@@ -524,6 +560,7 @@ def _record(paths, actor, change, detail, inputs, existing, checks):
         record = attrs._build_record(paths,body,detail,inputs.compiled,existing,checks)
         record['candidate_reference'] = first['candidate_reference']
         extra = values[1:]
+    record['related_paths'] = [path for v in values for path in v.get('related_paths',())]
     record['supporting_paths'] = [v['subject_path'] for v in extra if v.get('subject_path')
                                   and v['subject_path'] != record.get('subject_path')]
     for v in extra:

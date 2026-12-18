@@ -8,7 +8,7 @@ let browser;
 before(async()=>{browser=await chromium.launch({headless:true,channel:process.platform==='win32'?'msedge':undefined});});
 after(async()=>{await browser?.close();});
 
-async function fixture(t,viewport) {
+async function fixture(t,viewport,{figures=[],review}={}) {
   const page=await browser.newPage({viewport});
   const errors=[],writes=[];
   page.on('pageerror',e=>errors.push(e.message));
@@ -17,7 +17,7 @@ async function fixture(t,viewport) {
   const identity={name:archive.name,revision:1,slope_id:'s1',attributes:{route_code:'G209',side:'右侧'},history:[]};
   const document={id:'d',name:'勘察报告.pdf',source_hash:'abc',slopes:[archive],route:'agent',run_id:'t',
     slope_groups:[{id:'g',label:'工点甲',slope_id:'s1',member_ids:['g']}],adopted_fields:1};
-  const sources=[{id:'g',snapshot:{id:'d',document:document.name,pdf_url:'/api/slope-library/source?source=abc',figures:[],
+  const sources=[{id:'g',snapshot:{id:'d',document:document.name,pdf_url:'/api/slope-library/source?source=abc',figures,
     object:{facts:[{raw:{field:'坡高',value:'最大约28',unit:'m'},evidence:[{physical_page:5,image_url:'/api/slope-library/page?source=abc&page=5'}]}]}}}];
   const row={field_code:'height',raw_value:'最大约28',unit:'m',record_id:'h1',revision:1,status:'adopted',
     source:{kind:'manual',basis:'调查记录'},changes:[]};
@@ -31,6 +31,7 @@ async function fixture(t,viewport) {
           contentType:filename.endsWith('js')?'text/javascript':filename.endsWith('css')?'text/css':'text/html; charset=utf-8'});
       } catch {return route.fulfill({status:404});}
     }
+    if(url.pathname==='/api/slope-library/form' && review) return route.fulfill({json:review});
     if(url.pathname==='/api/slope-library') {
       const json=query.get('slope_id')?{slope:archive,identity,sources}:query.get('snapshot_id')?{document,sources}:{slopes:[archive],snapshots:[document]};
       return route.fulfill({json});
@@ -51,6 +52,45 @@ async function fixture(t,viewport) {
   });
   return {page,writes};
 }
+
+test('figure catalog and review disclosure trees indent at each level and retain keyboard behavior',async t=>{
+  const review={version:'v1',documents:[{id:'d',name:'勘察报告.pdf'}],errors:[],groups:[{
+    id:'g',name:'工点甲',slope_id:'s1',slope_name:'工程边坡一',gaps:[],source_count:1,
+    subject_matches:[{id:'m1',name:'主控裂隙 L1',choices:[{id:'c',label:'后壁裂隙 L1'}]}],
+    rows:[{id:'r',field_code:'height',state:'new',label:'坡高',value:'28 m',description:'实测高度'}]
+  }]};
+  const figures=[{kind:'embedded_visual_unclassified',page:5,image_url:'/api/slope-library/page?source=abc&page=5'}];
+  const {page,writes}=await fixture(t,{width:1440,height:900},{figures,review});
+  page.setDefaultTimeout(5000);
+  await page.goto('http://slope.test/web/slope-library.html?snapshot_id=d');
+  const catalog=page.locator('[data-figure-catalog]>summary');
+  const other=page.locator('[data-embedded-figures]>summary');
+  const left=async loc=>(await loc.boundingBox()).x;
+  await catalog.press('Enter');
+  assert.ok(await left(other)>await left(catalog));
+  await other.press('Space');
+  assert.ok(await left(page.locator('[data-embedded-figures] a').first())>await left(other));
+  await catalog.press('Enter');
+  assert.equal(await other.isVisible(),false);
+  assert.equal(writes.length,0);
+
+  await page.goto('http://slope.test/web/slope-review.html?snapshot_id=d');
+  const top=page.locator('.group-body>summary'), mid=page.locator('.local-match>summary');
+  const leaf=page.locator('.local-match .resolve>summary');
+  await mid.press('Enter');
+  await leaf.press('Space');
+  const desktopStep=await left(mid)-await left(top);
+  for (const width of [1440,390,320]) {
+    await page.setViewportSize({width,height:860});
+    const indent=await left(mid)-await left(top);
+    assert.ok(indent>0 && (width>640 || indent<desktopStep));
+    assert.ok(await left(leaf)>await left(mid));
+    assert.ok(await left(page.locator('[data-local]'))>await left(leaf));
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+    assert.equal(await page.locator('.review-help summary').evaluate(el=>getComputedStyle(el,'::before').content),'none');
+  }
+  assert.deepEqual(writes.map(x=>x.operation),['preview']);
+});
 
 test('desktop archive opens a direct correction, preserves the typed value and exposes its log',async t=>{
   const {page,writes}=await fixture(t,{width:1440,height:960});

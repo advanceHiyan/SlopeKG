@@ -365,7 +365,7 @@ def ingest(paths, run, *, route=None, run_id=None, explicit=False):
         if (run.get('processing_status') != 'completed' or run.get('errors')
                 or not isinstance(run.get('attribute_contract'), dict) or not run['attribute_contract']):
             raise ValueError('智能识别未完整交付或缺少属性表，请回原任务查看')
-    if run.get('test_only') and not paths.assessment_test_only:
+    if run.get('test_only'):
         raise ValueError('隔离测试任务不能写入正式边坡资料库')
     if route == 'basic' and run.get('debug_archive_id'):
         raise ValueError('调试快照没有完整的基读原件与对象关联，不能使用当前任务结果代替')
@@ -577,7 +577,15 @@ def ingest_saved(paths, body):
         else:run, _ = _store(paths, route, run_id)
     if not run:
         raise ValueError('没有已保存的识别结果')
-    return ingest(paths, run, route=route, explicit=True)
+    receipt = ingest(paths, run, route=route, explicit=True)
+    if route == 'agent' and receipt.get('status') == 'stored':
+        from ..DSHscan.page_cache import release
+        try:
+            release(paths,run)
+        except (OSError,ValueError,KeyError,TypeError,RuntimeError) as exc:
+            # Archival already committed. Cleanup is not an intake failure.
+            receipt = {**receipt,'page_cache_warning':str(exc)}
+    return receipt
 
 
 def catalog(paths, *, snapshot='', run_id='', route=''):

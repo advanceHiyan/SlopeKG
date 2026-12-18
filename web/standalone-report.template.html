@@ -20,7 +20,7 @@
 
     <section id="view-graph" class="view"><div class="heading"><div><h1>关系图谱</h1><p>默认展示选中边坡的一跳关系；可切换全图。点击节点可查看属性、关系与证据。</p></div></div><div class="toolbar"><button id="neighborMode" class="btn">边坡邻域</button><button id="allMode" class="btn secondary">全图</button><input id="graphSearch" type="search" placeholder="检索节点后回车定位"/><button id="fitGraph" class="btn secondary">重绘</button></div><div class="graphlayout"><aside class="card side"><h2>边坡节点</h2><div id="graphSlopeList"></div></aside><div><div class="canvas"><svg id="kgSvg" viewBox="0 0 1200 730" aria-label="知识图谱"></svg></div><div id="legend" class="legend"></div></div><aside class="card detail" id="graphDetail"><div class="empty">点击图中节点查看详情。</div></aside></div></section>
 
-    <section id="view-quality" class="view"><div class="heading"><div><h1>数据质量与风险就绪度</h1><p>自动评测反映覆盖率、证据约束和结构完整性；真实语义准确率仍应通过独立抽样复核评估。</p></div></div><div id="qualityMetrics" class="grid metrics"></div><div class="grid qualitygrid"><article class="card"><h2>质量门禁</h2><div id="gates" class="list"></div></article><article class="card"><h2>仍缺失的风险输入</h2><div class="notice">当前图谱是历史资料基线。动态监测、近期降雨、现场巡检、养护记录、暴露对象和正式风险规则尚未全部接入，因此系统不会输出正式风险等级。</div><div id="blockingList" class="list" style="margin-top:12px"></div></article></div></section>
+    <section id="view-quality" class="view"><div class="heading"><div><h1>数据质量与资料完整度</h1><p>自动评测反映覆盖率、证据约束和结构完整性；真实语义准确率仍应通过独立抽样复核评估。</p></div></div><div id="qualityMetrics" class="grid metrics"></div><div class="grid qualitygrid"><article class="card"><h2>质量门禁</h2><div id="gates" class="list"></div></article><article class="card"><h2>仍缺失的资料</h2><div class="notice">下列缺项按历史图谱统计。这份离线报告仅展示资料与来源，不提供风险等级。</div><div id="blockingList" class="list" style="margin-top:12px"></div></article></div></section>
     <div class="footer">SlopeKG 单文件离线成果 · 数据生成时间以页面顶部为准</div>
   </main>
 
@@ -53,8 +53,8 @@
     document.getElementById("scopeList").innerHTML=[
       ["路线范围",nodes.filter(n=>n.type==="RouteSegment").map(n=>n.label).join("；")||"未知"],["资料文件",`${docs.length} 份：${docs.map(d=>d.props?.file||d.label).join("；")}`],["解析规模",`${state.parsed?.pages||0} 页，${state.parsed?.text_blocks||0} 个文字块，${state.parsed?.tables||0} 个表格`],["构建方式",G.meta?.generation_basis||"自动解析文档"]
     ].map(([a,b])=>`<div class="row"><small>${esc(a)}</small>${esc(b)}</div>`).join("");
-    const ready=D.completeness?.summary?.ready||0,notReady=D.completeness?.summary?.not_ready||slopes.length;
-    document.getElementById("boundary").innerHTML=`<div class="notice">现有成果适合用于资料检索、边坡档案汇总、关系追溯和风险研判前的数据准备。目前 ${notReady} 个边坡仍缺少动态或规则输入，正式风险等级保持阻断。</div><h3>风险就绪状态</h3><div class="row"><span class="badge ${ready?"ok":"no"}">就绪 ${ready}</span> <span class="badge wait">未就绪 ${notReady}</span></div>`;
+    const ready=D.completeness?.summary?.ready||0,notReady=D.completeness?.summary?.not_ready??slopes.length;
+    document.getElementById("boundary").innerHTML=`<div class="notice">本报告可用于查找资料、查看边坡档案和追溯来源。以下统计仅反映历史图谱的资料完整度。</div><h3>历史资料就绪状态</h3><div class="row"><span class="badge ${ready?"ok":"no"}">就绪 ${ready}</span> <span class="badge wait">未就绪 ${notReady}</span></div>`;
     document.getElementById("overviewSlopes").innerHTML=slopes.map(s=>`<tr data-open="${esc(s.id)}"><td><strong>${esc(s.label)}</strong></td><td>${esc(val(s.props?.side))}</td><td>${esc(val(s.props?.slope_length_m))} m</td><td>${relationCount(s.id,"HAS_SUSCEPTIBILITY_ASSESSMENT")}</td><td>${relationCount(s.id,"HAS_STABILITY_ANALYSIS")}</td><td>${pct(completeness(s.id))}</td></tr>`).join("");
     document.querySelectorAll("#overviewSlopes tr").forEach(tr=>tr.onclick=()=>{document.querySelector('[data-view="slopes"]').click();selectSlope(tr.dataset.open)});
 

@@ -25,7 +25,6 @@
     ['field.html', '查边坡'],
     ['pdf-ingestion.html', '识别任务'],
     ['slope-library.html', '边坡资料库'],
-    ['slope-assessment.html', '专业研判'],
     ['rules.html', '规则库'],
   ];
   const moreLinks = [
@@ -37,8 +36,8 @@
   const pageLabels = new Map([...links, ...moreLinks,
     ['slope-review.html', '核对入库'], ['overview.html', '项目总览'], ['settings.html', '设置'],
     ['basic-recognition.html', '基读'], ['knowledge-recognition.html', '知联'],
-    ['document-recognition.html', '整读'], ['visual-recognition.html', '视读'], ['assessment-debug.html', '评估调试'],
-    ['graph.html', '关系图谱'], ['slopes.html', '边坡档案'], ['risk.html', '风险研判'],
+    ['document-recognition.html', '整读'], ['visual-recognition.html', '视读'],
+    ['graph.html', '关系图谱'], ['slopes.html', '边坡档案'],
     ['assets.html', '资料资产'], ['formulas.html', '公式'], ['rule-sources.html', '规则来源'],
     ['inspection-history.html', '巡检记录'], ['monitoring.html', '监测'], ['monitoring-baseline.html', '监测基线'],
   ]);
@@ -80,7 +79,7 @@
   const chevron = '<svg class="app-chevron" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>';
   const currentLabel = pageLabels.get(page);
   header.innerHTML = `<div class="app-header-inner">
-    <a class="app-brand" href="./index.html">SlopeKG<small>边坡资料与风险分析</small></a>
+    <a class="app-brand" href="./index.html">SlopeKG<small>边坡资料与规则库</small></a>
     <button type="button" class="app-menu-toggle" aria-controls="appNav" aria-expanded="false"
       aria-label="导航${currentLabel ? '，当前' + currentLabel : ''}">${currentLabel || '导航'}${chevron}</button>
     <nav class="app-nav" id="appNav" aria-label="主导航">${links.map(link).join('')}

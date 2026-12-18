@@ -113,7 +113,7 @@ class RuleExtractionTests(unittest.TestCase):
 
     def test_rule_interfaces_are_marked_implemented(self) -> None:
         interfaces = {(row["method"], row["path"]): row["status"] for row in interface_payload()["interfaces"]}
-        self.assertEqual(interfaces[("GET", "/api/risk/rules")], "implemented")
+        self.assertEqual(interfaces[("GET", "/api/professional/rules")], "implemented")
         self.assertEqual(interfaces[("GET", "/api/rules/library")], "implemented")
 
     def test_threshold_table_rows_become_atomic_rules(self) -> None:

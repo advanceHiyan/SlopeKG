@@ -77,6 +77,38 @@ function enterField(ui) {
   ui.fill('observed_at','2026-11-20');ui.fill('original_description','原始现场记录：高度约十米');
 }
 
+test('计算单元与组合成员可选，孤立成员不提交，按正式对象标识保存',async t=>{
+  const subjects=[{id:'s-a',label:'L1'},{id:'s-b',label:'L2'}];
+  const ui=await setup(t,{subjects});
+  sharedEntry(ui);enterField(ui);
+  ui.fill('original_description','A-A 剖面 L1 和 L2 组合，坡高 10 m');
+  ui.fill('calculation_unit','A-A');
+  ui.click('[name=related_subjects][value=s-a]');
+  await ui.submit();
+  assert.equal(ui.state.requests.length,0);
+  assert.match(ui.host.querySelector('[data-form-error]').textContent,/至少需要两个/);
+  ui.click('[name=related_subjects][value=s-b]');
+  await ui.submit();
+  assert.equal(ui.state.requests[0].fact_scope.calculation_unit,'A-A');
+  assert.deepEqual(ui.state.requests[0].fact_scope.related_subjects,['s-a','s-b']);
+});
+
+test('修改已采用组合时保留来源、显示对象路径，可整组取消',async t=>{
+  const subjects=[{id:'s-a',label:'L1',display_path:'W1 / L1'},{id:'s-b',label:'L2',display_path:'W1 / L2'}];
+  const old=record({status:'adopted',source:pdfSource(),
+    fact_scope:{...factScope(),calculation_unit:'A-A',related_subjects:['s-a','s-b']}});
+  const ui=await setup(t,{subjects,records:[old],adopted_records:[old]});
+  assert.match(ui.host.querySelector('[data-record=r1]').textContent,/计算单元 A-A.*组合成员 W1 \/ L1、W1 \/ L2/);
+  ui.click('[data-edit-record=r1]');
+  assert.equal(ui.host.querySelector('[name=source_kind]').value,'document_excerpt');
+  assert.equal(ui.host.querySelectorAll('[name=related_subjects]:checked').length,2);
+  ui.click('[name=related_subjects][value=s-a]');ui.click('[name=related_subjects][value=s-b]');
+  ui.fill('calculation_unit','');ui.fill('actor','修订人');ui.fill('reason','纠正范围');
+  await ui.submit();
+  assert.equal('related_subjects' in ui.state.requests[0].fact_scope,false);
+  assert.equal('calculation_unit' in ui.state.requests[0].fact_scope,false);
+});
+
 test('按部位、工况、值和简写查找，可切到全部字段找未填写项，清空恢复原表',async t=>{
   const rows=[record({raw_value:'约30-40',normalized_value:{range:[30,40],about:true,unit:'m'},
     fact_scope:{subject:{part_raw:'坡面P'},scenario:{status:'not_applicable'}}}),
@@ -314,10 +346,10 @@ test('attachment references only select existing archived figures and never offe
 
 test('an adopted reference is labelled as a registration rather than engineering evidence',async t=>{
   const row=record({status:'adopted',field_code:'external_links',collection_kind:'external_reference',
-    raw_value:['https://example.test/monitoring'],assessment_eligible:false,
+    raw_value:['https://example.test/monitoring'],
     source:{kind:'reference_registration',registrant:'登记人',registered_at:'2026-12-03',basis:'已有监测平台网址',recorded_by:'录入乙'}});
   const ui=await setup(t,{records:[row],adopted_records:[row],summary:{records:1,pending:0,adopted:1,adopted_attributes:0,adopted_references:1,blocked:0}});
-  assert.match(ui.host.textContent,/资料引用，不进入工程研判/);assert.match(ui.host.textContent,/人工引用登记/);
+  assert.match(ui.host.textContent,/仅作资料引用/);assert.match(ui.host.textContent,/人工引用登记/);
   assert.doesNotMatch(ui.host.textContent,/观察人：登记人/);
 });
 
@@ -394,9 +426,11 @@ test('same source name in separate segments shows current ownership on values, m
   const ui=await setup(t,{subjects,adopted_records},{fields});
   ui.click('[data-view-mode=all]');
   const owners=[...ui.host.querySelectorAll('.attribute-object')].map(el=>el.textContent);
-  assert.deepEqual(owners,['北段 / W1','南段 / W2 · 原记录 W1','北段 / W1','南段 / W2 · 原记录 W1']);
+  assert.deepEqual(owners,['北段 / W1','南段 / W2','北段 / W1','南段 / W2']);
+  assert.match(ui.host.querySelector('[data-record="r1"] .attr-evidence').textContent,/原记录 W1/);
   ui.click('[data-edit-record="r1"]');
-  assert.match(ui.host.querySelector('[data-attribute-form] h4').textContent,/南段 \/ W2 · 原记录 W1/);
+  assert.match(ui.host.querySelector('[data-attribute-form] h4').textContent,/南段 \/ W2/);
+  assert.equal(ui.host.querySelector('[name=item_key]').value,'W1');
   ui.fill('actor','甲');ui.fill('reason','核对资料');await ui.submit();
   assert.equal(ui.state.requests[0].subject_id,'b');
   assert.equal(ui.state.requests[0].item_key,'W1');
@@ -568,4 +602,53 @@ test('initial archive read failure offers a retry with no write',async t=>{
   ui.click('[data-reload-attributes]');
   await until(()=>ui.host.querySelector('[data-fill-field]'));
   assert.equal(ui.state.requests.length,0);
+});
+
+test('hover opens help without focus and Escape dismisses it from anywhere',async t=>{
+  const {w,host}=await setup(t);
+  const button=host.querySelector('[data-show-help]');
+  const hover=new w.Event('pointerover',{bubbles:true});
+  Object.assign(hover,{pointerType:'mouse'});
+  button.dispatchEvent(hover);
+  assert.equal(button.getAttribute('aria-expanded'),'true');
+  w.document.body.dispatchEvent(new w.KeyboardEvent('keydown',{bubbles:true,key:'Escape'}));
+  assert.equal(button.getAttribute('aria-expanded'),'false');
+  button.click();
+  button.click();
+  assert.equal(button.getAttribute('aria-expanded'),'false');
+});
+
+test('keep source terms and precision without guessing between different spellings',async t=>{
+  const {w}=await setup(t);
+  const {cellWording,compactScope}=w.SlopeKGApi;
+  assert.equal(cellWording(1.3,'现状工况',[{quote:'现在工况'},{quote:'1.30'}]),
+    '原词 现在工况　规范工况 现状工况 · 原数 1.30　规范值 1.3');
+  assert.equal(cellWording(1.3,'',[{quote:'1.30 与 1.300'}]),'');
+  assert.equal(cellWording(1.3,'',[{quote:'-1.30'}]),'');
+  assert.equal(compactScope(['甲 / A-A′剖面','A-A’剖面|天然工况|天然工况','计算单元 A-A′剖面']),'甲 / A-A′剖面 · 天然工况');
+});
+
+test('mode and condition in a composite item key are shown once with the original kept in evidence',async t=>{
+  const adopted_records=[record({status:'adopted',item_key:'滑移式-现在工况',raw_value:1.3,
+    fact_scope:{...factScope(''),mode:'滑移式',scenario:{raw:'现在工况',status:'known'}},
+    source:{...pdfSource(),references:[{physical_page:1,quote:'现在工况'},{physical_page:1,quote:'1.30'}]}})];
+  const {host}=await setup(t,{adopted_records});
+  const row=host.querySelector('[data-record=r1]');
+  assert.equal(row.querySelector('.attribute-object').textContent,'滑移式');
+  assert.equal(row.querySelector('.attr-condition').textContent,'现在工况');
+  assert.match(row.querySelector('.attr-evidence').textContent,/原记录 滑移式-现在工况.*原数 1.30/);
+});
+
+test('an assigned subject whose official name contains the condition retains the full name just once',async t=>{
+  const key='滑移式-现在工况';
+  const subjects=[{id:'m',label:key,display_path:'东段 / '+key}];
+  const adopted_records=[record({status:'adopted',subject_id:'m',item_key:key,
+    fact_scope:{...factScope('A-A′剖面'),mode:'滑移式',scenario:{raw:'现在工况',status:'known'}}})];
+  const {host}=await setup(t,{subjects,adopted_records});
+  const row=host.querySelector('[data-record=r1]');
+  assert.equal(row.querySelector('.attribute-object').textContent,'东段 / '+key);
+  row.querySelector('.attr-evidence').remove();
+  assert.equal(row.textContent.match(/现在工况/g).length,1);
+  assert.equal(row.textContent.match(/滑移式/g).length,1);
+  assert.match(row.textContent,/A-A′剖面/);
 });

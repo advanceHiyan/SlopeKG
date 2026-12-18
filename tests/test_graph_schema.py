@@ -3,7 +3,7 @@ from __future__ import annotations
 import unittest
 
 from slopekg.graph.graph_builder import matching_stability_evidence, stability_scenario_key
-from slopekg.graph.schema import attribute_dictionary_payload, interface_payload, schema_payload
+from slopekg.graph.schema import attribute_dictionary_payload, build_completeness, interface_payload, schema_payload
 
 
 class GraphSchemaTests(unittest.TestCase):
@@ -25,9 +25,23 @@ class GraphSchemaTests(unittest.TestCase):
         reserved = [row for row in payload["interfaces"] if row["status"] != "implemented"]
         self.assertTrue(any(row["path"] == "/api/monitoring/observations" for row in reserved))
         implemented = [row for row in payload["interfaces"] if row["status"] == "implemented"]
-        self.assertTrue(any(row["path"] == "/api/risk/assess" for row in implemented))
-        self.assertTrue(any(row["path"] == "/api/risk/screening" for row in implemented))
         self.assertTrue(any(row["path"] == "/api/multimodal/assets" for row in implemented))
+
+        paths = {row["path"] for row in implemented}
+        self.assertFalse(any(path.startswith("/api/risk/") for path in paths))
+        self.assertNotIn("/api/export/risk-standalone", paths)
+        self.assertTrue({"/api/professional/" + name for name in ("field", "slopes", "rules", "trial")} <= paths)
+
+    def test_completeness_counts_dossier_fields_only(self):
+        from tests.support import sample_graph
+        graph = sample_graph()
+        graph["nodes"][0]["props"]["slope_height_m"] = 24
+        report, = build_completeness(graph)["reports"]
+        codes = {r["code"] for r in report["fields"]}
+        self.assertIn("slope_height_m", codes)
+        self.assertNotIn("slope_height_m", report["blocking_items"])
+        self.assertNotIn("risk_rules", codes)
+        self.assertIn("stability", report["blocking_items"])
 
     def test_schema_exposes_missing_semantics(self) -> None:
         payload = schema_payload()

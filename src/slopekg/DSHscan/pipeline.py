@@ -82,6 +82,17 @@ def _check_cell(f, spec, objects, evidence, auxiliary):
     for key in form_audit.CELL_KEYS:
         if not isinstance(f.get(key),str):
             raise ValueError(key+' 必须为字符串')
+    quotes = [r['quote'] for r in evidence]
+    form_audit.check_calculation_scope(f, objects, quotes)
+    # The same evidence must support the optional axes on notes and on cells.
+    if (f['attribute_mapping_status']=='mapped' and f['status']=='ok'
+            or f.get('calculation_unit') or f.get('related_subjects')):
+        for e in evidence:
+            page = e['physical_page']
+            text = auxiliary(f['document_id'],page)
+            if text and len(text.text)>=20 and not text.matches(e['quote']):
+                raise ValueError(f'第{page}页引文未在原页文字定位，quote 只放逐字原文，表名、行列说明放 locator，'
+                                 '分散的表格单元格可用多段 evidence，转写确有差异时保留原值和不确定原因')
     status = f['attribute_mapping_status']
     if status == 'source':
         return
@@ -96,16 +107,10 @@ def _check_cell(f, spec, objects, evidence, auxiliary):
     if f['status'] != 'ok':
         return  # An actual uncertainty remains explicit and cannot be offered for adoption.
     check_owner(spec,source['type'],f['scope_kind'],f['scope'])
-    value = cell(f,spec,slope_id=obj['id'],kind=source.get('type'),quotes=[r['quote'] for r in evidence])
+    value = cell(f,spec,slope_id=obj['id'],kind=source.get('type'),quotes=quotes)
     scenario = value['fact_scope']['scenario']
     if scenario['status'] == 'known' and f.get('scenario') and not scenario['code']:
         f['original_scenario'], f['scenario'] = f['scenario'], ''
-    for e in evidence:
-        page = e['physical_page']
-        text = auxiliary(f['document_id'],page)
-        if text and len(text.text)>=20 and not text.matches(e['quote']):
-            raise ValueError(f'第{page}页引文未在原页文字定位，quote 只放逐字原文，表名、行列说明放 locator，'
-                             '分散的表格单元格可用多段 evidence，转写确有差异时保留原值和不确定原因')
 
 
 def validate_outputs(workspace, manifest, tool_calls=()):
@@ -255,7 +260,6 @@ def validate_outputs(workspace, manifest, tool_calls=()):
             except ValueError as exc:
                 issue(str(exc)+': '+obj['id'], 'objects.json', code='object_source', row=obj)
         obj['validation_status'] = 'quarantined' if obj['validation_errors'] else 'valid'
-    supported = set()
     for f in facts:
         def fact_issue(message, code='invalid_fact'):
             issue(message, 'facts.jsonl', code=code, row=f, line=f['source_line'])
@@ -291,8 +295,6 @@ def validate_outputs(workspace, manifest, tool_calls=()):
             fact_issue('Invalid evidence: '+str(f.get('id')), 'invalid_evidence')
         elif any(e.get('document_id', f['document_id']) != f['document_id'] for e in evidence):
             fact_issue('Fact/evidence document mismatch: '+str(f.get('id')), 'fact_evidence_document_mismatch')
-        else:
-            supported.update((f['document_id'], e['physical_page']) for e in evidence)
         if 'status' in f and f['status'] not in shape['statuses']:
             fact_issue('Unknown model status: '+str(f.get('id'))+'，限 '+ '/'.join(shape['statuses']))
         if 'role' in f and f['role'] not in shape['roles']:
@@ -357,11 +359,14 @@ def validate_outputs(workspace, manifest, tool_calls=()):
                 except (ValueError, KeyError, TypeError) as exc:
                     issue('Invalid figure archive: '+str(exc), 'figures.json', item_index=index)
     if manifest.get('attribute_contract'):
+        supported = {(f['document_id'], ref['physical_page']) for f in facts if not f['validation_errors']
+                     for ref in form_audit.evidence(f)}
         supported.update((figure['document_id'], figure['page']) for figure in figures)
         for page in valid_pages:
             key = page['document_id'], page['physical_page']
+            reason = page.get('no_facts_reason')
             if (key in expected and key not in supported and page.get('status') == 'complete'
-                    and not str(page.get('no_facts_reason') or '').strip()):
+                    and not (isinstance(reason,str) and reason.strip())):
                 issue(f'{key} 声明完成却没有有效事实或图件。请核对漏项，确无可提内容的页说明 no_facts_reason',
                       'coverage.json', code='unexplained_page')
     checked = {'errors': errors, 'facts': facts, 'objects': objects, 'coverage': coverage, 'figures': figures,
@@ -420,6 +425,7 @@ class AgentPipeline:
                 manifest['documents'].append(safe)
         else:
             import fitz
+            from .page_cache import page_bytes
             sources = [Path(item).resolve(strict=True) for item in input_pdfs]
             selections = None
             if page_selections is not None:
@@ -452,9 +458,8 @@ class AgentPipeline:
                             continue
                         self.progress('agent_prepare', f'正在准备 {source.name} · 第 {page_index}/{len(pages)} 页')
                         page=pdf[number-1]
-                        scale=self.settings.page_edge/max(page.rect.width,page.rect.height)
                         image=folder/f'p{number}.png';text=folder/f'p{number}.txt'
-                        page.get_pixmap(matrix=fitz.Matrix(scale,scale),alpha=False).save(image)
+                        image.write_bytes(page_bytes(page,self.settings.page_edge))
                         text.write_text(page.get_text('text'),encoding='utf-8')
                         for p,kind in [(image,'source_page_image'),(text,'native_text_auxiliary_not_ground_truth')]:
                             doc['files'].append({'path':p.relative_to(workspace).as_posix(),'physical_page':number,
@@ -535,8 +540,6 @@ class AgentPipeline:
                 except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
                     result['errors'].append('阶段核验失败，保留草稿供复查：' + type(exc).__name__)
             facts = checked['facts']
-            mapped = [f for f in checked['usable_facts'] if f.get('attribute_mapping_status')=='mapped'
-                      and f['status']=='ok']
             document_ids = {d['id'] for d in result['documents']}
             for doc in result['documents']:
                 doc['facts'] = [f for f in facts if f.get('document_id') == doc['id']]
@@ -550,12 +553,7 @@ class AgentPipeline:
             result['validation_diagnostics'] = checked['diagnostics']
             result['site_review'] = checked['site_review']
             result['coverage'] = include_sheets(checked['coverage'], result['documents'])
-            result['summary'].update(facts=len(facts), objects=len(checked['objects']),
-                filled=len(mapped), source_notes=sum(f.get('field_code')=='@source' and not f.get('covered_by') for f in facts),
-                design_notes=sum(f.get('field_code')=='design_note' for f in mapped),
-                already_filled=sum(bool(f.get('covered_by')) for f in facts),
-                field_gaps=sum(f.get('field_code')=='@gap' for f in facts),
-                valid_facts=len(checked['usable_facts']), quarantined_facts=len(facts)-len(checked['usable_facts']),
+            result['summary'].update(form_audit.delivery_counts(facts), objects=len(checked['objects']),
                 actual_image_pages=checked.get('actual_image_pages', 0), actual_ocr_pages=checked.get('actual_ocr_pages',0),
                 inherited_pages=checked.get('inherited_pages',0))
             result['workflow'] = manifest.get('workflow')
@@ -636,6 +634,7 @@ class AgentPipeline:
                                'facts':0,'objects':0,'calls':0,'filled':0,'source_notes':0,'field_gaps':0}
             source_root = Path(__file__).resolve().parents[3]
             dump(control/'protocol.json',{'version':VERSION,'system_prompt':system_prompt,'task_prompt':task_prompt,
+                'page_cache':'archived-pdf-v1' if input_pdfs and not (prepare_only or preflight_only) else 'retain',
                 'checkpoint_contract':checkpoint_contract,
                 'inherited_sha256':checkpoints.digest(inherited) if inherited else None,
                 'delivery_repair_prompt':DELIVERY_REPAIR,
@@ -647,8 +646,7 @@ class AgentPipeline:
                      *sorted((source_root/'src/slopekg/models').glob('*.py')),
                      *sorted((source_root/'src/slopekg/recognition').glob('sheet_archive.py')),
                      *[source_root/'src/slopekg/library'/f for f in
-                       ('attribute_contract.py','quantities.py','recognition_cells.py','source_groups.py','slope_identity.py')],
-                     source_root/'src/slopekg/assessment/evidence_contract.py',
+                       ('attribute_contract.py','fact_scope.py','quantities.py','recognition_cells.py','source_groups.py','slope_identity.py')],
                      *sorted((source_root/'scripts/agent_sdk').glob('*.mjs')),
                      *sorted((source_root/'scripts/agent_sdk').glob('*.py'))]}})
             for relative in load(control/'protocol.json')['code_sha256']:

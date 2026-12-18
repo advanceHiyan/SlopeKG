@@ -42,7 +42,6 @@ NODE_TYPES: dict[str, dict[str, Any]] = {
     "Formula": {"label_zh": "计算公式", "category": "rule"},
     "ThresholdTable": {"label_zh": "阈值表", "category": "rule"},
     "RiskRule": {"label_zh": "风险规则", "category": "rule"},
-    "RiskAssessment": {"label_zh": "风险评估", "category": "assessment"},
     "ExposureObject": {"label_zh": "暴露对象", "category": "risk"},
     "VisualAsset": {"label_zh": "视觉资产", "category": "multimodal"},
     "AcquisitionEvent": {"label_zh": "采集事件", "category": "multimodal"},
@@ -148,7 +147,6 @@ DOMAIN_CHECKS: list[dict[str, Any]] = [
     {"code": "monitoring", "label_zh": "监测数据", "domain": "monitoring", "relation": "HAS_MONITORING_PROGRAM", "requirement": "recommended", "interface": "/api/monitoring/observations"},
     {"code": "stability", "label_zh": "稳定性分析", "domain": "analysis", "relation": "HAS_STABILITY_ANALYSIS", "requirement": "risk_required"},
     {"code": "exposure", "label_zh": "暴露对象与后果", "domain": "risk", "relation": "THREATENS", "requirement": "risk_required", "interface": "/api/exposure"},
-    {"code": "risk_rules", "label_zh": "已发布风险规则", "domain": "risk", "global": True, "requirement": "risk_required", "interface": "/api/risk/rules"},
 ]
 
 
@@ -162,8 +160,7 @@ INTERFACES: list[dict[str, Any]] = [
     {"path": "/api/recognition/documents", "method": "GET", "status": "implemented", "domain": "ingestion", "description": "递归列出可选PDF及相对路径，不自动发送"},
     {"path": "/api/pipeline/jobs/{job_id}", "method": "GET", "status": "implemented", "domain": "ingestion", "description": "查询后台任务真实阶段、进度、结果和错误"},
     {"path": "/api/pipeline/jobs/latest", "method": "GET", "status": "implemented", "domain": "ingestion", "description": "恢复当前服务进程中的最近一次解析任务"},
-    {"path": "/api/export/standalone", "method": "POST", "status": "implemented", "domain": "export", "description": "按自定义文件名导出单文件离线HTML，可选择基础、深度或当前图谱"},
-    {"path": "/api/export/risk-standalone", "method": "POST", "status": "implemented", "domain": "export", "description": "按自定义文件名导出含筛查结果、证据和交互功能的单文件风险研判HTML"},
+    {"path": "/api/export/standalone", "method": "POST", "status": "implemented", "domain": "export", "description": "按自定义文件名导出单文件离线HTML，可选择基础或当前图谱"},
     {"path": "/api/slopes", "method": "GET", "status": "implemented", "domain": "slope", "description": "边坡列表及当前基础档案"},
     {"path": "/api/slopes/{slope_id}", "method": "GET", "status": "implemented", "domain": "slope", "description": "单边坡、邻接节点、关系和证据"},
     {"path": "/api/slope-library", "method": "GET/POST", "status": "implemented", "domain": "slope", "description": "保存识别资料、查询原件和档案"},
@@ -173,8 +170,12 @@ INTERFACES: list[dict[str, Any]] = [
     {"path": "/api/slope-library/attributes", "method": "GET/POST", "status": "implemented", "domain": "slope", "description": "查询属性和来源，确认保存单项属性或处理现场上报，保留当前采用值和修改记录"},
     {"path": "/api/slope-library/field-notes", "method": "GET/POST", "status": "implemented", "domain": "slope", "description": "查询和提交现场上报，处理结果可在边坡档案中查看"},
     {"path": "/api/manual/schema", "method": "GET", "status": "implemented", "domain": "rules", "description": "人工规则字段、运算符与复核优先级"},
-    {"path": "/api/manual/rules", "method": "POST", "status": "implemented", "domain": "rules", "description": "新增或修改人工规则；白名单内结构化规则可影响P1-P4排序"},
+    {"path": "/api/manual/rules", "method": "POST", "status": "implemented", "domain": "rules", "description": "新增或修改人工规则记录"},
     {"path": "/api/manual/rules/{rule_id}", "method": "DELETE", "status": "implemented", "domain": "rules", "description": "删除人工规则，不允许删除PDF自动提取规则"},
+    {"path": "/api/professional/rules", "method": "GET", "status": "implemented", "domain": "rules", "description": "查阅规则条文、评分表和试算方法"},
+    {"path": "/api/professional/trial", "method": "POST", "status": "implemented", "domain": "rules", "description": "根据本次提交的参数进行手工试算"},
+    {"path": "/api/professional/slopes", "method": "GET", "status": "implemented", "domain": "slope", "description": "查询已建档的边坡"},
+    {"path": "/api/professional/field", "method": "GET", "status": "implemented", "domain": "slope", "description": "查询边坡已采用的原文摘录及现场照片线索"},
     {"path": "/api/schema", "method": "GET", "status": "implemented", "domain": "schema", "description": "节点、关系和边坡字段 Schema"},
     {"path": "/api/attribute-dictionary", "method": "GET", "status": "implemented", "domain": "schema", "description": "边坡填表字段、说明及约束"},
     {"path": "/api/interfaces", "method": "GET", "status": "implemented", "domain": "schema", "description": "接口状态注册表"},
@@ -182,21 +183,16 @@ INTERFACES: list[dict[str, Any]] = [
     {"path": "/api/extracted/slopes", "method": "GET", "status": "implemented", "domain": "extraction", "description": "从PDF原生版面自动抽取的候选边坡数据"},
     {"path": "/api/assertions", "method": "GET", "status": "implemented", "domain": "evidence", "description": "带证据和置信度的候选属性断言"},
     {"path": "/api/completeness", "method": "GET", "status": "implemented", "domain": "quality", "description": "全部边坡的数据完整性报告"},
-    {"path": "/api/completeness/{slope_id}", "method": "GET", "status": "implemented", "domain": "quality", "description": "单边坡缺失项和风险就绪度"},
+    {"path": "/api/completeness/{slope_id}", "method": "GET", "status": "implemented", "domain": "quality", "description": "单边坡资料完整度和缺失项"},
     {"path": "/api/monitoring/observations", "method": "GET", "status": "reserved_not_connected", "domain": "monitoring", "description": "位移、裂缝、地下水、孔压等监测数据"},
     {"path": "/api/environment/latest", "method": "GET", "status": "reserved_not_connected", "domain": "environment", "description": "近期降雨、气温、冻融和地下水"},
     {"path": "/api/maintenance/events", "method": "GET", "status": "reserved_not_connected", "domain": "maintenance", "description": "养护、维修、清危和加固历史"},
     {"path": "/api/inspections", "method": "GET", "status": "reserved_not_connected", "domain": "inspection", "description": "裂缝、滑塌、渗水和设施状态巡检"},
     {"path": "/api/exposure", "method": "GET", "status": "reserved_not_connected", "domain": "risk", "description": "交通量、人员和重要设施等暴露数据"},
-    {"path": "/api/risk/rules", "method": "GET", "status": "implemented", "domain": "risk", "description": "候选及已审核风险规则、来源证据和版本；仅approved规则可执行"},
     {"path": "/api/rules/library", "method": "GET", "status": "implemented", "domain": "rules", "description": "规范、条文、公式、阈值表和候选规则完整知识库"},
     {"path": "/api/rules/documents", "method": "GET", "status": "implemented", "domain": "rules", "description": "规则原始资料目录、解析质量和覆盖页"},
     {"path": "/api/rules/formulas", "method": "GET", "status": "implemented", "domain": "rules", "description": "公式候选、变量、单位、适用条件和PDF证据"},
     {"path": "/api/rules/jobs", "method": "POST", "status": "implemented", "domain": "rules", "description": "后台启动规则、公式和阈值提取任务"},
-    {"path": "/api/risk/screening", "method": "GET", "status": "implemented", "domain": "risk", "description": "根据现有资料生成宏观人工复核优先级，不等同于正式风险等级"},
-    {"path": "/api/risk/evaluation", "method": "GET", "status": "implemented", "domain": "risk", "description": "使用独立专家金标准评测P1-P4一致性、重点对象召回率和严重漏判；无标签时明确返回不可评测"},
-    {"path": "/api/risk/readiness", "method": "GET", "status": "implemented", "domain": "risk", "description": "风险研判前的数据就绪检查"},
-    {"path": "/api/risk/assess", "method": "POST", "status": "implemented", "domain": "risk", "description": "运行单边坡宏观筛查；正式风险等级仍因规则和动态数据未批准而保持空值"},
     {"path": "/api/multimodal/schema", "method": "GET", "status": "implemented", "domain": "multimodal", "description": "多模态资产、采集、处理、质检和溯源数据契约"},
     {"path": "/api/multimodal/assets", "method": "GET", "status": "implemented", "domain": "multimodal", "description": "STAC式多模态资产目录；未生成时明确返回not_generated"},
     {"path": "/api/multimodal/quality", "method": "GET", "status": "implemented", "domain": "multimodal", "description": "资产元数据完整性和缺失字段质量报告"},
@@ -262,31 +258,28 @@ def build_completeness(graph: dict[str, Any]) -> dict[str, Any]:
                     value = {code: props.get(code) for code in spec["alternative_fields"]}
             fields.append({**spec, "status": "available" if available else "missing", "value": value})
         for spec in DOMAIN_CHECKS:
-            if spec.get("global"):
+            direct_codes = {
+                "stability": ("stability_factor", "stability_status"),
+                "exposure": ("consequence_level", "exposure"),
+            }.get(spec["code"], (spec["code"],))
+            direct_available = any(props.get(code) not in (None, "", [], {}, "未核查") for code in direct_codes)
+            available = direct_available or spec["relation"] in outgoing.get(slope["id"], set())
+            if available and not direct_available and spec["code"] == "deformation_observation":
+                target_nodes = [
+                    node_by_id.get(target_id, {})
+                    for target_id in outgoing_targets.get((slope["id"], spec["relation"]), [])
+                ]
+                available = any(
+                    node.get("props", {}).get("current_status_known") is True
+                    or node.get("props", {}).get("temporal_scope") in {"current", "recent_inspection", "real_time_monitoring"}
+                    for node in target_nodes
+                )
+            if available:
+                status = "available"
+            elif spec.get("interface"):
                 status = "interface_reserved"
             else:
-                direct_codes = {
-                    "stability": ("stability_factor", "stability_status"),
-                    "exposure": ("consequence_level", "exposure"),
-                }.get(spec["code"], (spec["code"],))
-                direct_available = any(props.get(code) not in (None, "", [], {}, "未核查") for code in direct_codes)
-                available = direct_available or spec["relation"] in outgoing.get(slope["id"], set())
-                if available and not direct_available and spec["code"] == "deformation_observation":
-                    target_nodes = [
-                        node_by_id.get(target_id, {})
-                        for target_id in outgoing_targets.get((slope["id"], spec["relation"]), [])
-                    ]
-                    available = any(
-                        node.get("props", {}).get("current_status_known") is True
-                        or node.get("props", {}).get("temporal_scope") in {"current", "recent_inspection", "real_time_monitoring"}
-                        for node in target_nodes
-                    )
-                if available:
-                    status = "available"
-                elif spec.get("interface"):
-                    status = "interface_reserved"
-                else:
-                    status = "missing"
+                status = "missing"
             fields.append({**spec, "status": status, "value": None})
 
         risk_fields = [row for row in fields if row.get("requirement") in {"risk_required", "scenario_required"}]
@@ -300,7 +293,6 @@ def build_completeness(graph: dict[str, Any]) -> dict[str, Any]:
                 "review_status": props.get("review_status", "pending"),
                 "entity_resolution_status": props.get("entity_resolution_status", "provisional"),
                 "risk_data_completeness": completeness,
-                "risk_readiness": "not_ready" if blocking else "ready_for_rule_engine",
                 "blocking_count": len(blocking),
                 "blocking_items": [row["code"] for row in blocking],
                 "fields": fields,
@@ -313,8 +305,8 @@ def build_completeness(graph: dict[str, Any]) -> dict[str, Any]:
         "summary": {
             "slopes": len(reports),
             "average_risk_data_completeness": average,
-            "ready": sum(1 for row in reports if row["risk_readiness"] != "not_ready"),
-            "not_ready": sum(1 for row in reports if row["risk_readiness"] == "not_ready"),
+            "ready": sum(1 for row in reports if not row["blocking_count"]),
+            "not_ready": sum(1 for row in reports if row["blocking_count"]),
         },
         "reports": reports,
     }

@@ -10,6 +10,7 @@ import re
 import unicodedata
 
 from ..library import attribute_contract as fields
+from ..library.fact_scope import normalize_fact_scope
 from ..library.source_groups import slope_kind
 
 
@@ -19,6 +20,7 @@ FACT_KEYS = ('id', 'document_id', 'object', 'parent_object', 'field', 'value', '
 CELL_KEYS = ('field_code', 'item_key', 'scope', 'scope_kind', 'time', 'stage', 'scenario')
 DELIVERY_SHAPE = {
     'facts': FACT_KEYS + CELL_KEYS,
+    'optional_facts': ('mode', 'calculation_unit', 'related_subjects', 'parameter_kind'),
     'forbidden_facts': ('fact_id', 'entity_id', 'object_id', 'subject', 'parent_subject', 'attribute_code',
                         'attribute_mapping_status', 'classification_candidates'),
     'objects': ('id', 'document_id', 'name', 'type', 'source'),
@@ -40,11 +42,49 @@ def _origin(row):
     # Do not suppress a second parameter with the same numeric value. Even a
     # different table cell or an unproven subject stays independently visible.
     keys = ('document_id', 'object', 'item_key', 'scope', 'scope_kind', 'stage',
-            'condition', 'scenario', 'time', 'role', 'method', 'mode', 'symbol', 'topic',
+            'condition', 'scenario', 'time', 'role', 'method', 'mode', 'calculation_unit', 'symbol', 'topic',
             'parameter_kind', 'measure_kind', 'measurement', 'field', 'unit', 'value')
-    axes = json.dumps([row.get(k, '') for k in keys], ensure_ascii=False, sort_keys=True)
+    values = [row.get(k, '') for k in keys]
+    values.append(sorted(row.get('related_subjects', [])))
+    axes = json.dumps(values, ensure_ascii=False, sort_keys=True)
     return axes, tuple(sorted((e['physical_page'], _text(e['quote']), _text(e['locator']))
                               for e in evidence(row)))
+
+
+def check_calculation_scope(row, objects, quotes):
+    """Validate the source IDs before any conversion to dossier subject IDs."""
+    from ..library.recognition_cells import check_scope_quotes, owner_chain
+
+    stability = row.get('field_code') in ('stability.factor', 'stability.conclusion', 'stability.requirement')
+    if stability and row['status'] == 'ok' and row['scope_kind'] == 'whole':
+        text = '\n'.join(_text(q) for q in quotes)
+        if (re.search(r'(?:单个|单一|单体|单块)(?:危岩|岩块|块体|滑块|危石)', text)
+                and not re.search(r'整坡|全坡|边坡整体|整体边坡|坡体整体|整段边坡', text)):
+            raise ValueError('引文仅说明单体计算，不能填为整坡。请挂到原文所指局部对象，整坡结果另引依据')
+    supplied = {k: row[k] for k in DELIVERY_SHAPE['optional_facts'] if k in row}
+    if not supplied:
+        return
+    unit = supplied.get('calculation_unit', '')
+    if not isinstance(unit, str):
+        raise ValueError('calculation_unit 须为原文中的简短文字，无依据时省略')
+    if '\n' in unit or '\r' in unit:
+        raise ValueError('计算单元须为单行原文')
+    scope = normalize_fact_scope(supplied, object_id=row['object'])
+    labels = []
+    if members := scope.get('related_subjects'):
+        slope = owner_chain(row, objects)[0]['id']
+        for key in members:
+            obj = objects.get(key)
+            if not obj or key == row['object'] or key not in row['related_subjects']:
+                raise ValueError(f'组合成员 {key} 必须引用本件其他局部对象的原始 id')
+            path = owner_chain({'object': key, 'document_id': row['document_id'],
+                                'parent_object': obj.get('parent_object', '')}, objects)
+            if len(path) < 2 or path[0]['id'] != slope:
+                raise ValueError(f'组合成员 {key} 须与事实属于同一边坡，不能引用整坡或其他工点')
+            labels.append(obj['name'])
+    # Check the cited IDs and anchors. The meaning of the relation belongs
+    # to the source review, not a keyword test on the wording of the excerpt.
+    check_scope_quotes(scope, quotes, labels)
 
 
 def dictionary_read(workspace, calls):
@@ -107,12 +147,40 @@ def _missed_field(row, labels, specs):
     return code
 
 
+def delivery_counts(facts):
+    """One disposition per original row. Validity and design totals are subtotals."""
+    counts = dict.fromkeys(('filled','source_notes','field_gaps','already_filled',
+                            'field_conflicts','quarantined_facts','design_notes'), 0)
+    unresolved = Counter()
+    for row in facts:
+        if row.get('validation_status') == 'quarantined' or row.get('validation_errors'):
+            counts['quarantined_facts'] += 1
+        elif row.get('covered_by'):
+            counts['already_filled'] += 1
+        elif row.get('field_code') == fields.SOURCE_ONLY:
+            counts['source_notes'] += 1
+        elif row.get('field_code') == fields.FORM_GAP:
+            counts['field_gaps'] += 1
+        elif row.get('attribute_mapping_status') != 'mapped':
+            unresolved['unmapped'] += 1
+        elif row.get('status') == 'ok':
+            counts['filled'] += 1
+            counts['design_notes'] += row.get('field_code') == 'design_note'
+        elif row.get('status') == 'conflict':
+            counts['field_conflicts'] += 1
+        else:
+            unresolved[str(row.get('status') or 'unclear')] += 1
+    return dict(counts, facts=len(facts), valid_facts=len(facts)-counts['quarantined_facts'],
+                unresolved=dict(unresolved))
+
+
 def review(objects, facts, specs, issue):
     """Report counts by actual worksite. Keep references and ambiguities separate."""
     roots = _worksites(objects)
     sites = {key: Counter() for key in dict.fromkeys(roots.values())}
     labels = _labels(specs)
     other, filled = [], {}
+    review_facts = defaultdict(list)
     for row in facts:
         if row['validation_errors'] or row['status'] != 'ok':
             continue
@@ -124,6 +192,10 @@ def review(objects, facts, specs, issue):
             continue
         filled[_origin(row)] = row['id']
         sites[root]['design' if row['field_code'] == 'design_note' else 'filled'] += 1
+        if row['field_code'].startswith('stability.'):
+            sites[root][row['field_code']] += 1
+        if row.get('related_subjects'):
+            sites[root]['combinations'] += 1
     for root, row in other:
         status = row['attribute_mapping_status']
         if status == 'gap' and (existing := filled.get(_origin(row))):
@@ -147,8 +219,13 @@ def review(objects, facts, specs, issue):
             sites[root]['invalid'] += 1
         elif root and row.get('status') != 'ok':
             sites[root]['uncertain'] += 1
+            # Return the precise row to the original reader. Do not override
+            # its status by looking for words in the uncertainty explanation.
+            review_facts[root].append({k:row[k] for k in ('id','object','field_code','status')})
     return [{'document_id': objects[key]['document_id'], 'object': key,
-             'name': objects[key].get('name', ''), **counts} for key, counts in sites.items()]
+             'name': objects[key].get('name', ''), **counts,
+             **({'review_facts':review_facts[key]} if review_facts[key] else {})}
+            for key, counts in sites.items()]
 
 
 def object_pages(obj):

@@ -30,7 +30,7 @@ def main():
     assert len(points) == 27 and not core
     knowledge = read('knowledge/run.json')['documents'][0]
     visual = read('visual/run.json')['documents'][0]
-    coordinates, database = read('coordinate_diagnostic.json'), read('database_probe.json')
+    coordinates = read('coordinate_diagnostic.json')
     known_refs = {
         'angle': 'k_e772df0a4f881b4eabcf82',
         'cover': 'k_482f1ecf135f2fa3e35868',
@@ -115,14 +115,14 @@ def main():
             'counts': {route: dict(Counter(j[route]['status'] for j in judgments)) for route in ['basic', 'knowledge', 'visual']},
             'reviewer': 'Codex after prediction freeze; not expert certification', 'precision': None, 'recall': None},
         'truncation_errors': errors, 'composition_failures': failed, 'coordinates': coordinates,
-        'database_probe': database, 'all_predictions_unchanged': True,
+        'all_predictions_unchanged': True,
         'sealed_holdout_read': False, 'test_limitations': [
             'Blind source-prefix selection missed all 100 fixed-core members; no core pass or aggregate score claimed.',
             'Visual used an experimental 16,384 output cap with enabled max reasoning; differs from production 131,072 cap.',
             'Gateway wording calls missing HTTP status unknown; two actual failures have usage receipts and finish_reason=length.',
             'Visual runtime counted 24 local reservations; only 17 entered transport, seven were blocked locally.',
             'Development checkpoint matches contain correlated/overlapping tasks and do not establish whole-file P/R.',
-            'Recognition flat-module fingerprint frozen; separately changing risk subpackage tested from its own later code snapshot.']}
+            'Recognition flat-module fingerprint frozen.']}
     (OUT / 'stage_summary.json').write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding='utf-8')
     (OUT / '开发点诊断_非核心回归分数.json').write_text(json.dumps(judgments, ensure_ascii=False, indent=2), encoding='utf-8')
     labels = {'missing': '未产出', 'partial': '部分对应', 'candidate_value_semantics_match': '候选值/语义对应',
@@ -160,11 +160,10 @@ body{{margin:0;background:#f2f5f8;color:#183047;font:16px/1.7 system-ui,"Microso
 <p><strong>2．旋转页原生文字框的坐标有问题。</strong>第4页旋转90°，显示尺寸1191×842，MediaBox为842×1191。158个知联来源单元中25个框越界，25条候选引用了越界框，其中20条仍被标为source_aligned。示例y上界1.313409，超出归一化坐标0–1。字面一致不能证明定位正确，暂不能作为可靠裁图/跳转依据；需要通用旋转坐标转换及边界门控。</p>
 <p><strong>3．视读本轮测试参数配套不当。</strong>为控制单次输出，我把输出上限从现有配置131,072调到16,384，却保留thinking enabled、reasoning_effort=max。两次回复的16,384个completion tokens全是reasoning tokens，finish_reason=length。这是我的测试参数错误，不能归因于生产配置固有识别能力。两次均有完整用量回执，属于已知截断，不是计费状态不明；熔断文案把它泛称unknown也不准确。其余流程还有一次布局引用未知锚点。没有追加请求重跑。</p>
 <p><strong>4．基读本轮只有解析/OCR，没有结构化工程输出。</strong>2个OCR任务完成，得到90条文本。原生/OCR输入包含3.5、1.2、2.55、C25、C20，但本轮0个Slope、0条工程属性断言。该结论只限前4页，不外推整份文件或全部资料。</p></section>
-<h2>与新事实仓、风险接口的实际接入核对</h2><section><p>使用单独冻结的当前风险模块副本和独立SQLite数据库，不调用网络，不修改生产库。知联34条候选已实际写入并重新打开读回，合同校验通过；全部保留reference语义，canonical绑定0、专业确认0，没有提升为已确认风险输入。基读本轮没有Slope目标可提交prepare。风险服务公开导入方法只有import_knowledge，没有import_visual，本轮未伪造视读适配。</p><p>因此，<strong>候选保存链路部分可用，三路到正式风险评估尚未贯通。</strong>本轮未运行风险定级、未获得任何正式等级。已有RV-009的接口边界继续保留，不能把SQLite有记录当成可评估。</p></section>
 <h2>27项普通开发点的对应诊断</h2><p>以下是Codex在预测冻结后作的答案对照。知联有9项候选值/语义对应，实际集中于自然坡度、覆盖层厚度、未见地下水渗出这3组重叠语义；另1项负例有正例配套。视读有1项编号候选对应。它们均不是专家签认，也没有因对答案而修改原始状态。知联上述证据框问题、视读截断和待审状态仍保留。重复/关联检查点不算独立事实；不计算整体准确率、精确率或召回率。</p>
 <div class="table"><table><thead><tr><th>当前开发检查点</th><th>基读 Basic</th><th>知联 Knowledge</th><th>视读 Visual</th></tr></thead><tbody>{''.join(rows)}</tbody></table></div>
-<h2>盲测及冻结证据</h2><section><p>原件：{escape(protocol['source']['path'])}<br>SHA-256：<code>{protocol['source']['sha256']}</code></p><p>三路预测全部冻结：{localtime(frozen['frozen_at'])}；首次评分读取答案：{localtime(opened['opened_at'])}（北京时间）。两份答案文件与事前哈希一致，三路原始预测哈希复查一致。预测进程通过读取拦截禁止访问评测/历史复核/fixtures；未出现被拦截尝试。备用sealed_holdout未读取。此为已暴露开发资料上的本轮答案盲测，不是新资料独立验收。</p><p>识别用的66个顶层模块指纹与事前冻结一致；测试期间单独风险模块有改动，数据库核对使用随后另行冻结的74文件副本，不把两套实现混称同一时点版本。</p>
-<p><a href="protocol.json">冻结协议和完整提示词</a> · <a href="execution.json">原始调用回执汇总</a> · <a href="predictions_frozen.json">三路预测哈希</a> · <a href="stage_summary.json">诊断摘要</a> · <a href="开发点诊断_非核心回归分数.json">27项逐项判断</a> · <a href="coordinate_diagnostic.json">坐标复现</a> · <a href="database_probe.json">数据库实际读回证据</a></p></section>
+<h2>盲测及冻结证据</h2><section><p>原件：{escape(protocol['source']['path'])}<br>SHA-256：<code>{protocol['source']['sha256']}</code></p><p>三路预测全部冻结：{localtime(frozen['frozen_at'])}；首次评分读取答案：{localtime(opened['opened_at'])}（北京时间）。两份答案文件与事前哈希一致，三路原始预测哈希复查一致。预测进程通过读取拦截禁止访问评测/历史复核/fixtures；未出现被拦截尝试。备用sealed_holdout未读取。此为已暴露开发资料上的本轮答案盲测，不是新资料独立验收。</p><p>识别用的66个顶层模块指纹与事前冻结一致。</p>
+<p><a href="protocol.json">冻结协议和完整提示词</a> · <a href="execution.json">原始调用回执汇总</a> · <a href="predictions_frozen.json">三路预测哈希</a> · <a href="stage_summary.json">诊断摘要</a> · <a href="开发点诊断_非核心回归分数.json">27项逐项判断</a> · <a href="coordinate_diagnostic.json">坐标复现</a></p></section>
 <h2>停止后的下一步</h2><p>先修通用的分批输出容错和旋转坐标问题，并给测试参数增加发送前检查；再准备不含题目和答案的固定核心输入清单，按整份资料分组分阶段复测。当前100项核心回归仍待完成。本轮不再调用API、不扩样；争议和待修复状态集中维护在唯一项目台账。</p><p>{escape(ledger_note)}</p></main></html>'''
     (OUT / '三路首批盲测与停测记录.html').write_text(html, encoding='utf-8')
     print(json.dumps({'report': str(OUT / '三路首批盲测与停测记录.html'),

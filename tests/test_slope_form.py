@@ -218,6 +218,65 @@ class FormTests(unittest.TestCase):
         saved,=self.commit(view,[{'id':group['id'],'accept':[same['id']]}])['slopes']
         self.assertEqual((saved['id'],saved['supported'],saved['replaced']),(slope,1,0))
 
+    def test_same_condition_and_decimal_spelling_keep_both_quotes_but_conflicting_values_compete(self):
+        rows = [fact('stability.factor',v,'1',role='computed',item_key='A',condition=c,
+                     scenario='other',symbol='Fs',quote=str(v))
+                for v,c in [(1.3,'现在工况'),('1.30','现状工况')]]
+        row, = self.show(self.make('spelling',{SITE:rows}))['groups'][0]['rows']
+        self.assertEqual(row['state'],'new')
+        self.assertCountEqual([ref['quote'] for ref in row['source']],['1.3','1.30'])
+        rows.append(dict(rows[0],value=1.4,quote='1.4'))
+        row, = self.show(self.make('different',{SITE:rows}))['groups'][0]['rows']
+        self.assertEqual(row['state'],'conflict')
+        self.assertEqual(len(row['choices']),2)
+
+    def test_dimensions_do_not_merge_equal_values_or_hide_conflicting_readings(self):
+        rows=[fact('facility_dimensions',val,'m',child='F1',kind='facility',item_key='F1',
+                   field=label,scope='F1',quote=str(val)+' m')
+              for label,val in [('全长',10),('顶宽',1),('高',1),('底宽',2),('埋深',0.5)]]
+        view=self.show(self.make('sizes',{SITE:rows}))
+        self.assertEqual([r['state'] for r in view['groups'][0]['rows']],['new']*5)
+        saved=self.commit(view)['slopes'][0]
+        current=attrs.view(self.paths,saved['id'])['adopted_records']
+        self.assertCountEqual([r['fact_scope']['parameter_kind'] for r in current],
+                              ['长度','顶宽','高度','底宽','埋深'])
+        self.assertEqual(len({r['subject_id'] for r in current}),1)
+        for label in ('高度','长度','底部宽度'):
+            other=dict(rows[0],field=label,value=4,quote='4 m')
+            result=self.show(self.make('dup'+str(len(label))+str(uuid.uuid4())[:4],{NEXT:rows+[other]}))
+            conflict,=[r for r in result['groups'][0]['rows'] if r['state']=='conflict']
+            self.assertEqual(len(conflict['choices']),2)
+
+    def test_conflicting_local_judgement_and_back_analysis_do_not_hide_independent_evidence(self):
+        rows=[
+            fact('stability.conclusion','overall result',role='judgement',item_key='summary',
+                 scope_kind='whole',condition='natural',scenario='natural',uncertainty='see section'),
+            fact('stability.conclusion','section result',role='judgement',item_key='S3',child='S3',
+                 kind='section',condition='natural',scenario='natural',status='conflict',uncertainty='section discrepancy'),
+            fact('material.friction_angle',18,'°',role='computed',child='A',kind='material',
+                 item_key='A',parameter_kind='calculation',quote='18',uncertainty='separate inversion column'),
+            fact('material.friction_angle',180,'°',role='computed',child='A',kind='material',
+                 item_key='A',parameter_kind='inversion',quote='180',status='conflict',uncertainty='suspect print')]
+        view=self.show(self.make('independent',{SITE:rows}))
+        group,=view['groups']
+        self.assertEqual([r['state'] for r in group['rows']],['new','new'])
+        self.assertEqual(len(group['gaps']),2)
+        saved=self.commit(view)['slopes'][0]
+        self.assertCountEqual([r['raw_value'] for r in attrs.view(self.paths,saved['id'])['adopted_records']],
+                              ['overall result',18])
+
+    def test_material_thickness_competes_only_within_same_layer(self):
+        rows=[fact('material.layer_thickness_m',val,'m',child='rock1',kind='material',
+                   item_key='rock1',scope=part) for val,part in [(2,'上层'),(4,'下层')]]
+        view=self.show(self.make('layers',{SITE:rows}))
+        self.assertEqual([r['state'] for r in view['groups'][0]['rows']],['new','new'])
+        saved=self.commit(view)['slopes'][0]
+        current=attrs.view(self.paths,saved['id'])['adopted_records']
+        self.assertEqual(len({r['subject_id'] for r in current}),1)
+        rows.append(dict(rows[1],scope='下 层',value=5))
+        result=self.show(self.make('layers2',{NEXT:rows}))
+        self.assertCountEqual([r['state'] for r in result['groups'][0]['rows']],['new','conflict'])
+
     def test_symbol_and_duration_change_meaning_even_in_the_same_scenario(self):
         rows=[fact('stability.factor',val,'1',role='computed',item_key='one',
                    condition=condition, scenario='storm',symbol=symbol)
@@ -255,6 +314,46 @@ class FormTests(unittest.TestCase):
         self.assertEqual({(v['fact_scope']['scenario']['code'],v['fact_scope']['role'],v['value'])
                           for v in entries if v['field_code'].startswith('stability.')},
                          {('natural','computed','1.18'),('saturated','computed','1.05'),('natural','requirement','1.15')})
+
+    def test_unnumbered_failure_modes_coexist_and_keep_their_own_citations(self):
+        def mode(value,page):
+            return fact('body.failure_mode',value,child='W1',item_key='W1',role='judgement',page=page)
+        modes=[mode('whole block toppling',1),mode('partial rockfall',2)]
+        heights=[fact('slope_height_m',v,'m',condition='normal',scenario='normal') for v in (28,35)]
+        view=self.show(self.make('survey',{SITE:[*modes,*heights]}))
+        group,=view['groups']
+        self.assertFalse(group['gaps'])
+        self.assertEqual([(r['field_code'],len(r['choices'])) for r in group['rows'] if r['state']=='conflict'],
+                         [('slope_height_m',2)])
+        self.assertEqual(sum(r['state']=='new' for r in group['rows']),2)
+        saved=self.commit(view)
+        entries=attrs.view(self.paths,saved['slopes'][0]['id'])['adopted_records']
+        self.assertEqual(len({r['subject_id'] for r in entries}),1)
+        self.assertEqual({(r['raw_value'],r['source']['references'][0]['physical_page']) for r in entries},
+                         {(m['value'],m['page']) for m in modes})
+        again,=self.show(**self.scope)['groups']
+        self.assertEqual(sorted(r['state'] for r in again['rows']),['attached','attached','conflict'])
+
+    def test_explicit_modes_distinguish_results_without_splitting_same_mode_conflict(self):
+        rows=[fact('body.failure_mode',value,child='W1',item_key='W1',role='judgement',mode=mode)
+              for mode,value in [('I','topple'),('II','fall'),('II','slide')]]
+        group,=self.show(self.make('modes',{SITE:rows}))['groups']
+        new,=[r for r in group['rows'] if r['state']=='new']
+        conflict,=[r for r in group['rows'] if r['state']=='conflict']
+        self.assertEqual(new['value'],'topple')
+        self.assertEqual({c['value'] for c in conflict['choices']},{'fall','slide'})
+
+    def test_all_multi_statement_fields_keep_independent_assertions(self):
+        from slopekg.library import attribute_contract
+        from slopekg.library.fact_scope import normalize_fact_scope
+        fields=attribute_contract.contract(self.paths)['fields']
+        for spec in fields:
+            if not spec['selectable'] or not (spec['cardinality']=='many' or '多行' in spec['axes']):
+                continue
+            row=dict(field_code=spec['code'],fact_scope=normalize_fact_scope({},object_id='s'))
+            with self.subTest(field=spec['code']):
+                self.assertNotEqual(attrs._record_key(dict(row,normalized_value='first')),
+                                    attrs._record_key(dict(row,normalized_value='second')))
 
     def test_explicit_parent_path_preserves_local_plane_numbers_and_calculation_owners(self):
         def dossier(filename, north):

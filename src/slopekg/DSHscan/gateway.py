@@ -44,7 +44,6 @@ def dump(path, value):
 
 
 DOCUMENT_TOOLS = frozenset({'list_files','read_text','search_text','view_image','read_page','write_text','write_json','check_outputs'})
-ASSESSMENT_TOOLS = frozenset({'get_rule_context','get_case_evidence','calculate','submit_assessment'})
 
 
 class AgentGateway(AbstractContextManager):
@@ -63,7 +62,7 @@ class AgentGateway(AbstractContextManager):
         self.ocr_profile = ocr_profile
         self.ocr_receipts = []
         self.allowed_tools = DOCUMENT_TOOLS if allowed_tools is None else frozenset(allowed_tools)
-        if not self.allowed_tools or not self.allowed_tools <= DOCUMENT_TOOLS | ASSESSMENT_TOOLS:
+        if not self.allowed_tools or not self.allowed_tools <= DOCUMENT_TOOLS:
             raise ValueError('Unsupported gateway tool capability')
         self.capture_exchange = bool(capture_exchange)
         self.server = None

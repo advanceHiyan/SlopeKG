@@ -18,7 +18,6 @@
     <details id="tools"><summary aria-label="专业工作台"><span><span class="workbench-prefix">专业</span>工作台</span><svg class="app-chevron" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></summary><nav aria-label="专业工作台">
       <a href="./pdf-ingestion.html">识别任务</a>
       <a id="libraryLink" href="./slope-library.html">边坡资料库</a>
-      <a id="reviewLink" href="./slope-assessment.html">专业研判</a>
       <a href="./rules.html">规则库</a>
       <a href="./overview.html">项目总览与导出</a>
     </nav></details>
@@ -60,11 +59,12 @@
           <span id="mapHint"></span>
           <button class="link" id="mapRetry" type="button" hidden>重新加载</button>
         </div>
+        <details id="mapClues" class="map-references" hidden></details>
         <details class="map-help"><summary>怎样定位边坡？</summary>
           <p>在边坡资料库打开档案，选「全部字段」。找到「起点坐标」或「止点坐标」，点「填写」，补齐同一端点的「X或经度」「Y或纬度」「坐标参考系」。</p>
           <p>三项须来自同一份测点记录。手动填写时，录入人、依据和部位须一致。请勿用控制点代替边坡端点。</p>
           <p>地图支持 WGS84（EPSG:4326）和 GCJ-02，经纬度用十进制度（°）。</p>
-          <p>只有桩号时保留在列表。打开地图会联网加载高德，WGS84 坐标会通过高德转换后显示。</p>
+          <p>仅有桩号不推算经纬度。有原文支持时，以项目区坐标或沿线村镇作参考，坐标系未注明时可能存在偏移。打开地图时会将村镇地名发给高德查询。打开地图会联网加载高德，WGS84 坐标会通过高德转换后显示。</p>
           <a id="mapLibrary" href="./slope-library.html">去边坡资料库核对 →</a>
         </details>
       </section>
@@ -95,8 +95,7 @@
             </form>
             <div id="answer" aria-live="polite" tabindex="-1"></div>
           </section>
-          <details class="panel expert"><summary>专业人员入口</summary><p id="reviewState"></p>
-            <a id="toReview" href="./slope-assessment.html">查看本边坡研判 →</a>
+          <details class="panel expert"><summary>专业人员入口</summary>
             <a id="toLibrary" href="./slope-library.html">查看档案与现场记录 →</a>
           </details>
         </div>

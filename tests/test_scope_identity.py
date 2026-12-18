@@ -8,7 +8,7 @@ from slopekg.basic_scan.extractors import (
     extract_structural_planes,
 )
 from slopekg.graph.graph_builder import build_automatic_graph, stability_scenario_key
-from slopekg.engineering.stability import normalize_stability_identity, eligible_whole_slope
+from slopekg.engineering.stability import normalize_stability_identity
 from slopekg.graph.schema import RELATION_TYPES
 
 
@@ -93,17 +93,16 @@ class ScopeIdentityTests(unittest.TestCase):
         self.assertTrue(all(n['props']['association_scope']=='unresolved' for n in analyses))
         self.assertFalse(any(e['relation']=='HAS_STABILITY_ANALYSIS' for e in graph['edges']))
         self.assertTrue(all(e['relation'] in RELATION_TYPES for e in graph['edges']))
-        self.assertTrue(all(not n['props']['eligible_for_screening'] for n in analyses))
+        self.assertTrue(all(n['props']['candidate_stations']==records[0]['station_candidates'] for n in analyses))
+        self.assertTrue(all(n['props']['quality_issues']==records[0]['quality_issues'] for n in analyses))
 
-    def test_identity_is_not_deduplicated_by_equal_numbers_or_allowed_into_whole_screening(self):
+    def test_equal_numbers_keep_distinct_body_identities_and_scope(self):
         base=dict(condition='现状工况',safety_factor=1.2,status='欠稳定',analysis_scope='危岩体',body_id='WY01')
         self.assertNotEqual(stability_scenario_key(base),stability_scenario_key({**base,'body_id':'WY02'}))
         normalized=normalize_stability_identity(dict(analysis_scope='WY01',source_kind='坠落式'))
         self.assertEqual(normalized['body_id'],'WY01')
         self.assertEqual(normalized['failure_mode'],'坠落式')
-        self.assertFalse(eligible_whole_slope(normalized))
-        self.assertFalse(eligible_whole_slope({'analysis_scope':None}))
-        self.assertTrue(eligible_whole_slope({'analysis_scope':'整体边坡'}))
+        self.assertEqual(normalized['analysis_scope'],'危岩体')
 
 
 if __name__ == '__main__': unittest.main()

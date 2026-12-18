@@ -5,6 +5,7 @@ import math
 import unittest
 
 from slopekg.assessment.assessment_calculations import calculate, methods
+from tests.calculation_examples import example
 
 
 CIRCULAR = "circular_project_20261127"
@@ -27,7 +28,7 @@ class ProjectCalculationTests(unittest.TestCase):
         result = calculate(method, data)
         self.assertEqual(result["status"], "ok", result)
         self.assertEqual(data, before)
-        self.assertEqual(result["engineering_validation"], "not_established")
+        self.assertNotIn("method_version", result)
         self.assertEqual(result["unit"], "1")
         json.dumps(result, allow_nan=False)
         return result
@@ -58,8 +59,7 @@ class ProjectCalculationTests(unittest.TestCase):
         self.assertAlmostEqual(result["intermediates"]["slices"][1]["r_kn_m"], 40)
 
     def test_ppt_identity_not_bishop_on_two_block_example(self):
-        metadata = {m["id"]: m for m in methods()}
-        data = metadata[CIRCULAR]["example"]
+        data = example(CIRCULAR)
         result = self.ok(CIRCULAR, data)
         self.assertAlmostEqual(result["value"], 1.200172620106702, places=12)
         bishop = {"scenario": "normal", "width_m": 1, "slices": [
@@ -180,15 +180,19 @@ class ProjectCalculationTests(unittest.TestCase):
                     self.assertIsNone(result["value"])
                     json.dumps(result, allow_nan=False)
 
-    def test_normal_natural_explicit_and_unsupported_scenario(self):
+    def test_wet_condition_with_and_without_dynamic_water(self):
         for method in (CIRCULAR, PLANAR):
             data = inputs(method)
             data.pop("scenario")
             self.assertEqual(calculate(method, data)["status"], "missing_input")
             data["scenario"] = "rainfall"
             result = calculate(method, data)
-            self.assertEqual(result["status"], "not_applicable")
-            self.assertIsNone(result["value"])
+            self.assertEqual(result["status"], "ok")
+            self.assertIn("未计入动水压力", result["message"])
+            wet = inputs(method, [block(pw_kn_m=5, water_surface_angle_deg=45)])
+            r = self.ok(method, dict(wet, scenario="storm"))
+            self.assertIn("已计入给定动水压力", r["message"])
+            self.assertIn("未计入裂隙水压力", r["message"])
             data["scenario"] = "natural"
             self.ok(method, data)
 
@@ -209,7 +213,7 @@ class ProjectCalculationTests(unittest.TestCase):
         self.assertEqual(result["value"], 0)
         self.assertNotIn("risk", result)
 
-    def test_metadata_units_required_values_and_legacy_version_unchanged(self):
+    def test_metadata_units_required_values_and_single_catalog(self):
         metadata = {m["id"]: m for m in methods()}
         circular = metadata[CIRCULAR]
         planar = metadata[PLANAR]
@@ -223,10 +227,8 @@ class ProjectCalculationTests(unittest.TestCase):
         self.assertEqual(circular["slide_pages"], [1])
         self.assertEqual(planar["slide_pages"], [2])
         self.assertNotIn("pdf_pages", circular)
-        self.assertEqual(metadata["bishop_d30"]["method_version"], "1.0.0-trial")
-        self.assertNotEqual(circular["method_version"], metadata["bishop_d30"]["method_version"])
-        for method in [CIRCULAR, PLANAR]:
-            self.assertEqual(self.ok(method, metadata[method]["example"])["method_version"], metadata[method]["method_version"])
+        for row in metadata.values():
+            self.assertNotIn("method_version", row)
         fields["items"]["properties"]["g_kn_m"]["unit"] = "wrong"
         self.assertEqual(next(m for m in methods() if m["id"] == CIRCULAR)["input_schema"]["properties"]["slices"]["items"]["properties"]["g_kn_m"]["unit"], "kN/m")
 

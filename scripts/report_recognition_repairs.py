@@ -106,7 +106,6 @@ def main():
                  'decision':'Stop extending upper-layer free-text rules; retain parsing/table/OCR utilities.',
                  'ocr_tasks':[{'page':t['page'],'region':t['region'],'status':t['status'],'items':t.get('items')} for t in basic['ocr_tasks']]},
         'local_tests':{'before_paid_run':22,'adjacent_cache_and_transport':16,'unique_total':38,'provider_requests':0},
-        'database':read('database_probe.json'),
         'scope_limitations':['This two-page sample differs from the prior four-page sample; no before/after accuracy or cost ratio is claimed.',
             'The structural replay of the identical failed batch is local-only and does not turn historical raw candidates into new model predictions.',
             'Known development documents; metadata-only core membership checked before prediction, answer values assessed after all prediction hashes frozen.',
@@ -144,7 +143,7 @@ def main():
 <div class="cards"><div class="card"><b>2页 / 4项</b>同一原件第8、9物理页；96项核心未执行</div><div class="card"><b>28次</b>知联4、视读24；28条用量回执</div><div class="card"><b>0截断</b>出站上限全部393,216</div><div class="card"><b>552,680</b>本轮返回tokens，非账单金额</div></div>
 <h2>修复到了哪里</h2><section><p><strong>知联批次容错：</strong>按请求对象ID独立验收。多余对象隔离，缺失/重复/结构错误只影响对应对象；单条事实结构错误也不会拖掉其他事实。对同一历史失败回复的本地重放保留6个目标对象、65条原始候选，其中挡墙13条，隔离5个非本批对象。它们进入后续逐条校验，未伪称为新模型预测或专家事实。真实新两页运行没有发生对象批次整组丢弃。</p>
 <p><strong>坐标：</strong>原生文字框先按页面旋转矩阵映射到显示页面，再归一化；OCR从其PDF坐标按相同页面信息转换。旧原生缓存按几何版本刷新，匹配原件哈希的OCR继续复用；非法框阻止source_aligned。匿名0/90/180/270度PDF均有检查。同一旧4页的158个来源单元：25个越界框降为0，复用90条OCR。新两页来源和事实引用越界也为0。旧生产数据未做全量迁移。</p>
-<p><strong>最大输出：</strong>公共ModelProfile统一核定上限，调用方即便传4096或16384也无法把已配置模型降帽；风险接口4096和测试脚本16384覆盖已去掉。DeepSeek为393216，Qwen3.8-Max为131072；Kimi K3先用官方计数接口计算输入，再取1048576减输入token数。Qwen/Kimi仅做了离线参数验证；本轮真实调用只用现有DeepSeek。出处：<a href="https://api-docs.deepseek.com/api/create-chat-completion/">DeepSeek</a>、<a href="https://help.aliyun.com/zh/model-studio/qwen3-8-max">Qwen</a>、<a href="https://www.kimi.com/help/kimi-api/api-troubleshooting">Kimi</a>。</p>
+<p><strong>最大输出：</strong>公共ModelProfile统一核定上限，调用方即便传4096或16384也无法把已配置模型降帽。DeepSeek为393216，Qwen3.8-Max为131072；Kimi K3先用官方计数接口计算输入，再取1048576减输入token数。Qwen/Kimi仅做了离线参数验证；本轮真实调用只用现有DeepSeek。出处：<a href="https://api-docs.deepseek.com/api/create-chat-completion/">DeepSeek</a>、<a href="https://help.aliyun.com/zh/model-studio/qwen3-8-max">Qwen</a>、<a href="https://www.kimi.com/help/kimi-api/api-troubleshooting">Kimi</a>。</p>
 <p><strong>提示词：</strong>只替换一句通用说明：仅返回subjects中的对象，registry只供关系引用。没有加入文件名、桩号、某个尺寸或答案清单；主要修复位于容错、坐标与传输代码。合计38项定向本地检查通过，未跑全套数据或全库模型识别。</p></section>
 <h2>三路实测结果</h2><div class="table"><table><thead><tr><th>路线</th><th>实际API</th><th>tokens</th><th>结构化断言/候选</th><th>状态</th></tr></thead><tbody>{''.join(costs)}</tbody></table></div>
 <p>本轮总耗时约{execution['elapsed_seconds']:.0f}秒，视读约825秒。视读出现1条finish_reason=stop但不符合JSON契约的核验响应：completion_tokens=24762，出站上限393216，有完整用量回执。这不是length截断。当前客户端没有保留其原始content，无法进一步断言是空内容、非法JSON还是顶层类型异常；已记录待补证，没有自动重发。所有在途请求已结束。</p>
@@ -158,8 +157,8 @@ def main():
 <p>基读上层依赖灾点清单、经佐证的编号章节及有限字段模板；清单/根对象发现还有勘察报告类别门槛，自由施工图说明没有通用对象发现链。这是能力边界，不能靠修一个正则变成通用识别。按用户要求，停止扩充基读自由文本上层规则，保留PDF/表格/OCR工具供知联复用。OCR裁剪覆盖不足是另一个可改的源准备问题，不能把它算成OCR引擎能力结论。</p></section>
 <h2>剩余问题与调用去向</h2><div class="table"><table><thead><tr><th>阶段</th><th>请求数</th><th>tokens</th></tr></thead><tbody>{stage_rows}</tbody></table></div>
 <p>视读的主要消耗来自逐区域细读、独立复读和核验。多层核验仍未把数字组装成明确量义，两页24次后还未完成审核；后续应优先补OCR正文覆盖、做跨区域对象/尺寸端点与方向重组、合并复核并增强非法回包诊断。保持通用，不把本页的几个数字写成识别规则。当前新问题已达到停止扩样的条件，不再增加调用次数。</p>
-<h2>数据库与证据</h2><section><p>独立SQLite实际保存并重新读回33条知联reference候选，合同校验通过；规范对象绑定0、专业确认0、风险定级0。未运行风险模型或迁移生产数据库。视读导入接口尚未提供，本轮不虚称三路到正式风险已打通。</p>
-<p><a href="protocol.json">冻结协议/完整提示词/配置</a> · <a href="execution.json">实际用量</a> · <a href="predictions_frozen.json">预测哈希</a> · <a href="evaluation_opened.json">阅卷时间与边界</a> · <a href="core_case_judgments.json">4项逐题判断</a> · <a href="repair_retest_summary.json">完整诊断摘要</a> · <a href="local_repairs_validation.json">零API结构重放与旧页坐标检查</a> · <a href="database_probe.json">数据库读回</a></p><small>冻结识别代码指纹：{protocol['signature']['code_revision']}<br>唯一待核清单仍在.private项目台账；此报告是本次不可变测试快照。{ledger_note}</small></section></main></html>'''
+<h2>识别证据</h2><section>
+<p><a href="protocol.json">冻结协议/完整提示词/配置</a> · <a href="execution.json">实际用量</a> · <a href="predictions_frozen.json">预测哈希</a> · <a href="evaluation_opened.json">阅卷时间与边界</a> · <a href="core_case_judgments.json">4项逐题判断</a> · <a href="repair_retest_summary.json">完整诊断摘要</a> · <a href="local_repairs_validation.json">零API结构重放与旧页坐标检查</a></p><small>冻结识别代码指纹：{protocol['signature']['code_revision']}<br>唯一待核清单仍在.private项目台账；此报告是本次不可变测试快照。{ledger_note}</small></section></main></html>'''
     (OUT/'通用修复与两页核心回归.html').write_text(html,encoding='utf-8')
     print(json.dumps({'report':str(OUT/'通用修复与两页核心回归.html'),'requests':len(attempts),
         'tokens':totals['total_tokens'],'truncations':len(truncated),'core_semantic_complete':summary['fixed_core']['complete_candidate_cases'],

@@ -27,18 +27,31 @@ def verified_run(paths, run):
     if (protocol.get('selection') != {d['id']:d['selection'] for d in docs}
             or len(entries)!=len(docs) or any(not selection_matches(d,entries.get(d['id'],{})) for d in docs)):
         raise ValueError('原件选页或图纸归档范围已变化，请核对任务')
+    archived = (protocol.get('page_cache')=='archived-pdf-v1'
+                and (root/'control/released-pages.json').is_file())
     for doc in docs:
         try:
-            source = resolve(paths.root,doc)
+            source = resolve(paths.root,doc,must_exist=not archived)
+            if archived and not source.exists():
+                from .page_cache import archived_pdf
+                source = archived_pdf(paths,doc)
             if sha(source)!=doc['source_sha256']:
                 raise ValueError('原件指纹已变化')
         except (OSError,ValueError,KeyError) as exc:
             raise ValueError('请核实原件 '+doc['name']+'，'+str(exc)) from exc
+        released = []
         for f in entries[doc['id']]['files']:
             path = (workspace/f['path']).resolve()
+            if (not path.exists() and f['kind']=='source_page_image'
+                    and protocol.get('page_cache')=='archived-pdf-v1' and path==workspace/f['path']):
+                released.append(f)
+                continue
             if (not path.is_relative_to((workspace/'inputs').resolve())
                     or not path.is_file() or sha(path)!=f['sha256']):
                 raise ValueError('识别输入已变化，请核实 '+doc['name'])
+        if released:
+            from .page_cache import verify_released
+            verify_released(paths,root,run,protocol,doc,released)
     audit = root/'control/tool_calls.jsonl'
     calls = [json.loads(line) for line in audit.read_text(encoding='utf-8-sig').splitlines()
              if line.strip()] if audit.is_file() else []

@@ -129,8 +129,3 @@ def _reconcile_all(paths):
             run.update(processing_status='interrupted',finished_at=datetime.now(timezone.utc).isoformat(),
                 errors=[*run.get('errors',[]),'执行进程已退出，任务已中断；已有结果保留，未自动重试。'])
             write_json(file,run)
-    for file in (paths.output_dir/'assessment-workspace/tasks').glob('*.json'):
-        job=read_json(file,{})
-        if job.get('status') in ACTIVE and job.get('execution') and not alive(job['execution'],started_at=job.get('started_at')):
-            job.update(status='interrupted',error='执行进程已退出，任务已中断；未自动重试。')
-            write_json(file,job)

@@ -5,7 +5,7 @@
   const toolNames={list_files:'查看工作区文件',read_text:'读取资料文字',search_text:'搜索证据',view_image:'查看原图或裁图',read_page:'OCR 读取原页',write_text:'写入识别报告',write_json:'保存结构化结果',check_outputs:'检查交付文件'};
   const query=new URLSearchParams(location.search);
   if(!location.search){try{const saved=JSON.parse(sessionStorage.getItem('slopekg-agent-context')||'{}');if(saved.url){const u=new URL(saved.url,location.href);for(const [k,v] of u.searchParams)query.set(k,v);}}catch(_){}}
-  const selected=new Set(query.getAll('file'));let profiles=[],files=[],runs=[],runId=query.get('run')||'',draft=query.get('new')==='1',tab=['chat','trace','results','calls','assessment','library'].includes(query.get('tab'))?query.get('tab'):'auto',resultStage=['facts','objects','coverage','errors'].includes(query.get('stage'))?query.get('stage'):'facts',documentId=query.get('document')||query.get('document_id')||'',offset=Math.max(0,Number(query.get('offset'))||0),traceOffset=-1;
+  const selected=new Set(query.getAll('file'));let profiles=[],files=[],runs=[],runId=query.get('run')||'',draft=query.get('new')==='1',tab=['chat','trace','results','calls','library'].includes(query.get('tab'))?query.get('tab'):'auto',resultStage=['facts','objects','coverage','errors'].includes(query.get('stage'))?query.get('stage'):'facts',documentId=query.get('document')||query.get('document_id')||'',offset=Math.max(0,Number(query.get('offset'))||0),traceOffset=-1;
   let sourceToRestore=query.get('source')||'',pageToRestore=Number(query.get('page'))||0,restoreScroll=true;
   function taskUrl(){const q=targetParams({run:runId,tab,stage:resultStage,document:documentId,offset:String(offset)});if($('pageSelect').value)q.set('source',$('pageSelect').value);if(!document.querySelector('.workspace').classList.contains('evidence-hidden'))q.set('evidence','1');return '/web/pdf-ingestion.html?'+q;}
   function remember() {
@@ -16,7 +16,7 @@
     historyReplace(url);
     try { sessionStorage.setItem('slopekg-agent-context', JSON.stringify({ url })); } catch (_) {}
   }
-  function assessmentUrl(url){return window.SlopeKGNav.withReturn(url,taskUrl());}
+  function taskLink(url){return window.SlopeKGNav.withReturn(url,taskUrl());}
   function saveScroll(){if(!runId)return;try{sessionStorage.setItem('slopekg-agent-scroll:'+runId+':'+tab,String($('feed').scrollTop));}catch(_){}}
   let current={},workspace={},busy=false,sending=false,revision=0,detailRevision=0,timer,signature='',loadedImage='',globalJob={},blockingJob={};
   let jobId=query.get('job')||'',pendingStart=jobId&&runId?{jobId,runId}:null,resumeError='',jobWarning='';
@@ -31,18 +31,17 @@
   const archiveReady=()=>current.processing_status==='completed'&&current.summary?.archived_sheet_pages>0;
   const label=p=>p.split(/[\\/]/).pop();
   function error(message=''){ $('error').textContent=message;$('error').hidden=!message; }
-  // Carry the chosen dossier through page selection, recognition, adoption and assessment.
-  let targetSlope=query.get('slope_id')||'', targetCase=query.get('hybrid_case')||'';
+  // Carry the chosen dossier through page selection, recognition and adoption.
+  let targetSlope=query.get('slope_id')||'';
   function targetParams(values={}) {
     const q=new URLSearchParams(values);
     if(targetSlope)q.set('slope_id',targetSlope);
-    if(targetSlope&&targetCase)q.set('hybrid_case',targetCase);
     return q;
   }
   function reviewLink(source=null) {
     const q=targetParams(source?.id?{snapshot_id:source.id}:{run:runId,route:'agent'});
     if(!source?.id && documentId)q.set('document_id',documentId);
-    return assessmentUrl('./slope-review.html?'+q);
+    return taskLink('./slope-review.html?'+q);
   }
   function libraryEntry() {
     if(current.read_only)return {state:current.resume_issue};
@@ -79,13 +78,13 @@
       adopted!=null && '已采用 '+adopted+' 项'].filter(Boolean).join(' · ') :
       onlySheets?'工程图仅归档，未提取图内数据。':
       onlySources?'本次只有背景资料，没有可采用的边坡属性。':
-      summary.facts || summary.objects || docs.length?'打开后保存识别来源，确认采用后写入边坡档案。':'本次没有可核对的属性。';
+      summary.facts || summary.objects || docs.length?'识别结果已保存在任务。打开核对表会保存来源，确认采用后才写入档案。':'本次没有可核对的属性。';
     if(!summary.facts && !summary.objects && !archiveReady() && !docs.length)return {state};
     return {...scope,state,href:reviewLink(saved?source:null),label:onlySources?'保存并查看来源 →':
       adopted?'查看采用情况与差异 →':targetSlope?'与已有档案对照 →':'核对填表结果 →'};
   }
   function sourceLink(source){
-    return assessmentUrl('./slope-library.html?'+new URLSearchParams({snapshot_id:source.id}));
+    return taskLink('./slope-library.html?'+new URLSearchParams({snapshot_id:source.id}));
   }
   function libraryActions() {
     const {state,href,label,list}=libraryEntry();
@@ -121,7 +120,46 @@
     const running=active(current.processing_status)&&!draft;$('runningBar').hidden=!running;
     $('stop').disabled=sending||!!pendingStart||!runId||current.processing_status==='stopping';
   }
-  function renderFiles(){const q=$('searchFiles').value.toLowerCase();$('files').innerHTML=files.filter(f=>f.path.toLowerCase().includes(q)).map(f=>`<div class="pick-file"><label><input type="checkbox" value="${esc(f.source_ref||f.path)}" ${selected.has(f.source_ref||f.path)?'checked':''}><span>${esc(f.name||label(f.path))}</span></label><button type="button" data-preview-pdf="${esc(f.path)}">预览</button></div>`).join('')||'<p class="muted">没有匹配的 PDF，可上传资料。</p>';updateActions();}
+  // Local receipts are tied to the exact managed file and content, never a basename.
+  const uploads=new Map();
+  function receiptFor(key){
+    try {return uploads.get(key)||JSON.parse(localStorage.getItem('slopekg:upload:'+key));}
+    catch {return uploads.get(key);}
+  }
+  function rememberUpload(f){
+    if(!f.source_document_id || !f.source_sha256)return;
+    const key=f.source_document_id+'@'+f.source_sha256;
+    const receipt={original_name:f.original_name,time:new Date().toLocaleString()};
+    uploads.set(key,receipt);
+    try {localStorage.setItem('slopekg:upload:'+key,JSON.stringify(receipt));} catch {}
+  }
+  const family=f=>(f.name||label(f.path)).toLowerCase().replace(/_\d+(?=\.pdf$)/,'');
+  function renderFiles(){
+    const q=$('searchFiles').value.toLowerCase();
+    const groups=new Map();
+    for(const f of files) {
+      if(!groups.has(family(f)))groups.set(family(f),[]);
+      groups.get(family(f)).push(f);
+    }
+    $('files').innerHTML=files.filter(f=>f.path.toLowerCase().includes(q)).map(f=>{
+      const key=f.source_ref||f.path, peers=groups.get(family(f)), hash=f.source_sha256;
+      const equal=hash?peers.filter(x=>x!==f && x.source_sha256===hash).length:0;
+      const different=hash && peers.some(x=>x.source_sha256 && x.source_sha256!==hash);
+      const comparison=peers.length>1?[equal && '与另 '+equal+' 份内容相同',different && '有同名或近名文件内容不同',
+        peers.some(x=>!x.source_sha256) && '部分指纹未知'].filter(Boolean).join(' · '):'';
+      const directory=f.path.split(/[\\/]/).slice(0,-1).join('/') || '原件根目录';
+      const receipt=receiptFor(key);
+      return `<div class="pick-file"><div class="pick-info">
+        <label><input type="checkbox" value="${esc(key)}" ${selected.has(key)?'checked':''}><span>${esc(f.name||label(f.path))}</span></label>
+        <small>${esc(directory)} · ${f.pages?esc(f.pages)+' 页':'页数未知'}${hash?' · SHA-256 '+esc(hash.slice(0,12)):''}</small>
+        ${comparison?`<strong>${esc(comparison)}</strong>`:''}
+        <details><summary>上传与登记记录</summary>
+          ${receipt?`<p>本浏览器上传 · ${esc(receipt.original_name)} · ${esc(receipt.time)}</p>`:'<p>本浏览器没有上传回执，以下为资料登记记录。</p>'}
+          ${(f.versions||[{path:f.path,sha256:hash}]).map(v=>`<p>${v.sha256===hash?'当前':'历史'} · ${esc(v.path)}<br>SHA-256 ${esc(v.sha256||'未知')}</p>`).join('')}
+        </details></div><button type="button" data-preview-pdf="${esc(f.path)}">预览</button></div>`;
+    }).join('')||'<p class="muted">没有匹配的 PDF，可上传资料。</p>';
+    updateActions();
+  }
   function endpoint(){const p=profiles.find(p=>p.id===$('model').value);$('endpoint').textContent=p?`${p.model} · ${(p.input_modalities||['text','image']).includes('image')?'直接读图':'纯文本推理 + 设置中的 OCR 读页'} · ${p.endpoint}`:'模型列表暂不可读';updateActions();}
   async function catalog(){const [a,b]=await Promise.all([getJson('/api/recognition/profiles'),getJson('/api/recognition/documents')]);profiles=(a.profiles||[]).filter(p=>(p.tasks||(p.model==='deepseek-flash'&&p.endpoint==='https://api.deepseek.com'?['agent']:[])).includes('agent'));files=b.documents||[];const old=$('model').value;for(const p of selected)if(!files.some(f=>(f.source_ref||f.path)===p))selected.delete(p);$('model').innerHTML=profiles.map(p=>`<option value="${esc(p.id)}">${esc(p.name||p.id)} · ${esc(p.model)}</option>`).join('');$('model').value=profiles.some(p=>p.id===old)?old:profiles.some(p=>p.id===a.defaults?.agent)?a.defaults.agent:profiles[0]?.id||'';endpoint();renderFiles();}
   let historySignature='',runsLoaded=false;
@@ -157,12 +195,14 @@
     }).join('');
     const unique=new Map(snapshots.flatMap(s=>s.slopes||[]).map(s=>[s.id,s]));
     const archives=[...unique.values()].map(s=>{
-      const q=s.id===targetSlope?targetParams():new URLSearchParams({slope_id:s.id});
-      return `<p><a href="${esc(assessmentUrl('./slope-library.html?'+q+'#attributes'))}">${esc(s.name)} · 查看或修改档案</a></p>`;
+      const q=new URLSearchParams({slope_id:s.id});
+      return `<p><a href="${esc(taskLink('./slope-library.html?'+q+'#attributes'))}">${esc(s.name)} · 查看或修改档案</a></p>`;
     }).join('');
     const file=(current.documents || []).find(doc=>doc.id===documentId);
     const selected=documentId?`<p>当前资料 · ${esc(file?.name||snapshots[0]?.name||'未找到')} <button type="button" data-all-documents>查看全部资料</button></p>`:'';
-    return `${selected}<p>${esc(entry.state)}</p>${errors}${entry.href?`<a class="button" href="${esc(entry.href)}">${esc(entry.label)}</a>`:''}${archives}${sources}`;
+    const tip=entry.href && snapshots.length && !entry.original && !errors ?
+      '<p class="muted">核对表中可查看每项的采用情况和未填原因。已采用的值可在档案中修改。</p>':'';
+    return `${selected}<p>${esc(entry.state)}</p>${errors}${entry.href?`<a class="button" href="${esc(entry.href)}">${esc(entry.label)}</a>`:''}${tip}${archives}${sources}`;
   }
 
   function resumeNotice() {
@@ -182,7 +222,7 @@
   }
   function recoveryPanel(errors){
     const details=errors.length?`<details><summary>查看技术详情（${errors.length} 项）</summary><div>${errors.map(e=>`<p>${esc(e)}</p>`).join('')}</div></details>`:'';
-    if(current.read_only)return `<section class="assessment-handoff" data-read-only>
+    if(current.read_only)return `<section class="task-handoff" data-read-only>
       <h3>历史识别结果 · 只读</h3><p>${esc(current.resume_issue)}</p>
       <button type="button" class="button secondary" data-new-task>新建识别任务</button>${details}</section>`;
     const failed=['failed','partial','cancelled','interrupted'].includes(current.processing_status);
@@ -198,7 +238,7 @@
     else if(current.processing_status==='cancelled')reason='任务已停止。';
     else if(current.processing_status==='interrupted')reason='任务执行已中断。';
     else if(!failed)reason='本次任务存在需要核对的问题。';
-    return `<section class="assessment-handoff" data-task-recovery><h3>${failed?'识别未完成':'识别待处理'}</h3><p>${esc(reason)}</p>
+    return `<section class="task-handoff" data-task-recovery><h3>${failed?'识别未完成':'识别待处理'}</h3><p>${esc(reason)}</p>
       <p>${facts && current.summary?.valid_facts===0 ? `保留 ${number(facts)} 条未通过校验的草稿，暂无可采用的识别值。` : facts?`已保存 ${number(facts)} 条原文记录，完整性检查通过后可核对采用。`:'本次保存了 0 条识别值，没有可采用的记录。'}</p>
       ${current.can_resume?recoveryAction():`<p>${esc(current.resume_issue || '可新建识别任务，重新选择原资料。')}再次识别会调用模型。</p><button type="button" class="button secondary" data-new-task>新建识别任务</button>`}
       ${waitingForOtherJob()?`<p>${busyMessage()}</p>`:''}
@@ -209,14 +249,16 @@
       .replace(/^Fact\/evidence document mismatch:/, '原文引用属于另一份 PDF：')
       .replace(/^Unknown fact role:/, '事实类别未通过校验：');
   }
-  function libraryHTML(){return `<section class="assessment-handoff"><h3>入库与档案</h3>${dossierLink()}</section>`;}
-  function assessmentHTML(){
-    return `<section class="assessment-handoff"><h3>风险研判</h3><p>边坡入库后，可查看风险研判结果和依据。</p><a class="button secondary" href="${esc(assessmentUrl('./slope-assessment.html?'+targetParams()))}">打开风险研判</a></section>`;
-  }
+  function libraryHTML(){return `<section class="task-handoff"><h3>入库与档案</h3>${dossierLink()}</section>`;}
   function runErrors(){return (workspace.errors||[]).map(e=>`<p class="small">${esc(e)}</p>`).join('');}
   function summary(){
     const s=current.summary||{},sheet=visiblePages().find(p=>p.archived_sheet);
     const pending=active(current.processing_status);
+    const conflicts=s.field_conflicts ?? current.field_conflicts;
+    const unresolved=Object.entries(s.unresolved || {}).filter(([,count])=>count>0).map(([status,count])=>{
+      const label={unclear:'原文不明确',partial:'信息不完整',inferred:'推断记录',unmapped:'未对应属性'}[status];
+      return (label || '其他未确定记录')+' '+number(count)+' 条';
+    });
     const values=pending
       ? [[s.model_pages ?? s.pages,'识别页'],[s.read_pages,'本轮已打开'],[s.checkpoint_pages,'已核验页']]
       : [[s.pages,'资料页'],[s.facts,'原文记录'],[s.filled,'对应属性']];
@@ -226,7 +268,9 @@
       ? '已打开全部选页，正在整理和核验，尚未交付'
       : '正在处理资料，交付后显示识别值'):
       !s.facts?'本次没有可核对的识别值':
-      [current.field_conflicts>0 && '有差异的填表记录 '+number(current.field_conflicts)+' 条',
+      [conflicts>0 && '有差异的填表记录 '+number(conflicts)+' 条',
+       ...unresolved,
+       s.quarantined_facts>0 && '未通过校验 '+number(s.quarantined_facts)+' 条',
        s.source_notes!=null && '背景资料 '+number(s.source_notes)+' 条',
        s.already_filled>0 && '已并入其他记录 '+number(s.already_filled)+' 条',
        s.field_gaps!=null && '表中缺项 '+number(s.field_gaps)+' 条'].filter(Boolean).join(' · ');
@@ -258,7 +302,7 @@
     return html;
   }
   function resultsHTML(){
-    const help=current.read_only?'可查看这次识别的原始记录和证据。':'这里保留所有原文记录。打开核对表，可逐项查看已有值、填入值和依据。';
+    const help=current.read_only?'可查看这次识别的原始记录和证据。':'这里显示原文记录。同一属性的多条依据会合并对照，实际写入项以核对表和保存回执为准。';
     const controls=tab==='results'?`<div class="result-toolbar"><span data-help="识别值说明">${help}</span><select id="resultStage" aria-label="结果类型">${[['facts','原文记录'],['objects','对象与关系'],['coverage','逐页覆盖'],['errors','缺口与错误']].map(([k,l])=>`<option value="${k}" ${k===resultStage?'selected':''}>${l}</option>`).join('')}</select><select id="resultDocument" aria-label="筛选结果文档"><option value="">全部文档</option>${(current.documents||[]).map(d=>`<option value="${esc(d.id)}" ${d.id===documentId?'selected':''}>${esc(d.name)}</option>`).join('')}</select></div>`:'<p class="muted small">查看每次模型调用的用量、耗时和截断状态。新任务只保存调用回执。</p>';
     const records=(current.rows||[]).map(({document_id,record:r,artifacts:links})=>{
       if (tab === 'results' && resultStage === 'coverage') {
@@ -275,6 +319,9 @@
       const evidence=Array.isArray(r.evidence)?r.evidence:[r.evidence].filter(Boolean),quote=evidence.map(v=>v.quote).filter(Boolean).join('\n');
       const object=(current.documents||[]).find(d=>d.id===document_id)?.objects?.find(o=>o.id===r.object);
       const title=[r.object_name||object?.name||r.name||r.object||r.id||document_id,r.field,typeof r.value==='object'?JSON.stringify(r.value):r.value,r.unit].filter(v=>v!==undefined&&v!==null&&v!=='').join(' · ');
+      const context=window.SlopeKGApi.compactScope([r.calculation_unit && '计算单元 '+r.calculation_unit,
+        Array.isArray(r.related_names) && r.related_names.length && '组合成员 '+r.related_names.join('、'),
+        r.mode,r.condition || r.error],[r.object_name||object?.name||r.name],r.condition);
       const sourceButtons=(links||[]).map(p=>{
         const page=visiblePages().find(x=>x.path===p);
         if(!page)return '';
@@ -282,25 +329,22 @@
           (v.document_id||document_id)===page.document_id).map(v=>v.quote).filter(Boolean).join('\n');
         return `<button data-source="${esc(p)}" data-quote="${esc(excerpts)}">核对原文 · ${esc(page.name)} 第 ${esc(page.page)} 页</button>`;
       }).join('');
-      return `<article class="record-card"><h3>${esc(title)}</h3>${r.condition||r.error?`<p class="muted">${esc(r.condition||r.error)}</p>`:''}
+      return `<article class="record-card"><h3>${esc(title)}</h3>${context?`<p class="muted">${esc(context)}</p>`:''}
         ${!current.read_only&&tab==='results'&&resultStage==='facts'?'<p class="muted">'+esc(r.field_code==='@source'?'原文资料':r.field_code==='@gap'?'表中缺项 · '+(r.gap_reason||'保留出处'):r.status==='ok'&&r.attribute_code?'已对应 · '+(r.attribute_label||r.field):'未形成可采用值 · '+(r.uncertainty||'查看校验说明'))+'</p>':''}
         ${r.validation_errors?.length?`<p>${r.validation_errors.map(errorLabel).map(esc).join('<br>')}</p>`:''}
-        ${quote?`<blockquote class="fact-quote">${esc(quote)}</blockquote>`:''}<details><summary>完整字段、归属与证据</summary><pre>${esc(JSON.stringify(r,null,2))}</pre></details><div class="record-links">${sourceButtons}
+        ${quote?`<p>${esc(window.SlopeKGApi.cellWording(r.value,r.condition,evidence))}</p><blockquote class="fact-quote">${esc(quote)}</blockquote>`:''}<details><summary>完整字段、归属与证据</summary><pre>${esc(JSON.stringify(r,null,2))}</pre></details><div class="record-links">${sourceButtons}
         </div></article>`;
     }).join('')||'<p class="muted">当前没有记录。运行中的产物可以先在右侧生成文件查看。</p>';
     return controls+records+`<div class="pagination"><button data-page="${Math.max(0,offset-30)}" ${offset===0?'disabled':''}>上一页</button><span>${current.count?offset+1:0}–${Math.min(offset+30,current.count||0)} / ${current.count||0}</span><button data-page="${offset+30}" ${offset+30>=(current.count||0)?'disabled':''}>下一页</button></div>`;
   }
   function render(){
-    // Historical URLs can point straight to adoption or assessment.
-    for(const name of ['library','assessment']){
-      document.querySelector(`.tabs [data-tab="${name}"]`).hidden=!!current.read_only;
-      if(current.read_only&&tab===name)tab='results';
-    }
+    document.querySelector('.tabs [data-tab="library"]').hidden=!!current.read_only;
+    if(current.read_only&&tab==='library')tab='results';
     $('taskTitle').textContent=draft?'新建智能识别任务':(current.documents||[]).map(d=>d.name.replace(/\.pdf$/i,'')).join('、')||(active(current.processing_status)?'正在准备所选资料':'选择资料，开始识别');$('taskTitle').title=$('taskTitle').textContent;
     $('runStatus').textContent=draft?'新任务':stateNames[current.processing_status]||'新任务';$('runStatus').className='status '+(current.processing_status||'');
     document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab));document.querySelector('.task-more>summary').textContent=tab==='trace'?'执行轨迹 ▾':tab==='calls'?'模型调用 ▾':'过程详情';
     const transportErrors=[...new Set([...(current.errors||[]),...(workspace.errors||[]),...(globalJob.run_id===runId&&globalJob.error?[globalJob.error]:[])])];
-    const html=pendingStart?`<p role="status">${esc(globalJob.run_id===runId?globalJob.message:'任务已启动，正在准备所选资料…')}</p>`:draft||!current.run_id?welcome():summary()+recoveryPanel(transportErrors)+(tab==='library'?libraryHTML():tab==='assessment'?assessmentHTML():tab==='chat'||tab==='trace'?traceHTML():resultsHTML());
+    const html=pendingStart?`<p role="status">${esc(globalJob.run_id===runId?globalJob.message:'任务已启动，正在准备所选资料…')}</p>`:draft||!current.run_id?welcome():summary()+recoveryPanel(transportErrors)+(tab==='library'?libraryHTML():tab==='chat'||tab==='trace'?traceHTML():resultsHTML());
     if(signature!==html){const feed=$('feed'),wasBottom=feed.scrollHeight-feed.scrollTop-feed.clientHeight<70,oldTop=feed.scrollTop;const open=[...feed.querySelectorAll('details[open]')].map((d)=>d.parentElement?.querySelector('h3')?.textContent);feed.innerHTML=html;signature=html;for(const d of feed.querySelectorAll('details'))if(open.includes(d.parentElement?.querySelector('h3')?.textContent)&&d.parentElement?.querySelector('h3'))d.open=true;feed.scrollTop=active(current.processing_status)&&wasBottom?feed.scrollHeight:oldTop;}
     const u=current.usage||{};$('usage').textContent=current.run_id&&!draft?`输入 ${number(u.prompt_tokens)} · 输出 ${number(u.completion_tokens)}${u.ocr_requests?` · OCR ${number(u.ocr_requests)} 次`:""}`:'';$('usage').title=`缓存命中 ${number(u.prompt_cache_hit_tokens)} · 新输入 ${number(u.prompt_cache_miss_tokens)}`;
     $('activity').textContent=globalJob.run_id===runId&&globalJob.message?globalJob.message:workspace.active?`正在执行第 ${workspace.active.step} 步 · 已请求 ${current.summary?.calls||0} 次`:`正在处理资料 · 已请求 ${current.summary?.calls||0} 次`;
@@ -376,7 +420,7 @@
     $('sourceQuote').textContent='';$('sourceQuote').hidden=true;
   }
   function pickRun(id){
-    if(id!==runId){targetSlope='';targetCase='';}
+    if(id!==runId){targetSlope='';}
     saveScroll();resetTask();draft=false;tab='auto';restoreScroll=true;runId=id;
     $('feed').textContent='正在读取任务…';side();$('finishedActions').hidden=true;$('feed').scrollTop=0;error();
     document.querySelector('.workspace').classList.remove('show-tasks');
@@ -442,14 +486,14 @@
   $('feed').addEventListener('change',e=>{if(e.target.id==='resultStage'){resultStage=e.target.value;offset=0;refresh();}if(e.target.id==='resultDocument')changeDocument(e.target.value);});
   $('files').addEventListener('change',e=>{if(e.target.type==='checkbox'){if(e.target.checked)selected.add(e.target.value);else selected.delete(e.target.value);updateActions();}});
   $('chooseFiles').onclick=choose;$('confirmFiles').onclick=()=>{if(!selected.size){$('uploadStatus').textContent='请先选择至少一份 PDF';return;}resetTask();draft=true;runId='';side();historyReplace('/web/pdf-ingestion.html?'+targetParams({new:'1'}));$('filesDialog').close();render();$('instruction').focus();};$('searchFiles').oninput=renderFiles;$('model').onchange=()=>{endpoint();};
-  $('newTask').onclick=()=>{targetSlope='';targetCase='';$('archiveSheets').checked=true;saveScroll();resetTask();draft=true;restoreScroll=false;clearTimeout(timer);revision++;tab='chat';runId='';selected.clear();$('instruction').value='';document.querySelector('.workspace').classList.remove('show-tasks');const url=new URL(location.href);url.search='?new=1';historyReplace(url);side();render();choose();refresh();};
+  $('newTask').onclick=()=>{targetSlope='';$('archiveSheets').checked=true;saveScroll();resetTask();draft=true;restoreScroll=false;clearTimeout(timer);revision++;tab='chat';runId='';selected.clear();$('instruction').value='';document.querySelector('.workspace').classList.remove('show-tasks');const url=new URL(location.href);url.search='?new=1';historyReplace(url);side();render();choose();refresh();};
   $('nextLibrary').onclick=openLibrary;
   $('deleteTask').onclick=()=>window.SlopeKGDeletion.open({kind:'task',id:runId,route:'agent'});
   document.addEventListener('record-deleted',e=>{
     const target=e.detail;if(target.kind!=='task'||target.route!=='agent')return;
     e.preventDefault();clearTimeout(timer);revision++;
     runs=runs.filter(r=>r.run_id!==target.id);runsLoaded=true;
-    if(runId===target.id){targetSlope='';targetCase='';
+    if(runId===target.id){targetSlope='';
       resetTask();runId='';draft=true;tab='chat';restoreScroll=false;
       selected.clear();$('instruction').value='';
       historyReplace('/web/pdf-ingestion.html?'+targetParams({new:'1'}));side();
@@ -464,7 +508,7 @@
   $('detailDialog').addEventListener('close',()=>{detailRevision++;refresh();});
   $('toggleTasks').onclick=()=>document.querySelector('.workspace').classList.toggle('show-tasks');
   $('closeEvidence').onclick=()=>{const w=document.querySelector('.workspace');w.classList.remove('show-evidence');w.classList.add('evidence-hidden');remember();};
-  $('upload').onclick=()=>$('uploadInput').click();$('uploadInput').onchange=async()=>{const chosen=[...$('uploadInput').files];if(!chosen.length)return;const data=new FormData();chosen.forEach(f=>data.append('files',f,f.name));$('upload').disabled=true;$('uploadStatus').textContent='正在上传并建立本地资料索引…';try{const response=await fetch('/api/documents/upload',{method:'POST',body:data}),result=await response.json();if(!response.ok)throw Error(result.error||response.status);await catalog();for(const f of result.files||[])selected.add(f.source_document_id&&f.source_sha256?f.source_document_id+'@'+f.source_sha256:files.find(x=>x.name===f.file_name)?.source_ref||f.file_name);renderFiles();$('uploadStatus').textContent=result.message;refresh();}catch(e){$('uploadStatus').textContent=e.message;}finally{$('upload').disabled=false;$('uploadInput').value='';}};
+  $('upload').onclick=()=>$('uploadInput').click();$('uploadInput').onchange=async()=>{const chosen=[...$('uploadInput').files];if(!chosen.length)return;const data=new FormData();chosen.forEach(f=>data.append('files',f,f.name));$('upload').disabled=true;$('uploadStatus').textContent='正在上传并建立本地资料索引…';try{const response=await fetch('/api/documents/upload',{method:'POST',body:data}),result=await response.json();if(!response.ok)throw Error(result.error||response.status);for(const f of result.files||[]) rememberUpload(f);await catalog();for(const f of result.files||[])selected.add(f.source_document_id&&f.source_sha256?f.source_document_id+'@'+f.source_sha256:files.find(x=>x.name===f.file_name)?.source_ref||f.file_name);renderFiles();$('uploadStatus').textContent=result.message;refresh();}catch(e){$('uploadStatus').textContent=e.message;}finally{$('upload').disabled=false;$('uploadInput').value='';}};
   if(query.get('evidence')==='1'){document.querySelector('.workspace').classList.remove('evidence-hidden');document.querySelector('.workspace').classList.add('show-evidence');}
   $('feed').addEventListener('scroll',saveScroll,{passive:true});window.addEventListener('pagehide',saveScroll);
   render();

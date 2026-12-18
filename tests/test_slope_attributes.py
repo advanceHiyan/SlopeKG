@@ -166,6 +166,56 @@ class SlopeAttributeTests(unittest.TestCase):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 attrs.save_adopted(self.paths, self.reference(slope, 'photo', [invalid]))
 
+        from slopekg.library import deletion
+        target = {'kind':'attribute','id':saved['record']['record_id']}
+        plan = deletion.preview(self.paths, target)
+        self.assertTrue(deletion.public(plan)['unlink'])
+        deletion.execute(self.paths,dict(target=target,revision=plan['revision']))
+        self.assertEqual(attrs.view(self.paths,slope)['reference_options']['archived_figures'][0],option)
+        self.assertEqual({p.name for p in (lib.folder(self.paths) / 'sources').iterdir()}, archived)
+
+    def test_upload_belongs_to_one_slope_and_is_cleaned_with_its_owner(self):
+        from io import BytesIO
+        import json
+        from unittest.mock import Mock
+        from urllib.parse import quote
+        from PIL import Image
+        from slopekg.library import deletion
+        def create(name):
+            return identity.create(self.paths, dict(name=name,attributes={},actor='测试',reason='图片',confirmed=True))['slope_id']
+        slope, other = create('样坡甲'),create('样坡乙')
+        url = '/api/slope-library/photo'
+        data = BytesIO()
+        Image.new('RGB',(10,10)).save(data,format='PNG')
+        def post(content):
+            meta = dict(slope_id=slope,version=attrs.view(self.paths,slope)['version'],actor='登记',
+                        name='坡面.png',confirmed=True,reason='现场')
+            handler = Mock(command='POST',headers={'Content-Length':str(len(content)),
+                           'X-Slope-Photo':quote(json.dumps(meta))},rfile=BytesIO(content))
+            route(handler,urlparse(url),self.paths)
+            return handler.write_json.call_args
+        self.assertEqual(post(b'not a picture').kwargs['status'],400)
+        saved = post(data.getvalue()).args[0]
+        self.assertIn('record',saved)
+        rid = saved['record']['record_id']
+        self.assertEqual(post(data.getvalue()).kwargs['status'],409)
+        self.assertFalse(attrs.adopted_evidence(self.paths,slope))
+        def get(sid):
+            handler = Mock(command='GET')
+            route(handler,urlparse(url+'?record_id='+rid+'&slope_id='+sid),self.paths)
+            return handler
+        self.assertEqual(get(other).write_json.call_args.kwargs['status'],404)
+        get(slope).wfile.write.assert_called_once_with(data.getvalue())
+        for target in [dict(kind='attribute',id=rid),dict(kind='slope',id=slope)]:
+            plan = deletion.preview(self.paths,target)
+            self.assertTrue(plan['allowed'],plan['blockers'])
+            self.assertIn('上传',''.join(plan['effects']))
+            deletion.execute(self.paths,dict(target=target,revision=plan['revision']))
+            with lib.database(self.paths) as db:
+                self.assertFalse(db.execute('SELECT * FROM slope_photo_bytes').fetchall())
+            if target['kind']=='attribute':
+                self.assertIn('record',post(data.getvalue()).args[0])
+
     def test_source_type_and_observation_date_cannot_be_fabricated(self):
         slope = self.create()
         for patch in ({'observer': ''}, {'observed_at': '2026-11'}, {'physical_page': 1}, {'source_hash': 'a' * 64}):

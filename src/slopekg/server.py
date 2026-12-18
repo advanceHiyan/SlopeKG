@@ -1,7 +1,7 @@
-"""Demo HTTP 入口：托管 web/，分发识别、资料库和研判接口。
+"""Demo HTTP 入口：托管 web/，分发识别、资料库和规则库接口。
 
 业务实现分别在 DSHscan/service、library/slope_library_http、
-assessment/hybrid_assessment_http 等
+assessment/professional_http 等
 模块中；这里主要处理请求边界、路由和响应。启动服务不代表启动模型识别。
 """
 from __future__ import annotations
@@ -29,7 +29,7 @@ from .amap import route as amap_route
 from .jobs import PipelineJobManager, PdfDirectoryWatcher, automatic_basic_options
 from .config import PATHS
 from .models.llm import DEFAULT_DEEPSEEK_MODEL
-from .graph.exporter import export_risk_standalone_html, export_standalone_html
+from .graph.exporter import export_standalone_html
 from .library.manual import (
     delete_manual_rule,
     manual_schema,
@@ -317,12 +317,10 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
             self.end_headers()
             return
         for handler in (
-            self._hybrid_assessment,
-            self._get_assessment_debug,
-            self._get_standard_assessment,
+            self._professional,
             self._get_pipeline,
             self._get_rules,
-            self._get_risk,
+            self._get_completeness,
             self._get_graph,
             self._slope_library,
             self._get_manual,
@@ -344,6 +342,9 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
         from .library.deletion import guard, check_writes, error_response
         from .library.deletion_http import route as deletion_route
         parsed=urlparse(self.path)
+        # 手工试算只依赖本次提交的参数，无需持有档案写锁。
+        if self._professional(parsed):
+            return
         if deletion_route(self,parsed,PATHS):return
         try:
             with guard(PATHS):
@@ -372,14 +373,11 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
             if post_workspace_route(self, parsed, PATHS):
                 return
         for handler in (
-            self._hybrid_assessment,
-            self._post_standard_assessment,
             self._slope_library,
             self._post_manual,
             self._post_pipeline,
             self._post_rules,
             self._post_exports,
-            self._post_risk,
         ):
             if handler(parsed):
                 return
@@ -398,22 +396,11 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
             return
         self.write_json(state)
 
-    def _hybrid_assessment(self, parsed: Any) -> bool:
-        from .assessment.hybrid_assessment_http import route
+    def _professional(self, parsed: Any) -> bool:
+        if not parsed.path.startswith("/api/professional/"):
+            return False
+        from .assessment.professional_http import route
         return route(self, parsed, PATHS)
-
-    def _get_assessment_debug(self, parsed: Any) -> bool:
-        from .standard_assessment.debug_http import get_route
-        return get_route(self,parsed,PATHS)
-
-
-    def _get_standard_assessment(self, parsed: Any) -> bool:
-        from .standard_assessment.http import get_route
-        return get_route(self, parsed, PATHS)
-
-    def _post_standard_assessment(self, parsed: Any) -> bool:
-        from .standard_assessment.http import post_route
-        return post_route(self, parsed, PATHS)
 
     def _get_pipeline(self, parsed: Any) -> bool:
         if parsed.path == '/api/health':
@@ -575,36 +562,7 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
         return False
 
 
-    def _get_risk(self, parsed: Any) -> bool:
-        if parsed.path == "/api/risk/rules":
-            library = current_rule_library()
-            rules = [row for row in library.get("rules", []) if row.get("risk_engine_candidate")]
-            self.write_json(
-                {
-                    "status": library.get("publication_status", "not_generated"),
-                    "execution_enabled": library.get("execution_enabled", False),
-                    "rows": rules,
-                    "count": len(rules),
-                    "stats": library.get("stats", {}),
-                    "message": "候选规则可查询和复核；只有经审核批准的规则才允许进入正式风险计算。",
-                }
-            )
-            return True
-        if parsed.path == "/api/risk/screening":
-            query = parse_qs(parsed.query)
-            slope_id = query.get("slope_id", [None])[0]
-            payload = current_risk_screening()
-            if slope_id:
-                rows = [row for row in payload.get("assessments", []) if row.get("slope_id") == slope_id]
-                if not rows:
-                    self.write_json({"error": f"unknown slope: {slope_id}"}, status=HTTPStatus.NOT_FOUND)
-                    return True
-                payload = {**payload, "assessments": rows}
-            self.write_json(payload)
-            return True
-        if parsed.path == "/api/risk/evaluation":
-            self.write_json(current_risk_evaluation())
-            return True
+    def _get_completeness(self, parsed: Any) -> bool:
         if parsed.path == "/api/completeness":
             self.write_json(current_completeness())
             return True
@@ -616,10 +574,6 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
                 self.write_json({"error": f"unknown slope: {slope_id}"}, status=HTTPStatus.NOT_FOUND)
             else:
                 self.write_json(report)
-            return True
-        if parsed.path == "/api/risk/readiness":
-            slope_id = (parse_qs(parsed.query).get("slope_id") or [None])[0]
-            self.write_risk_readiness(slope_id)
             return True
         return False
 
@@ -770,7 +724,7 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
                 {
                     "status": "saved",
                     "rule": rule,
-                    "message": "规则已启用并参与P1-P4排序" if rule.get("execution_enabled") else "规则已保存，但当前不会自动执行",
+                    "message": "人工规则已保存。",
                 },
                 status=HTTPStatus.CREATED,
             )
@@ -859,52 +813,6 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
                     "download_url": f"/output/demo/share/{quote(file_name)}",
                 },
                 status=HTTPStatus.CREATED,
-            )
-            return True
-        if parsed.path == "/api/export/risk-standalone":
-            try:
-                body = self.read_json_body()
-                file_name = safe_export_name(str(body.get("file_name") or "SlopeKG_风险研判_离线版"))
-                destination = PATHS.output_dir / "share" / file_name
-                result = export_risk_standalone_html(destination, risk_override=current_risk_screening())
-            except (TypeError, ValueError, FileNotFoundError) as exc:
-                self.write_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
-                return True
-            self.write_json(
-                {
-                    **result,
-                    "file_name": file_name,
-                    "download_url": f"/output/demo/share/{quote(file_name)}",
-                },
-                status=HTTPStatus.CREATED,
-            )
-            return True
-        return False
-
-
-    def _post_risk(self, parsed: Any) -> bool:
-        if parsed.path == "/api/risk/assess":
-            try:
-                body = self.read_json_body()
-                slope_id = str(body.get("slope_id") or "").strip()
-                if not slope_id:
-                    raise ValueError("slope_id 不能为空")
-                payload = current_risk_screening()
-                result = next((row for row in payload.get("assessments", []) if row.get("slope_id") == slope_id), None)
-                if result is None:
-                    self.write_json({"error": f"unknown slope: {slope_id}"}, status=HTTPStatus.NOT_FOUND)
-                    return True
-            except (TypeError, ValueError) as exc:
-                self.write_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
-                return True
-            self.write_json(
-                {
-                    "status": "screening_completed",
-                    "formal_risk_assessment_enabled": False,
-                    "result": result,
-                    "boundary": payload.get("boundary", {}),
-                    "message": "已生成宏观复核优先级；这不是正式风险等级。",
-                }
             )
             return True
         return False
@@ -1023,25 +931,6 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
         completeness = current_completeness()
         report = next((row for row in completeness.get("reports", []) if row.get("slope_id") == slope_id), None)
         self.write_json({"slope": node, "edges": edges, "related_nodes": related_nodes, "evidence": evidence, "completeness": report})
-
-    def write_risk_readiness(self, slope_id: str | None) -> None:
-        payload = current_completeness()
-        reports = payload.get("reports", [])
-        if slope_id:
-            reports = [row for row in reports if row.get("slope_id") == slope_id]
-            if not reports:
-                self.write_json({"error": f"unknown slope: {slope_id}"}, status=HTTPStatus.NOT_FOUND)
-                return
-        self.write_json(
-            {
-                "status": "readiness_only",
-                "assessment_enabled": False,
-                "blocking_global_items": ["approved_risk_rule_set", "dynamic_data_connectors", "human_review_workflow"],
-                "summary": payload.get("summary", {}),
-                "reports": reports,
-                "message": "当前仅检查数据是否具备研判条件，不输出正式风险等级。",
-            }
-        )
 
     def write_reserved_interface(self, path: str, query: dict[str, list[str]]) -> None:
         descriptor = next((item for item in INTERFACES if item["path"] == path and item["method"] == "GET"), None)
@@ -1163,13 +1052,6 @@ def current_rule_library() -> dict[str, Any]:
 def current_completeness() -> dict[str, Any]:
     return queries.current_completeness(PATHS)
 
-
-def current_risk_screening() -> dict[str, Any]:
-    return queries.current_risk_screening(PATHS)
-
-
-def current_risk_evaluation() -> dict[str, Any]:
-    return queries.current_risk_evaluation(PATHS)
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run SlopeKG demo backend")

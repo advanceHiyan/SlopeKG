@@ -12,7 +12,7 @@ class RecordNavigationTests(unittest.TestCase):
 
     def test_every_record_target_links_to_its_owning_page(self):
         expected={'source':'slope-library','slope':'slope-library','attribute':'slope-library',
-                  'adopted':'slope-library','assessment':'slope-assessment','assessment_run':'slope-assessment',
+                  'adopted':'slope-library',
                   'monitoring':'monitoring','inspection':'inspection-history'}
         for kind,page in expected.items():
             url=deletion.target_url(deletion.ref(kind,'含空格 / & id'))

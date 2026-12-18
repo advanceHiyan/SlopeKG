@@ -7,7 +7,6 @@ from pathlib import Path
 from typing import Any
 
 from ..config import PATHS, DemoPaths
-from .queries import current_risk_screening, evaluate_risk_result
 from .schema import build_completeness
 from ..core.storage import read_json
 from ..core.storage import _atomic_write_text
@@ -15,8 +14,6 @@ from ..core.storage import _atomic_write_text
 
 TEMPLATE_FILE = PATHS.web_dir / "standalone-report.template.html"
 DEFAULT_OUTPUT = PATHS.output_dir / "share" / "SlopeKG_成果展示_离线版.html"
-RISK_TEMPLATE_FILE = PATHS.web_dir / "risk-standalone.template.html"
-DEFAULT_RISK_OUTPUT = PATHS.output_dir / "share" / "SlopeKG_风险研判_离线版.html"
 
 
 def export_standalone_html(
@@ -70,41 +67,6 @@ def export_standalone_html(
         "nodes": len(graph.get("nodes", [])),
         "edges": len(graph.get("edges", [])),
         "evidence": len(graph.get("evidence", [])),
-    }
-
-
-def export_risk_standalone_html(
-    output: Path = DEFAULT_RISK_OUTPUT,
-    *,
-    paths: DemoPaths = PATHS,
-    risk_override: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    """Export the current macro risk screening as an interactive single HTML file."""
-    risk_file = paths.output_dir / "risk" / "screening.json"
-    if risk_override is not None:
-        risk = risk_override
-    elif paths.graph_json.exists():
-        risk = current_risk_screening(paths)
-    else:
-        risk = read_json(risk_file, None)
-    if not risk:
-        raise FileNotFoundError(f"Risk screening output is missing: {risk_file}")
-
-    payload = {
-        "export": {
-            "format": "slopekg_risk_single_file_offline_html",
-            "generated_at": datetime.now().isoformat(timespec="seconds"),
-            "source": str(risk_file.relative_to(paths.root)),
-        },
-        "risk": risk,
-        "evaluation": evaluate_risk_result(risk, paths),
-    }
-    written = _write_embedded_report(output, RISK_TEMPLATE_FILE, "__SLOPEKG_RISK_DATA__", payload)
-    assessments = risk.get("assessments", [])
-    return {
-        **written,
-        "slopes": len(assessments),
-        "priority_counts": risk.get("summary", {}).get("priority_counts", {}),
     }
 
 

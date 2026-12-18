@@ -52,7 +52,6 @@ class SubjectDossierTests(unittest.TestCase):
 
     def test_human_citation_and_field_record_never_promote_designed_slope_angle(self):
         import fitz
-        from slopekg.assessment import evidence_binding
         doc=self.make('design')
         note='原设计坡度40°，实际坡度35°'
         with fitz.open(doc['path']) as pdf:
@@ -77,7 +76,7 @@ class SubjectDossierTests(unittest.TestCase):
         write(35,excerpt)
         angle,=[r for r in attrs.adopted_evidence(self.paths,sid) if r['field_code']=='slope_gradient']
         self.assertEqual(angle['source']['verification'],'native_text_match')
-        self.assertEqual(evidence_binding.parameter(angle)['value'],35)
+        self.assertEqual(angle['normalized_value']['value'],'35')
 
     def test_legacy_database_open_is_non_mutating(self):
         path=lib.database_path(self.paths)
@@ -95,7 +94,9 @@ class SubjectDossierTests(unittest.TestCase):
     def test_approved_field_order_and_types(self):
         contract=definitions.contract(self.paths)
         fields=contract['fields']
-        self.assertEqual((len(fields),fields[127]['code']),(135,'design_note'))
+        self.assertEqual(len(fields),140)
+        self.assertEqual([fields[i]['code'] for i in (24,73,123,132)],
+                         ['slide_direction_deg','cracks.items.strike_deg','stability.residual_thrust_kn_m','design_note'])
         self.assertEqual([s['code'] for s in fields[-3:]],
                          ['hazard_site.type','rock.joint_set_count','rock.joint_development'])
         by_code={s['code']:s for s in fields}

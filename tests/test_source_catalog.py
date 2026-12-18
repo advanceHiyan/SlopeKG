@@ -16,6 +16,29 @@ class SourceCatalogTests(unittest.TestCase):
         self.path.parent.mkdir(parents=True)
         self.path.write_bytes(b'original source')
 
+    def test_picker_counts_real_pages_and_keeps_separate_hash_histories(self):
+        import fitz
+        from tests.support import workspace_paths
+        from slopekg.recognition.recognition import recognition_documents
+        paths = workspace_paths(self.root)
+        def write(n):
+            with fitz.open() as pdf:
+                for _ in range(n):
+                    pdf.new_page()
+                pdf.save(self.path)
+        write(1)
+        register(self.root,self.path)
+        other = self.path.parent / 'survey/a.pdf'
+        other.parent.mkdir()
+        shutil.copyfile(self.path,other)
+        write(2)
+        shutil.copyfile(self.path,self.path.with_name('a_1.pdf'))
+        rows = recognition_documents(paths)['documents']
+        self.assertEqual(len({r['source_ref'] for r in rows}),3)
+        self.assertEqual(sorted(r['pages'] for r in rows),[1,2,2])
+        self.assertEqual(len({r['source_sha256'] for r in rows}),2)
+        self.assertEqual(sorted(len(r['versions']) for r in rows),[1,1,2])
+
     def test_move_preserves_id_and_old_absolute_and_relative_aliases(self):
         ref = register(self.root, self.path)
         old = str(self.path)

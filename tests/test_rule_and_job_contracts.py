@@ -9,10 +9,8 @@ from slopekg.jobs import PipelineJobManager, PdfDirectoryWatcher
 from slopekg.library.manual import save_manual_rule
 from slopekg.library.manual_validation import normalize_rule_value
 from slopekg.graph.queries import document_inventory
-from slopekg.engineering.risk import evaluate_condition
 from slopekg.server import SlopeKGHandler
-from slopekg.core.storage import write_json
-from tests.support import workspace_paths, sample_graph
+from tests.support import workspace_paths
 
 
 class RuleAndJobContractTests(unittest.TestCase):
@@ -27,9 +25,9 @@ class RuleAndJobContractTests(unittest.TestCase):
             "conditions": [{"field": "slope_height_m", "operator": operator, "value": value}],
         }, self.paths)
 
-    def test_zero_rule_threshold_is_kept_and_executable(self):
+    def test_zero_rule_threshold_is_kept(self):
         rule = self.rule(0)
-        self.assertTrue(rule["execution_enabled"])
+        self.assertFalse(rule["unsupported_reasons"])
         self.assertEqual(rule["conditions"][0]["value"], "0")
 
     def test_membership_values_keep_zero_and_false(self):
@@ -39,16 +37,7 @@ class RuleAndJobContractTests(unittest.TestCase):
         for value in ("NaN", "inf", "-inf", "1e400"):
             with self.subTest(value=value):
                 rule = self.rule(value)
-                self.assertFalse(rule["execution_enabled"])
-                self.assertEqual(rule["execution_status"], "stored_not_executable")
-
-    def test_missing_values_do_not_match_text_or_membership_conditions(self):
-        for missing in (None, "", [], {}, (), set()):
-            for operator, expected in (("eq", "None"), ("eq", ""), ("in", ["None", ""]), ("exists", True)):
-                with self.subTest(missing=missing, operator=operator):
-                    self.assertFalse(evaluate_condition(missing, operator, expected))
-        self.assertTrue(evaluate_condition(0, "exists", True))
-        self.assertTrue(evaluate_condition(0, "contains", "0"))
+                self.assertTrue(any("有限数字" in reason for reason in rule["unsupported_reasons"]))
 
     def test_text_boolean_options_are_rejected_before_starting_jobs(self):
         cases = [("/api/pipeline/jobs", name) for name in ("force_ocr", "reuse_parsed", "use_llm")]
@@ -85,22 +74,6 @@ class RuleAndJobContractTests(unittest.TestCase):
             job, _ = manager.start(options)
         options["ocr_pages"] = 1000
         self.assertEqual(manager.get(job["id"])["options"]["ocr_pages"], 0)
-
-    def test_risk_evaluation_endpoint_tracks_current_manual_rules(self):
-        graph = sample_graph()
-        graph['nodes'][0]['props']['slope_height_m'] = 42
-        write_json(self.paths.graph_json, graph)
-        write_json(self.paths.root / "data" / "validation" / "risk_gold.json", {"labels": [{"slope_id": "s1", "expert_priority": "P4"}]})
-        write_json(self.paths.output_dir / "risk" / "evaluation.json", {"metrics": {"exact_priority_accuracy": 1.0}})
-        self.rule(10)
-        handler = object.__new__(SlopeKGHandler)
-        handler.path = "/api/risk/evaluation"
-        handler.command = 'GET'
-        handler.write_json = Mock()
-        with patch("slopekg.server.PATHS", self.paths):
-            handler.do_GET()
-        result = handler.write_json.call_args.args[0]
-        self.assertEqual(result["metrics"]["exact_priority_accuracy"], 0.0)
 
     def test_inventory_and_watcher_ignore_directories_named_pdf(self):
         self.paths.raw_dir.mkdir(parents=True)

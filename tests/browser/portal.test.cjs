@@ -45,45 +45,6 @@ test('an old archive bookmark opens the current dossier directly without a secon
   assert.equal(await page.locator('#attributes').count(),1);
 });
 
-test('the current assessment separates unknown conditions from dated observations and keeps excluded sources readable', async t => {
-  const slope = {id:'s1',name:'G344 梅子沟'};
-  const evidence = {
-    evidence_id:'e1',source_kind:'document_excerpt',attribute_record_id:'r1',document:'G344 勘察报告.pdf',
-    field:'后缘裂缝',value:'有',page:4,quote:'原文中的历史观测记录',pdf_url:'/api/slope-library/source?source=report',
-    fact_scope:{subject:{part_raw:'坡顶后缘'},observation_time:{start:'2021-06-16',end:'2021-07-05'},scenario:{code:'unknown'}},
-    admissible:false,issues:['原文归属尚未核实']
-  };
-  const page = await portalPage(t, {
-    '/api/slope-library':{slopes:[slope]},'/api/rules/entries':{entries:[]},
-    '/api/slope-assessment/methods':{methods:[]},'/api/slope-assessment/hybrid-history':{cases:[]},
-    '/api/slope-assessment/library-sources':request=>{
-      assert.equal(new URL(request.url()).searchParams.get('slope_id'),slope.id);
-      return {slope,evidence:[evidence],selection_version:'v1',suggestions:{}};
-    }
-  });
-  await page.goto('http://slopekg.test/web/slope-assessment.html?slope_id=s1');
-  await page.locator('#haEvidenceStep [data-view="blocked"]').click();
-  const blocked=page.locator('#haEvidenceList [data-unavailable="true"]');
-  assert.equal(await blocked.count(),1);
-  assert.equal(await blocked.getByRole('checkbox').isDisabled(),true);
-  assert.equal(await blocked.getByRole('checkbox').isChecked(),false);
-  await blocked.getByText('核对原文与原页 · 第 4 页').click();
-  await blocked.getByText('原文中的历史观测记录').waitFor();
-  assert.match(await blocked.locator('.scope-summary').textContent(),/观测时间2021-06-16 至 2021-07-05.*工况未明确/);
-  assert.match(await blocked.textContent(),/原文归属尚未核实/);
-  const pdf=new URL(await blocked.getByRole('link',{name:/打开 PDF 原页/}).getAttribute('href'),page.url());
-  assert.equal(pdf.pathname,'/api/slope-library/source');
-  assert.equal(pdf.searchParams.get('source'),'report');
-  assert.equal(pdf.hash,'#page=4');
-  const dossier=new URL(await blocked.getByRole('link',{name:'在档案中核对和修订'}).getAttribute('href'),page.url());
-  assert.equal(dossier.pathname,'/web/slope-library.html');
-  assert.equal(dossier.searchParams.get('slope_id'),slope.id);
-  assert.equal(dossier.hash,'#attributes');
-  await page.locator('#haCreateForm [data-step="2"]').click();
-  assert.match(await page.locator('.ha-review-summary').textContent(),/0 条证据/);
-  assert.equal(await page.locator('#haCreateForm [name=scenario]').inputValue(),'');
-});
-
 test('overview shows the two graph metrics and keeps completeness on the data page', async t => {
   const page = await portalPage(t, {
     '/api/slope-library': { slopes: [] },
@@ -225,7 +186,7 @@ test('all five recognition methods share names, selection and the fifth route ta
   page.setDefaultTimeout(5500);
   await page.goto('http://slopekg.test/web/overview.html');
   assert.deepEqual(await page.locator('.app-nav > a').allTextContents(),
-    ['查边坡', '识别任务', '边坡资料库', '专业研判', '规则库']);
+    ['查边坡', '识别任务', '边坡资料库', '规则库']);
   await page.locator('.app-nav').getByRole('link', { name: '识别任务', exact: true }).click();
   await page.getByRole('heading',{name:'最新资料'}).waitFor();
   await page.locator('#history [data-run="saved-task"]').click();

@@ -71,12 +71,18 @@ class EngineeringCorpusTests(unittest.TestCase):
         self.assertTrue(any(n["type"] == "MaterialParameterSet" for n in graph["nodes"]))
         records = [n for n in graph["nodes"] if n["type"] == "StabilityAnalysis" and n["props"].get("quality_issues")]
         self.assertTrue(records)
-        self.assertTrue(all(n["props"]["eligible_for_screening"] is False for n in records))
+        recorded_issues = {item["id"]: item["quality_issues"] for item in self.extracted["engineering_records"]}
+        for node in records:
+            props = node["props"]
+            self.assertEqual(props["quality_issues"], recorded_issues[props["table_evidence_id"]])
         self.assertTrue(all(r.get("source_file") and r.get("page") and r.get("bbox") for r in self.extracted["engineering_records"]))
         document_parameters = [n for n in graph["nodes"] if n["type"] == "MaterialParameterSet"
                                and n["props"].get("association_scope") == "document"]
         self.assertEqual(len(document_parameters), 1)
-        self.assertFalse(document_parameters[0]["props"]["eligible_for_screening"])
+        owners = {e["source"] for e in graph["edges"] if e["target"] == document_parameters[0]["id"]
+                  and e["relation"] == "HAS_MATERIAL_PARAMETERS"}
+        self.assertTrue(owners)
+        self.assertLessEqual(owners, {n["id"] for n in graph["nodes"] if n["type"] == "Document"})
 
     def test_control_points_are_not_slope_endpoints(self):
         self.assertEqual(len(self.extracted["coordinates"]), 13)

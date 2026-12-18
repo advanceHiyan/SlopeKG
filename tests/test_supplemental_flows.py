@@ -2,7 +2,6 @@
 from pathlib import Path
 import unittest
 
-from slopekg.assessment.evidence_binding import exact_measurement
 from slopekg.library import deletion, slope_attributes as attrs, slope_library as lib
 from tests import test_slope_map as maps, test_subject_dossiers as fixture
 from tests.test_slope_form import SITE, NEXT, fact
@@ -15,7 +14,7 @@ class SupplementalFlows(unittest.TestCase):
     make, save, show, body, commit = base.make, base.save, base.show, base.body, base.commit
     record, get = maps.MapTests.record, maps.MapTests.get
 
-    def test_a_qualified_quantities_round_trip_to_trial_boundary(self):
+    def test_a_qualified_quantities_round_trip(self):
         sid = self.empty()
         examples = [
             ('slope_height_m', '最大约28', 'm', {'stat':'最大','about':True,'value':'28'}),
@@ -30,9 +29,8 @@ class SupplementalFlows(unittest.TestCase):
                 item=self.field(sid,code,raw,unit=unit,fact_scope={'subject':{'part_raw':f'断面{i}'}},**key)
                 row=next(r for r in attrs.view(self.paths,sid)['adopted_records'] if r['record_id']==item['record_id'])
                 self.assertEqual((row['raw_value'],row['normalized_value']),(raw,dict(norm,unit=unit)))
-                self.assertIsNone(exact_measurement(row))
         exact=self.field(sid,'slope_height_m',2800,unit='cm')
-        self.assertEqual(exact_measurement(exact),(28,'m'))
+        self.assertEqual(exact['normalized_value'],dict(value='28.00',unit='m'))
 
     def test_b_project_and_drill_coordinates_cannot_make_an_endpoint(self):
         for basis in ['项目中心坐标', '钻孔 ZK1', '导线控制点 A', '边坡起点',

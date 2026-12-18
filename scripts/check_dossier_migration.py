@@ -19,7 +19,7 @@ from slopekg.library import slope_library as lib
 
 PROTECTED = ('slopes', 'slope_identity_keys', 'slope_identity_events', 'history', 'confirmations',
              'attribute_records', 'attribute_changes', 'field_descriptions', 'slope_subjects')
-AUXILIARY = ('assessment-workspace', 'assessment-pilot', 'assessment-debug')
+
 BUSY = ACTIVE | {'preparing_inputs', 'starting', 'processing'}
 
 
@@ -34,13 +34,12 @@ def _sha(path):
 def _quiet(output):
     if (output / '.pipeline.lock').exists() or any((output / 'maintenance/pending').glob('*.json')):
         raise ValueError('存在流水线锁或未完成清理，请先等待任务释放，不更改原工作区')
-    for base in ('jobs', 'assessment-workspace/tasks'):
-        for path in (output / base).rglob('*.json'):
-            if _json(path).get('status') in BUSY:
-                raise ValueError('存在执行中的识别或研判任务，暂停演练')
+    for path in (output / 'jobs').rglob('*.json'):
+        if _json(path).get('status') in BUSY:
+            raise ValueError('存在执行中的识别任务，暂停演练')
 
 
-def _query(path, *, library=False):
+def _query(path):
     """Immutable mode never creates WAL/SHM files. Only inspect quiescent databases."""
     if not path.is_file():
         raise ValueError(f'找不到待核查数据库 {path.name}')
@@ -59,18 +58,17 @@ def _query(path, *, library=False):
             counts[name] = db.execute(f'SELECT count(*) FROM "{name}"').fetchone()[0]
         result = {'sha256':before, 'schema':db.execute('PRAGMA user_version').fetchone()[0],
                   'counts':counts, 'quick_check':'ok', 'foreign_key_violations':0}
-        if library:
-            result['linked'] = db.execute('SELECT count(*) FROM bindings WHERE slope_id IS NOT NULL').fetchone()[0]
-            result['sources'] = sorted(row[0] for row in db.execute('SELECT hash FROM sources'))
-            result['drafts'] = []
-            for sid, route, rid, sha, payload in db.execute(
-                    'SELECT id,route,run_id,source_hash,payload FROM snapshots ORDER BY route,run_id,source_hash'):
-                raw = [json.loads(row[0]) for row in db.execute('SELECT payload FROM records WHERE snapshot_id=?', (sid,))]
-                facts = sorted(lib.digest(f['raw']) for r in raw for f in r['facts'])
-                objects = sorted(lib.digest(r['object']) for r in raw)
-                result['drafts'].append({'route':route,'run_id':rid,'source':sha, 'objects':len(raw),
-                    'facts':len(facts), 'pages':json.loads(payload)['selected_pages'],
-                    'content_hash':lib.digest([objects,facts])})
+        result['linked'] = db.execute('SELECT count(*) FROM bindings WHERE slope_id IS NOT NULL').fetchone()[0]
+        result['sources'] = sorted(row[0] for row in db.execute('SELECT hash FROM sources'))
+        result['drafts'] = []
+        for sid, route, rid, sha, payload in db.execute(
+                'SELECT id,route,run_id,source_hash,payload FROM snapshots ORDER BY route,run_id,source_hash'):
+            raw = [json.loads(row[0]) for row in db.execute('SELECT payload FROM records WHERE snapshot_id=?', (sid,))]
+            facts = sorted(lib.digest(f['raw']) for r in raw for f in r['facts'])
+            objects = sorted(lib.digest(r['object']) for r in raw)
+            result['drafts'].append({'route':route,'run_id':rid,'source':sha, 'objects':len(raw),
+                'facts':len(facts), 'pages':json.loads(payload)['selected_pages'],
+                'content_hash':lib.digest([objects,facts])})
     if before != _sha(path):
         raise ValueError('数据库在核查期间发生变化，核查无效')
     return result
@@ -81,17 +79,10 @@ def inspect(root):
     root = Path(root).resolve(strict=True)
     output = root / 'output/demo'
     _quiet(output)
-    previous = _query(output / lib.DATABASE, library=True)
+    previous = _query(output / lib.DATABASE)
     protected = {k:previous['counts'][k] for k in PROTECTED if previous['counts'].get(k)}
     if previous['linked']:
         protected['linked_bindings'] = previous['linked']
-    auxiliary = {}
-    for name in AUXILIARY:
-        path = output / name / 'assessment.sqlite'
-        if path.is_file():
-            auxiliary[name] = _query(path)
-            if name == 'assessment-workspace' and sum(auxiliary[name]['counts'].values()):
-                protected[name] = sum(auxiliary[name]['counts'].values())
     for sha in previous['sources']:
         if not re.fullmatch('[0-9a-f]{64}', sha) or _sha(output / 'slope-library/sources' / (sha+'.pdf')) != sha:
             raise ValueError('归档 PDF 与登记的原件摘要不符，暂停演练')
@@ -110,7 +101,7 @@ def inspect(root):
         raise ValueError('已登记快照的识别原记录缺失或尚未完成')
     if any(s['route'] != 'agent' for s in previous['drafts']):
         protected['other_routes'] = sum(s['route'] != 'agent' for s in previous['drafts'])
-    return {'database':previous, 'assessments':auxiliary, 'protected':protected, 'runs':runs,
+    return {'database':previous, 'protected':protected, 'runs':runs,
             'independent_archives':sorted(set(previous['sources']) - {s['source'] for s in previous['drafts']})}
 
 

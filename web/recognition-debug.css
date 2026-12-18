@@ -15,6 +15,19 @@
 
 #records{scroll-margin-top:calc(var(--header-height,90px) + 15px)}
 
+/* These two compound headers use flex/grid or suppress the native marker. */
+details:is(.record-card, .test-result) > summary { position:relative; padding-inline-start:1.5rem; }
+details:is(.record-card, .test-result) > summary::before {
+  content:""; position:absolute; inset-inline-start:.35rem; inset-block-start:min(50%, 1.2rem);
+  width:.45rem; height:.45rem; border:solid var(--accent); border-width:0 2px 2px 0;
+  transform:translateY(-50%) rotate(-45deg);
+}
+details[open]:is(.record-card, .test-result) > summary::before { transform:translateY(-50%) rotate(45deg); }
+#records .record-card > summary { padding-inline-start:2rem; outline-offset:-3px; }
+#records .record-card > summary::before { inset-inline-start:.7rem; }
+#records .record-card[open]::details-content { margin-inline-start:1rem; }
+#records .record-card > .record-body { padding-inline-start:0; }
+
 .record-card.selected-record{border:2px solid var(--accent)}.record-card.selected-record>.record-body{padding:11px}.record-card.selected-record>summary{background:var(--accent-soft);padding:11px}.selected-record .record-head strong:before{content:'所选 · ';color:var(--accent);font-size:11px}.source-mismatch{background:#fff0f2;border-color:#d99b9e;color:#9d2938}#sourceBinding,#pdfBinding{font-size:12px;line-height:1.6;overflow-wrap:anywhere}#pdfBinding{margin:8px 0;flex-shrink:0}#pdfReturnToRecord{align-self:flex-start;margin-bottom:8px}#sourceDocumentName{overflow-wrap:anywhere}#returnToRecord{font-size:11px;margin-bottom:10px}
 
 .source-panel .check{display:flex;align-items:center;gap:7px;font-size:12px}.source-panel .check input[type=checkbox]{width:auto!important;flex:0 0 auto}

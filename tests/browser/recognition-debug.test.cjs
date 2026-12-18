@@ -71,6 +71,25 @@ async function workspace(t){
   await page.goto('http://slopekg.test/web/recognition-debug.html');await page.locator('.record-card').waitFor();
   return {page,requests,state};
 }
+test('nested debug records expose both disclosure levels without widening the phone view',async t=>{
+  const {page}=await workspace(t);
+  const parent=page.locator('.record-card > summary').first();
+  const child=page.locator('.record-card .json-panel > summary').first();
+  assert.equal(await child.isVisible(),true);
+  const arrow=()=>parent.evaluate(el=>getComputedStyle(el,'::before').transform);
+  const expanded=await arrow();
+  await parent.press('Space');
+  assert.equal(await child.isVisible(),false);
+  assert.notEqual(await arrow(),expanded);
+  await parent.press('Enter');
+  await child.press('Enter');
+  for (const width of [1366,390]) {
+    await page.setViewportSize({width,height:830});
+    assert.ok((await child.boundingBox()).x>(await parent.boundingBox()).x);
+    assert.ok(await page.locator('.record-card .json-panel pre').first().isVisible());
+    assert.ok(await page.locator('.record-card').first().evaluate(el=>el.scrollWidth<=el.clientWidth));
+  }
+});
 test('OCR stage, source locations, search and safe rendering work on desktop and mobile',async t=>{
   const {page,requests}=await workspace(t);
   await page.locator('[data-stage=ocr]').click();await page.locator('.record-preview').getByText('OCR原文 <img',{exact:false}).waitFor();

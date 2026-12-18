@@ -41,14 +41,6 @@
     try{const back=new URL(url.searchParams.get('return_to'),location.href);if([back.searchParams.get('run'),back.searchParams.get('record_id'),back.searchParams.get('snapshot'),back.searchParams.get('slope_id')].includes(target.id))url.searchParams.delete('return_to');}catch(_){}
     if (url.searchParams.get('record_id') === target.id)
       for (const key of ['record_kind','record_id','record_route']) url.searchParams.delete(key);
-    if (target.kind === 'assessment') {
-      if (url.searchParams.get('hybrid_case') === target.id)
-        for (const key of ['hybrid_case','hybrid_job','editing']) url.searchParams.delete(key);
-      for (const key of ['case_id','source_case'])
-        if (url.searchParams.get(key) === target.id) url.searchParams.delete(key);
-    }
-    if (target.kind === 'assessment_run' && url.searchParams.get('hybrid_job') === target.id)
-      url.searchParams.delete('hybrid_job');
     if (target.kind === 'task' && target.route === 'agent') {
       forgetTask(target);
       if (url.searchParams.get('run') === target.id) url.search = '?new=1';
@@ -97,14 +89,13 @@
     try {
       const plan = await api.requestJson('/api/deletions/preview', {method:'POST', body:{target}, signal:controller.signal});
       if (generation !== previewGeneration || !dialog.open) return;
-      const title = target.kind === 'assessment' ? '删除评估记录 · ' : '删除 ';
-      dialog.innerHTML = '<h2>' + title + esc(plan.label) + '</h2><p>' + esc(plan.message) + '</p>' +
+      dialog.innerHTML = '<h2>' + (plan.unlink ? '解除' : '删除 ') + esc(plan.label) + '</h2><p>' + esc(plan.message) + '</p>' +
         (plan.blockers.length ? '<p role="alert"><strong>暂时不能删除，请先处理：</strong></p><ul>' + plan.blockers.map(b => '<li>' + (b.url ? '<a href="' + esc(b.url) + '">' + esc(b.label) + '</a>' : esc(b.label)) + (b.context ? '<small class="block">资料时期：'+esc(b.context)+(b.created_at?' · 创建于 '+esc(new Date(b.created_at).toLocaleString('zh-CN',{hour12:false})):'')+'</small>' : '') + (b.reasons?.length ? '<small class="block">'+b.reasons.map(esc).join('；')+'</small>' : '') + '</li>').join('') + '</ul>' :
-          '<p>将永久删除该记录及对应文件，此操作不能撤销。</p>') +
+          plan.unlink ? '' : '<p>将永久删除该记录及对应文件，此操作不能撤销。</p>') +
         ((plan.effects || []).length ? '<ul>' + plan.effects.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul>' : '') +
         (plan.selection?.length ? '<details><summary>边坡范围（' + plan.selection.length + ' 处）</summary><ul>' + plan.selection.map(s=>'<li>'+esc(s.name)+'</li>').join('') + '</ul></details>' : '') +
         '<details><summary>文件范围（' + plan.paths.length + ' 项）</summary><ul>' + plan.paths.map(p => '<li>' + esc(p) + '</li>').join('') + '</ul></details>' +
-        '<p role="status" data-status></p><div class="action-row"><button data-cancel>取消</button>' + (plan.allowed ? '<button data-confirm>确认永久删除</button>' : '') + '</div>';
+        '<p role="status" data-status></p><div class="action-row"><button data-cancel>取消</button>' + (plan.allowed ? '<button data-confirm>'+(plan.unlink?'确认解除关联':'确认永久删除')+'</button>' : '') + '</div>';
       dialog.querySelector('[data-cancel]').onclick = () => dialog.close();
       const confirm = dialog.querySelector('[data-confirm]');
       if (confirm) confirm.onclick = () => execute({target, revision:plan.revision}, done, target);

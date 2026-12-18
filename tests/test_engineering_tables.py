@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import unittest
 import re
-from unittest.mock import patch
 
 from slopekg.config import PATHS
 from slopekg.engineering.engineering import (
@@ -11,7 +10,6 @@ from slopekg.engineering.engineering import (
     extract_engineering_tables,
 )
 from slopekg.graph.graph_builder import unique_stability_scenarios
-from slopekg.engineering.risk import worst_stability_record, stability_record
 
 
 class EngineeringTableTests(unittest.TestCase):
@@ -42,15 +40,6 @@ class EngineeringTableTests(unittest.TestCase):
         self.assertEqual(len(unique_stability_scenarios(results)), 2)
         self.assertNotIn("section", results[0])
         self.assertEqual(results[0]["failure_mode"], "坠落式")
-
-    def test_ambiguous_or_unscoped_records_do_not_drive_priority(self):
-        self.assertIsNone(worst_stability_record([dict(fs=0.8, status="不稳定", eligible_for_screening=False)]))
-        self.assertIsNone(worst_stability_record([dict(fs=0.8, status="不稳定", quality_issues=["conflict"])]))
-
-    def test_historical_existing_slope_is_not_a_current_observation(self):
-        row = stability_record({"node": {"props": {"analysis_scope": "现状边坡", "fs": 1.14}}})
-        self.assertFalse(row["current_status_known"])
-        self.assertTrue(row["document_scope_is_existing_slope"])
 
     def test_cross_route_and_future_heading_do_not_assign_table(self):
         parsed = {"documents": [{"id": "d", "file_name": "G555.pdf", "kind": "勘察报告"}],

@@ -13,7 +13,6 @@ import fitz
 
 from slopekg.DSHscan.pipeline import validate_outputs
 from slopekg.DSHscan.settings import VERSION
-from slopekg.assessment.hybrid_assessment import HybridAssessment
 from slopekg.core.storage import read_json, write_json
 from slopekg.library import deletion, slope_attributes as attrs, slope_library as lib, source_catalog
 from slopekg.library.slope_identity import IdentityConflict
@@ -121,9 +120,8 @@ class DossierStorageTests(unittest.TestCase):
             'source': {**state['sources'][0], 'kind':'document_excerpt', 'physical_page':1, 'quote':'height 10 m'},
             'raw_value': 10, 'unit':'m', 'version': state['version'],
             'actor': 'tester', 'reason': '人工核对原页', 'confirmed': True})
-        api = HybridAssessment(self.paths, runner=lambda *_a, **_kw: self.fail('禁止发起推理'))
-        before = api.sources(sid)
-        self.assertEqual([e['value'] for e in before['evidence']], [10])
+        before = attrs.adopted_evidence(self.paths, sid)
+        self.assertEqual([r['value'] for r in before], [10])
         if replay == 'rename':
             moved = self.pdf.with_name('renamed.pdf')
             self.pdf.rename(moved)
@@ -148,7 +146,7 @@ class DossierStorageTests(unittest.TestCase):
         adopted, = attrs.view(self.paths, sid)['adopted_records']
         self.assertEqual(adopted['raw_value'], 10)
         self.assertTrue(adopted['assessment_eligible'], adopted['issues'])
-        self.assertEqual(api.sources(sid), before)
+        self.assertEqual(attrs.adopted_evidence(self.paths, sid), before)
         self.assertEqual(lib.receipt_for_run(self.paths, self.current['run_id'])['counts']['adopted_fields'], 1)
         if not replay and not partial:
             other = lib.detail(self.paths, snapshot_id=result['snapshots'][0]['id'])
@@ -156,7 +154,7 @@ class DossierStorageTests(unittest.TestCase):
             self.assertNotEqual(other['sources'][0]['id'], binding['id'])
             self.assertNotEqual(other['sources'][0]['record_id'], version['record_id'])
             self.delete(deletion.ref('task', earlier['run_id'], 'agent'))
-            self.assertEqual(api.sources(sid), before)
+            self.assertEqual(attrs.adopted_evidence(self.paths, sid), before)
 
     def test_partial_older_result_with_conflicting_value(self):
         self.assert_reingest()

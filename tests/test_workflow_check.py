@@ -14,7 +14,6 @@ class WorkflowCheckTests(unittest.TestCase):
             "/api/documents": {"count": 0, "rows": []},
             "/api/graph": {"nodes": [], "edges": []},
             "/api/rules/library": {"publication_status": "not_generated", "execution_enabled": False},
-            "/api/risk/rules": {"execution_enabled": False},
             "/api/multimodal/assets": {"count": 0, "assets": []},
             "/api/multimodal/quality": {"summary": {}},
             "/api/monitoring/catalog": {"status": "not_imported", "series": []},
@@ -31,7 +30,7 @@ class WorkflowCheckTests(unittest.TestCase):
     def test_empty_sources_are_waiting_not_successful_acceptance(self):
         result = self.run_check(self.payloads())
         self.assertEqual(result["status"], "partial")
-        self.assertEqual(result["counts"], {"waiting": 10, "passed": 1})
+        self.assertEqual(result["counts"], {"waiting": 9, "passed": 1})
         self.assertFalse(result["exports"])
 
     def test_disconnected_server_does_not_hide_other_check_results(self):
@@ -39,8 +38,8 @@ class WorkflowCheckTests(unittest.TestCase):
             raise ConnectionError("local service unavailable")
         result = run_workflow_checks(fail, Mock())
         self.assertEqual(result["status"], "failed")
-        self.assertEqual(len(result["checks"]), 11)
-        self.assertEqual(result["counts"], {"failed": 8, "waiting": 3})
+        self.assertEqual(len(result["checks"]), 10)
+        self.assertEqual(result["counts"], {"failed": 8, "waiting": 2})
 
     def test_unparsed_source_is_a_failure_even_if_old_graph_exists(self):
         payloads = self.payloads()
@@ -54,9 +53,9 @@ class WorkflowCheckTests(unittest.TestCase):
         payloads["/api/graph"] = {"nodes": [{"id": "s1", "type": "Slope"}],
                                   "edges": [{"source": "s1", "target": "missing"}]}
         result = self.run_check(payloads)
-        self.assertIn("不存在的实体", self.by_id(result, "graph_risk")["detail"]["message"])
+        self.assertIn("不存在的实体", self.by_id(result, "graph")["detail"]["message"])
 
-    def test_published_graph_and_screening_must_share_slope_and_source_versions(self):
+    def test_published_graph_and_completeness_must_share_slope_and_source_versions(self):
         payloads = self.payloads()
         payloads["/api/documents"] = {"count": 1, "rows": [{"file_name": "sample.pdf", "parsed": True, "stale": False}]}
         slope = {"id": "s1", "type": "Slope"}
@@ -65,24 +64,20 @@ class WorkflowCheckTests(unittest.TestCase):
         payloads["/api/slopes"] = {"count": 1, "rows": [slope]}
         payloads["/api/slopes/s1"] = {"slope": slope}
         payloads["/api/completeness"] = {"reports": [{"slope_id": "s1"}], "summary": {"ready": 0}}
-        risk = {"formal_risk_assessment_enabled": False, "assessments": [{"slope_id": "s1", "formal_risk_level": None}]}
-        payloads["/api/risk/screening"] = risk
-        payloads["/api/risk/screening?slope_id=s1"] = risk
-        payloads["/api/risk/evaluation"] = {"metrics": None}
         result = self.run_check(payloads)
         self.assertEqual(self.by_id(result, "documents")["status"], "passed")
-        self.assertEqual(self.by_id(result, "graph_risk")["status"], "passed")
+        self.assertEqual(self.by_id(result, "graph")["status"], "passed")
         payloads["/api/parsed/documents"]["rows"][0]["source_sha256"] = "version2"
-        risk["formal_risk_assessment_enabled"] = True
+        payloads["/api/completeness"]["reports"][0]["slope_id"] = "different"
         result = self.run_check(payloads)
         self.assertEqual(self.by_id(result, "documents")["status"], "failed")
-        self.assertEqual(self.by_id(result, "graph_risk")["status"], "failed")
+        self.assertEqual(self.by_id(result, "graph")["status"], "failed")
 
-    def test_rule_execution_state_disagreement_is_not_candidate_success(self):
+    def test_manual_rules_are_visible_even_before_source_extraction(self):
         payloads = self.payloads()
-        payloads["/api/risk/rules"]["execution_enabled"] = True
+        payloads["/api/rules/library"]["rules"] = [{"id": "manual_rule_1"}]
         result = self.run_check(payloads)
-        self.assertEqual(self.by_id(result, "rules")["status"], "failed")
+        self.assertEqual(self.by_id(result, "rules")["detail"]["rules"], 1)
 
     def test_mid_check_version_change_rejects_mixed_snapshot(self):
         payloads = self.payloads()

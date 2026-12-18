@@ -1,4 +1,4 @@
-"""本机高德 JS API 配置。仅为地图样式和坐标转换附加安全密钥。"""
+"""本机高德 JS API 配置。仅为地图样式、地名查询和坐标转换附加安全密钥。"""
 from contextlib import closing
 from http.client import HTTPException, HTTPSConnection
 from ipaddress import ip_address
@@ -11,6 +11,7 @@ from .core.storage import read_json, write_json
 CONFIG = "/api/amap/config"
 PREFIX = "/_AMapService"
 UPSTREAMS = {
+    "/v3/geocode/geo": "restapi.amap.com",
     "/v4/map/styles": "webapi.amap.com",
     "/v3/assistant/coordinate/convert": "restapi.amap.com",
 }

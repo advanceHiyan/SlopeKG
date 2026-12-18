@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 
 from . import attribute_contract, attribute_journal, slope_library as lib
 from . import recognition_cells, slope_subjects
+from .fact_scope import normalize_fact_scope
 from .recognition_cells import part_key
 from .slope_identity import same_scope_since
 
@@ -37,7 +38,6 @@ def _actor(body):
 
 
 def _scope(value, slope_id):
-    from ..assessment.evidence_contract import normalize_fact_scope
     scope = normalize_fact_scope(value or {}, object_id=slope_id)
     owner = scope['subject']
     if owner.get('part_raw') and not part_key(owner['part_raw']):
@@ -46,8 +46,15 @@ def _scope(value, slope_id):
 
 
 def _stored(db, slope_id):
-    return [attribute_journal.read(r) for r in db.execute(
+    rows = [attribute_journal.read(r) for r in db.execute(
         'SELECT * FROM attribute_records WHERE slope_id=? ORDER BY created_at,record_id', (slope_id,))]
+    linked = [r for r in rows if r['entry_kind']=='dossier' and r['status']=='adopted'
+              and r['fact_scope'].get('related_subjects')]
+    if linked:
+        groups = attribute_journal.combination_revisions(db,slope_id)
+        for row in linked:
+            row['combination_revisions'] = groups.get(row['record_id'],{})
+    return rows
 
 
 def _source_rows(detail):
@@ -60,10 +67,18 @@ def _source_rows(detail):
 
 
 def _archived_figures(detail):
-    return [{'binding_id': b['id'], 'snapshot_id': b['snapshot']['id'], 'index': index,
-             'page': asset['page'], 'caption': asset.get('caption', ''), 'document': b['snapshot']['document'],
-             'label': b['label'], 'image_url': asset['image_url'], 'identity_ready': b['identity_ready']}
-            for b in detail['sources'] for index, asset in enumerate(b['snapshot']['figures'])]
+    # A multi-object intake repeats the same catalog on every bound object.
+    # Offer each source region once, preferring the verified slope binding.
+    options = {}
+    for b in sorted(detail['sources'], key=lambda b: (not b['identity_ready'], bool(b.get('subject_id')))):
+        snap = b['snapshot']
+        for index, asset in enumerate(snap['figures']):
+            options.setdefault((snap['id'], index), {
+                'binding_id': b['id'], 'snapshot_id': snap['id'], 'index': index,
+                'page': asset['page'], 'caption': asset.get('caption', ''), 'kind': asset.get('kind'),
+                'document': snap['document'], 'pdf_url': snap['pdf_url'], 'label': b['label'],
+                'image_url': asset['image_url'], 'identity_ready': b['identity_ready']})
+    return list(options.values())
 
 
 def _version(detail, entries, compiled):
@@ -249,6 +264,12 @@ def _reference_source(paths, source, detail, actor, kind, raw_value, checks=None
 
 def _record_issues(paths, record, detail, checks=None):
     issues = []
+    if 'combination_revisions' in record:
+        revisions = record['combination_revisions']
+        current = {s['id']:s['scope_revision'] for s in detail['subjects']}
+        if (sorted(revisions) != record['fact_scope']['related_subjects'] or
+                any(current.get(k)!=v for k,v in revisions.items())):
+            issues.append('组合成员不完整或范围已变化，请核对原文组合依据')
     if record.get('subject_ancestry'):
         current={s['id']:s['scope_revision'] for s in detail['subjects']}
         if any(current.get(key)!=rev for key,rev in record['subject_ancestry'].items()):
@@ -275,6 +296,10 @@ def _record_issues(paths, record, detail, checks=None):
                 issues.append('原件归属已有变更，请重新核对属性来源')
         except (OSError, ValueError, KeyError) as exc:
             issues.append(str(exc))
+    elif source.get('verification') == 'uploaded_image':
+        if checks is not None and checks.db is not None and not checks.db.execute(
+                'SELECT 1 FROM slope_photo_bytes WHERE record_id=?', (record['record_id'],)).fetchone():
+            issues.append('上传图片缺失')
     elif source['kind'] == 'reference_registration':
         try:
             verified = _reference_value(paths, record['collection_kind'], record['raw_value'], detail, checks)
@@ -301,7 +326,14 @@ def _position(row):
     condition = (code if code and code == recognition_cells.explicit_scenario(scenario['raw'])
                  else _key_text(scenario['raw']))
     moment = (when['precision'], when['start'], when['end']) if when['start'] else _key_text(when['raw'])
+    if condition == '现在工况':
+        condition = '现状工况'
     return where, moment, scope.get('stage') or 'unknown', condition
+
+
+def _unit_group(row):
+    scope = row['fact_scope']
+    return _key_text(scope.get('calculation_unit')), tuple(scope.get('related_subjects',()))
 
 
 def _record_key(row):
@@ -314,16 +346,35 @@ def _record_key(row):
     # Identical narrative statements can share citations. Independent statements
     # coexist; a table/row number must never manufacture a second scalar.
     statement = ''
-    if row.get('cardinality') == 'many' or code in ('conclusion','remarks','design_note',
-            'deformation_signs','rockfall_evidence','protection_engineering.description','maintenance_history.maintenance_content'):
+    # A block can fail in several ways. With an explicit mode the axes below
+    # identify it, so contradictory descriptions of that mode still compete.
+    # Without one the description itself distinguishes the reported mechanisms.
+    if (row.get('cardinality') == 'many' or code in ('conclusion','remarks','design_note',
+            'deformation_signs','rockfall_evidence','protection_engineering.description','maintenance_history.maintenance_content')
+            or (code == 'body.failure_mode' and not scope.get('mode'))):
         statement = _key_text(row['normalized_value'])
     position = _position(row)
     key = '' if row.get('subject_id') or code.startswith('stability.') else _key_text(row.get('item_key'))
     axes = [_key_text(scope.get(k)) for k in ('mode','method','symbol','topic','parameter_kind','measure_kind')]
+    if code == 'facility_dimensions':
+        # Both paths (form and manual input) must agree on synonyms.
+        axis = recognition_cells.dimension(axes[4] or axes[5])
+        if axis and (not axes[5] or recognition_cells.dimension(axes[5]) == axis):
+            axes[4:6] = [axis, '']
+    if code == 'material.layer_thickness_m' and row.get('subject_id'):
+        # The subject identifies the material. A sublayer/position within
+        # that material is an independent axis, even under the same subject.
+        part = part_key(scope['subject']['part_raw'])
+        if part:
+            axes.append(part)
+    # Keep keys of unqualified cells stable. Source-local IDs have already
+    # been translated to physical owners by the time this key is computed.
+    if any(_unit_group(row)):
+        axes.append(_unit_group(row))
     # A narrative without a calculation context may have a source heading as
     # its only topic. Never split comparable calculations by a table row id.
     if (code == 'stability.conclusion' and not scope.get('topic') and not scope.get('method')
-            and not scope.get('mode') and not scope['scenario'].get('raw')
+            and not any(_unit_group(row)) and not scope.get('mode') and not scope['scenario'].get('raw')
             and not scope.get('symbol') and not row.get('subject_id')
             and not scope['subject'].get('part_raw')):
         heading = _key_text(row.get('item_key'))
@@ -355,7 +406,8 @@ def _check_cells(active, proposed, compiled):
                 where, moment, stage, scenario = _position(parent)
                 other, time, at_stage, situation = _position(child)
                 if ((where and where not in (other,'@whole') and where not in child.get('subject_ancestry',{}))
-                        or (moment,stage,scenario) != (time,at_stage,situation)):
+                        or (moment,stage,scenario) != (time,at_stage,situation)
+                        or any(p and p != c for p,c in zip(_unit_group(parent),_unit_group(child)))):
                     continue
                 if parent['normalized_value'] not in cond['in']:
                     raise AttributeConflict('同一范围内，'+parent['field_label']+'与'+child['field_label']+'矛盾，请核实原值和适用范围')
@@ -377,10 +429,18 @@ def _view(paths, detail, entries, compiled, checks=None):
             previous = current.get(_record_key(row))
             if previous:
                 row['current_record_id'] = previous['record_id']
-        row['position_key'] = lib.digest([row.get('subject_id') or _key_text(row['item_key']), _position(row)])
+        row['position_key'] = lib.digest([row.get('subject_id') or _key_text(row['item_key']), _position(row), _unit_group(row)])
         row['admissible'] = row['entry_kind']=='dossier' and row['status']=='adopted' and not row['issues']
         row['assessment_eligible'] = (row['admissible'] and row['collection_kind']=='attribute'
                                       and row['field_code']!='design_note' and row['fact_scope'].get('stage')!='design')
+    available = {r['subject_id'] for r in adopted if r['assessment_eligible'] and r.get('subject_id')
+                 and not r['fact_scope'].get('related_subjects')}
+    for row in adopted:
+        missing = set(row['fact_scope'].get('related_subjects',[])) - available
+        if missing:
+            row['missing_related_subjects'] = sorted(missing)
+            row['issues'].append('组合成员缺少可用的已采用资料，仅保留原文记录，不能核实组合')
+            row['assessment_eligible'] = False
     return {'slope_id': detail['slope']['id'], 'identity_revision': detail['identity']['revision'],
             'version': _version(detail, entries, compiled),
             'records_version': lib.digest(entries),
@@ -423,7 +483,7 @@ def _write_result(db, paths, detail, compiled, checks, row):
     return result
 
 
-def save_adopted(paths, body):
+def save_adopted(paths, body, *, photo=None):
     """A manual edit always names its own basis and cannot re-classify source material."""
     if body.get('confirmed') is not True or body.get('decision', 'adopt') != 'adopt':
         raise ValueError('请确认已核对原值、依据和适用范围，并同意采用')
@@ -434,9 +494,16 @@ def save_adopted(paths, body):
     with lib.database(paths) as db, PdfChecks(paths, db=db) as checks:
         detail, compiled, rows = _write_state(db, paths, body.get('slope_id'), body.get('version'))
         latest = {r['record_id']: r for r in rows}
-        record = _build_record(paths, body, detail, compiled, latest, checks)
+        if photo is not None:
+            if body.get('record_id') or body.get('field_code')!='photos':
+                raise ValueError('单坡上传仅可新增照片')
+            if any(r['source'].get('image_sha256') == photo['ref']['image_sha256'] for r in rows):
+                raise AttributeConflict('本坡已有相同图片，请查看本坡图件')
+        record = _build_record(paths, body, detail, compiled, latest, checks, photo=photo)
         previous = latest.get(record['record_id'])
         if previous:
+            if previous['source'].get('verification') == 'uploaded_image':
+                raise ValueError('上传原图不能替换，请另行上传')
             if previous['is_field_report'] or previous['status'] != 'adopted':
                 raise AttributeConflict('不能覆写原始上报或已撤回的档案值')
             # Keep the original author if we are only fixing a different property of a row.
@@ -452,6 +519,12 @@ def save_adopted(paths, body):
                 and r['raw_value'] == record['raw_value'] for r in rows if r['status'] == 'adopted'):
             raise AttributeConflict('该引用已登记，请直接修订原记录')
         adopt_rows(db, compiled, rows, [record], method='save_adopted')
+        if photo is not None:
+            # Only original uploads need bytes. Store once in the same transaction.
+            db.execute('''CREATE TABLE IF NOT EXISTS slope_photo_bytes(
+                record_id TEXT PRIMARY KEY REFERENCES attribute_records(record_id) ON DELETE CASCADE,
+                content BLOB NOT NULL)''')
+            db.execute('INSERT INTO slope_photo_bytes VALUES (?,?)', (record['record_id'],photo['content']))
         return _write_result(db, paths, detail, compiled, checks, record)
 
 
@@ -475,7 +548,7 @@ def adopt_rows(db, compiled, rows, proposed, *, method, operation=None):
         attribute_journal.save(db, record, approval, operation)
 
 
-def _build_record(paths, body, detail, compiled, records, checks=None):
+def _build_record(paths, body, detail, compiled, records, checks=None, *, photo=None):
     """A single typed write contract for a manual entry and an adopted form cell."""
     slope_id = detail['slope']['id']
     actor, reason = _actor(body)
@@ -501,13 +574,32 @@ def _build_record(paths, body, detail, compiled, records, checks=None):
     else:
         if unit:
             raise ValueError('附件与外链无需填写单位')
-        source = _reference_source(paths, body.get('source'), detail, actor, spec['collection_kind'], raw_value, checks)
+        if photo is not None and spec['collection_kind']=='attachment':
+            raw_value = [photo['ref']]
+            source = dict(kind='reference_registration', verification='uploaded_image',
+                          registrant=actor, registered_at=date.today().isoformat(), recorded_by=actor,
+                          basis=reason, **photo['ref'])
+        else:
+            source = _reference_source(paths, body.get('source'), detail, actor, spec['collection_kind'], raw_value, checks)
         normalization = {'normalized_value': deepcopy(raw_value), 'normalization_status': 'reference_only'}
     raw_scope = body.get('fact_scope')
     if spec['code']=='design_note' and isinstance(raw_scope or {},dict):
         raw_scope={**(raw_scope or {}),'stage':'design','role':'design'}
     fact_scope = _scope(raw_scope, slope_id)
     recognition_cells.check_scope(spec['code'], fact_scope)
+    if fact_scope.get('related_subjects') or fact_scope.get('calculation_unit'):
+        labels = []
+        if not body.get('candidate_reference'):
+            subjects = {s['id']:s['label'] for s in detail['subjects']}
+            for sid in fact_scope.get('related_subjects',[]):
+                if sid not in subjects:
+                    raise ValueError('组合成员必须属于本坡')
+                labels.append(subjects[sid])
+        if source['kind'] not in ('document_excerpt','field_observation'):
+            raise ValueError('计算单元和组合成员须有原文或现场记录')
+        quotes = ([r['quote'] for r in source['references']] if source['kind']=='document_excerpt'
+                  else [source['original_description']])
+        recognition_cells.check_scope_quotes(fact_scope, quotes, labels)
     if source['kind'] == 'reference_registration' and fact_scope['observation_time']['precision'] != 'unknown':
         raise ValueError('引用登记时间不是现场观察时间；引用记录不提供工程观测结论')
     if source['kind'] == 'field_observation':
@@ -549,6 +641,8 @@ def _build_record(paths, body, detail, compiled, records, checks=None):
               'dictionary_version': compiled['dictionary_version'], 'dictionary_fingerprint': compiled['fingerprint'],
               'definition_hash': spec['definition_hash'], 'identity_signature': detail['identity']['scope_revision']}
     slope_subjects.prepare(body,record,spec,detail,previous)
+    if record.get('subject_id') in fact_scope.get('related_subjects',[]):
+        raise ValueError('组合成员不能包含事实主体自身')
     return record
 
 

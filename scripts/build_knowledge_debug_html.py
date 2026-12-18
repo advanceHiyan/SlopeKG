@@ -101,13 +101,6 @@ def collect_source():
         if len(matches) != 1:
             raise ValueError('源码模块位置不唯一或不存在：'+name)
         files[name] = source(matches[0].relative_to(ROOT).as_posix())
-    files.update({
-        'assessment_debug_flow':source('src/slopekg/standard_assessment/debug_flow.py'),
-        'assessment_debug_http':source('src/slopekg/standard_assessment/debug_http.py'),
-        'assessment_knowledge_bridge':source('src/slopekg/standard_assessment/knowledge_bridge.py'),
-        'assessment_service':source('src/slopekg/standard_assessment/service.py'),
-        'assessment_workflow':source('src/slopekg/standard_assessment/workflow.py'),
-    })
     tree=ast.parse(files['knowledge_settings']['text'])
     defaults={}
     for node in ast.walk(tree):
@@ -234,17 +227,6 @@ def main():
     if failure_trace.is_file():data['document_failure_trace']=read_json(failure_trace)
     agent_trial=ROOT/'outputs/20261107_第五路Agent/verification.json'
     if agent_trial.is_file():data['agent_trial']=read_json(agent_trial)
-    agent_risk=ROOT/'outputs/20261107_DSH边坡风险测试/测试摘要.json'
-    if agent_risk.is_file():
-        r=read_json(agent_risk)
-        assert r['hidden_scope_used'] is False
-        data['agent_risk_trial']={k:r[k] for k in ('scope','actual_model_requests','standard_matches','dynamic_matches',
-                                                  'case_count','direct_agent_entry','future_forecast_validated')}
-    agent_direct=ROOT/'outputs/20261109_第五路直接评估/核验汇总.json'
-    if agent_direct.is_file():
-        direct=read_json(agent_direct)
-        assert direct['hidden_used'] is False
-        data['agent_assessment_direct']=direct
     if simplified.is_file():
         comparison=read_json(simplified)
         data['document_v02']={k:comparison[k] for k in ('scope','workflow_complete','document_status','summary',

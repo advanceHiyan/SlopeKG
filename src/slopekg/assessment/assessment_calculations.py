@@ -9,15 +9,16 @@ surface or infers engineering parameters or applicability from missing data.
 from __future__ import annotations
 
 from copy import deepcopy
-from functools import lru_cache
 import math
 from typing import Any
 
 
-VERSION = "1.0.0-trial"
-PROJECT_VERSION = "1.1.0-project-20261127-formula"
 PROJECT_METHODS = {"circular_project_20261127", "planar_project_20261127"}
-NORMAL_SCENARIOS = {"normal", "natural"}
+MECHANICS = PROJECT_METHODS | {"bishop_d30", "imbalance_d30", "thrust_3334"}
+SCENARIOS = {"normal": "正常", "natural": "天然", "rain": "降雨", "storm": "暴雨",
+             "saturated": "饱和", "water": "其他水作用", "rainfall": "降雨", "rainstorm": "暴雨",
+             "暴雨": "暴雨", "连续降雨": "连续降雨", "饱和": "饱和"}
+RAIN_SCENARIOS = {"rain", "rainfall", "storm", "rainstorm", "暴雨", "连续降雨"}
 
 
 class _Missing(ValueError):
@@ -90,7 +91,8 @@ def _slices(data: dict, method: str) -> list[dict]:
         prefix = f"slices[{i}]."
         if not isinstance(row, dict):
             raise ValueError(prefix + "必须为对象")
-        _keys(row, fields, prefix)
+        extra = _EXTRA_LOAD.get(method)
+        _keys(row, fields | {extra} if extra else fields, prefix)
         a, phi = _angles(row, prefix)
         item = {"alpha": a, "tan_phi": math.tan(phi),
                 "c": _number(row, "c_kpa", prefix, minimum=0)}
@@ -105,6 +107,10 @@ def _slices(data: dict, method: str) -> list[dict]:
             item["length"] = _number(row, "l_m", prefix, positive=True)
             item["weight"] = _number(row, "wq_kn" if method == "imbalance_d30" else "w_kn_m",
                                      prefix, positive=True)
+            if extra in row:
+                item["weight"] += _number(row, extra, prefix)
+                if item["weight"] <= 0:
+                    raise ValueError(prefix + "计入附加荷载后的竖向合力必须为正")
         if not math.isfinite(item["weight"]):
             raise ValueError(prefix + "合力超过数值范围")
         result.append(item)
@@ -202,12 +208,21 @@ def _bracket_bounds(bracket):
     return lo, hi
 
 
+def _target(data, count):
+    # One-based, measured at the downstream boundary of the indicated slice.
+    index = data.get("target_slice", count)
+    if type(index) is not int or not 1 <= index <= count:
+        raise ValueError(f"请指定第 1 至 {count} 条块的出口位置")
+    return index
+
+
 def _imbalance(data: dict) -> dict:
-    _keys(data, {"scenario", "width_m", "slices", "e0_kn", "alpha0_deg", "fs", "bracket", "solver"})
+    _keys(data, {"scenario", "width_m", "slices", "e0_kn", "alpha0_deg", "fs", "bracket", "solver", "target_slice"})
     width = _number(data, "width_m", positive=True)
     initial = _number(data, "e0_kn")
     initial_angle = _initial_angle(data, initial)
     slices = _slices(data, "imbalance_d30")
+    target = _target(data, len(slices))
     if "fs" in data and "bracket" in data:
         raise ValueError("fs正算与bracket反算只能选择一种")
     if "fs" not in data and "bracket" not in data:
@@ -232,8 +247,9 @@ def _imbalance(data: dict) -> dict:
     if "fs" in data:
         fs = _number(data, "fs", positive=True)
         force, rows = evaluate(fs)
-        return _ok(force, "kN", {"fs": fs, "slices": rows, "width_m": width,
-                   "negative_force_policy": "preserve"}, "给定Fs的末条剩余推力；D30本式保留负值")
+        return _ok(rows[target-1]["remaining_kn"], "kN", {"fs": fs, "slices": rows, "width_m": width,
+                   "target_slice": target, "terminal_kn": force, "negative_force_policy": "preserve"},
+                   f"给定 Fs 时第 {target} 条块出口剩余推力，保留负值")
     bracket = data["bracket"]
     lo, hi = _bracket_bounds(bracket)
     f_lo, rows_lo = evaluate(lo)
@@ -242,11 +258,20 @@ def _imbalance(data: dict) -> dict:
     force_tolerance = settings["relative_tolerance"] * scale
     details = {"solver": settings, "bracket": list(bracket), "force_tolerance_kn": force_tolerance,
                "negative_force_policy": "preserve", "iterations": []}
+    def solved(root, rows, force):
+        detail = {**details, "slices": rows, "terminal_residual_kn": force}
+        message = "按给定滑面末条剩余推力为零反算 Fs"
+        if "target_slice" in data:
+            remaining = rows[target-1]["remaining_kn"]
+            detail.update(target_slice=target, target_remaining_kn=remaining)
+            message += f"，该 Fs 下第 {target} 条块出口剩余推力 {remaining:.6g} kN"
+        return _ok(root, "1", detail, message)
+
     # Exact endpoint roots are accepted; a merely small residual does not bypass
     # the sign-change requirement and silently select an arbitrary Fs.
     if f_lo == 0 or f_hi == 0:
         root, rows = (lo, rows_lo) if f_lo == 0 else (hi, rows_hi)
-        return _ok(root, "1", {**details, "slices": rows, "terminal_residual_kn": 0.0})
+        return solved(root, rows, 0.0)
     if (f_lo > 0) == (f_hi > 0):
         return _failed("给定区间未形成根包围，不能自动扩展区间或报告Fs",
                        {**details, "endpoint_residuals_kn": [f_lo, f_hi]})
@@ -256,8 +281,7 @@ def _imbalance(data: dict) -> dict:
         details["iterations"].append({"iteration": iteration, "fs": mid, "terminal_residual_kn": force})
         if force == 0 or (hi - lo <= settings["relative_tolerance"] * max(1.0, mid)
                           and abs(force) <= force_tolerance):
-            return _ok(mid, "1", {**details, "slices": rows, "terminal_residual_kn": force},
-                       "给定正值区间内终端推力求根完成；未搜索其他滑面或区间")
+            return solved(mid, rows, force)
         if (force > 0) == (f_lo > 0):
             lo, f_lo = mid, force
         else:
@@ -265,9 +289,45 @@ def _imbalance(data: dict) -> dict:
     return _failed("终端推力求根未收敛，未返回有效Fs", details)
 
 
+# JTG/T 3334—2018 表5.2.3 正常工况。注4 单列临时工程，不能将其并入普通区间。
+_NORMAL_KS = {"Ⅰ级": (1.20, 1.30), "Ⅱ级": (1.15, 1.20), "Ⅲ级": (1.10, 1.15),
+              "临时工程（按注4取值）": (1.05, 1.05)}
+_RAIN_KS = {"Ⅰ级": (1.10, 1.20), "Ⅱ级": (1.10, 1.15), "Ⅲ级": (1.05, 1.10)}
+
+
+def _design_ks(data):
+    ks = _number(data, "ks", minimum=1.05, maximum=1.30)
+    grade = data.get("grade")
+    if grade is None:
+        raise _Missing("grade")
+    if not isinstance(grade, str) or grade not in _NORMAL_KS:
+        raise ValueError("请按表5.2.3选择滑坡防治安全等级或临时工程。")
+    low, high = _NORMAL_KS[grade]
+    if not low <= ks <= high:
+        bounds = f"{low:.2f}～{high:.2f}" if low != high else f"{low:.2f}"
+        raise ValueError(f"{grade}的正常工况设计安全系数应为{bounds}，请核对选值依据。")
+    return ks
+
+
 def _thrust(data: dict) -> dict:
-    _keys(data, {"scenario", "ks", "t0_kn_m", "alpha0_deg", "slices"})
+    _keys(data, {"scenario", "grade", "ks", "t0_kn_m", "alpha0_deg", "slices", "target_slice"})
+    if data["scenario"] == "normal":
+        return _thrust_transfer(data, _design_ks(data))
+    # The force recurrence can be studied independently of a code compliance check.
     ks = _number(data, "ks", positive=True)
+    result = _thrust_transfer(data, ks)
+    note = "按给定 Ks 条件试算，未作正常工况设计判定"
+    if data["scenario"] in RAIN_SCENARIOS and data.get("grade") in _RAIN_KS:
+        lo, hi = _RAIN_KS[data["grade"]]
+        note += f"。若按非正常Ⅰ，{data['grade']}要求 {lo:.2f}～{hi:.2f}"
+        if not lo <= ks <= hi:
+            note += "，所给 Ks 在区间外"
+    result["message"] += "。" + note
+    return result
+
+
+def _thrust_transfer(data: dict, ks: float) -> dict:
+    """Transfer mechanics for a supplied Ks, independently of engineering selection."""
     force = _number(data, "t0_kn_m", minimum=0)
     previous_angle = _initial_angle(data, force)
     rows = []
@@ -282,10 +342,12 @@ def _thrust(data: dict) -> dict:
         rows.append({"slice": i + 1, "psi": psi, "incoming_kn_m": incoming,
                      "raw_thrust_kn_m": raw, "remaining_kn_m": force, "negative_clamped": raw < 0})
         previous_angle = s["alpha"]
-    return _ok(force, "kN/m", {"ks": ks, "slices": rows,
+    target = _target(data, len(rows))
+    return _ok(rows[target-1]["remaining_kn_m"], "kN/m", {"ks": ks, "slices": rows,
+               "target_slice": target, "terminal_kn_m": force,
                "maximum_at_supplied_boundaries_kn_m": max(r["remaining_kn_m"] for r in rows),
                "negative_force_policy": "clamp_to_zero_each_slice"},
-               "正常工况给定条块的末条设计推力；Ks为输入设计值，非反算Fs")
+               f"第 {target} 条块出口设计推力（Ks={ks:g}）")
 
 
 def _stability_gb(data: dict) -> dict:
@@ -304,9 +366,14 @@ def _stability_gb(data: dict) -> dict:
 
 
 def _stability_3334(data: dict) -> dict:
-    _keys(data, {"scenario", "fs", "ks"})
+    _keys(data, {"scenario", "fs", "ks", "grade"})
     fs = _number(data, "fs", minimum=0)
-    ks = _number(data, "ks", minimum=1.05)
+    if fs < 1.05 and "ks" not in data:
+        if "grade" in data and data["grade"] not in tuple(_NORMAL_KS):
+            raise ValueError("请核对滑坡防治安全等级。")
+        return _ok("不稳定" if fs < 1 else "欠稳定", "state", {"fs":fs},
+                   "3334 表5.1.5 正常工况，Fs＜1.05 的分档不需要设计安全系数。")
+    ks = _design_ks(data)
     label = "不稳定" if fs < 1 else "欠稳定" if fs < 1.05 else "基本稳定" if fs < ks else "稳定"
     return _ok(label, "state", {"fs": fs, "ks": ks}, "3334表5.1.5正常工况稳定状态")
 
@@ -448,23 +515,50 @@ _FUNCTIONS = {"bishop_d30": _bishop, "imbalance_d30": _imbalance, "thrust_3334":
               "circular_project_20261127": _project_circular, "planar_project_20261127": _project_planar}
 
 
+_EXTRA_LOAD = {"imbalance_d30": "extra_kn", "thrust_3334": "extra_kn_m"}
+
+
+def _mechanics(method, inputs):
+    scenario = inputs["scenario"]
+    if scenario not in SCENARIOS:
+        raise _NotApplicable("该式未提供所选工况的作用项，请核对荷载与工况。")
+    data = dict(inputs)
+    basis = data.pop("parameter_basis", None)
+    result = _FUNCTIONS[method](data)
+    if result["status"] != "ok":
+        return result
+    rows = data.get("slices", [data])
+    dynamic = method in PROJECT_METHODS and any(row["pw_kn_m"] > 0 for row in rows)
+    strength = {"reduced": "采用饱和参数折减（输入值已折减，不再重复折减）",
+                "original": "采用原参数，未作饱和折减"}.get(basis, "按输入参数计算，未注明是否已作饱和折减")
+    water = "已计入给定动水压力合力 Pw" if dynamic else "未计入动水压力"
+    scope = f"{SCENARIOS[scenario]}工况，{strength}，{water}，未计入裂隙水压力和独立孔压项"
+    result["intermediates"]["工况与水作用"] = scope
+    if method in _EXTRA_LOAD:
+        extra = _EXTRA_LOAD[method]
+        unit = "kN" if extra == "extra_kn" else "kN/m"
+        loads = [f"第 {i} 条块 {r[extra]:g} {unit}" for i, r in enumerate(rows, 1) if r.get(extra)]
+        if loads:
+            scope += "。另加竖向荷载 " + "、".join(loads)
+    result["message"] = f"{scope}。{result['message']}"
+    return result
+
+
 def calculate(method_id: str, inputs: dict) -> dict:
     """Return a JSON-safe trial receipt, never raise for invalid user input."""
     result = {"method_id": method_id if isinstance(method_id, str) else None,
-              "method_version": PROJECT_VERSION if isinstance(method_id, str) and method_id in PROJECT_METHODS else VERSION,
               "status": "invalid_input", "value": None,
-              "unit": None, "intermediates": {}, "missing": [], "message": "",
-              "engineering_validation": "not_established"}
+              "unit": None, "intermediates": {}, "missing": [], "message": ""}
     try:
         if not isinstance(method_id, str) or method_id not in _FUNCTIONS:
             raise ValueError("未注册的计算方法")
         if not isinstance(inputs, dict):
             raise ValueError("inputs必须为对象")
-        if method_id in {"bishop_d30", "imbalance_d30", "thrust_3334", "stability_3334"} | PROJECT_METHODS:
+        if method_id in MECHANICS or method_id == "stability_3334":
             _scenario(inputs)
-            if inputs["scenario"] not in NORMAL_SCENARIOS:
-                return {**result, "status": "not_applicable", "message": "本方法仅支持明确的正常/天然工况，不补造水或地震作用"}
-        result.update(_FUNCTIONS[method_id](inputs))
+        if method_id == "stability_3334" and inputs["scenario"] != "normal":
+            raise _NotApplicable("本式限 3334 第5.2.2条所指正常工况，仅写天然不能确认适用。")
+        result.update(_mechanics(method_id, inputs) if method_id in MECHANICS else _FUNCTIONS[method_id](inputs))
     except _Missing as exc:
         result.update(status="missing_input", missing=exc.paths, message=str(exc))
     except _NotApplicable as exc:
@@ -484,7 +578,13 @@ def _object(properties, required):
     return {"type": "object", "properties": properties, "required": required, "additionalProperties": False}
 
 
-_SCENARIO = {"type": "string", "title": "工况", "enum": ["normal", "natural"]}
+_CONDITIONS = {
+    "scenario": {"type": "string", "title": "工况", "enum": ["normal", "natural", "rain", "storm", "saturated", "water"]},
+    "parameter_basis": {"type": "string", "title": "抗剪参数取值（按输入值计算）", "enum": ["reduced", "original"]},
+}
+_NORMAL_3334 = {"type": "string", "title": "工况（须核实）", "enum": ["normal"]}
+_GRADE_3334 = {"type": "string", "title": "滑坡防治安全等级或临时工程", "enum": list(_NORMAL_KS)}
+_KS_3334 = _num("设计稳定安全系数 Ks", "1", minimum=1.05, maximum=1.30)
 _ANGLE_FIELDS = {"c_kpa": _num("黏聚力", "kPa", minimum=0),
                  "phi_deg": _num("摩擦角", "deg", minimum=0, exclusiveMaximum=90),
                  "alpha_deg": _num("底滑面倾角", "deg", exclusiveMinimum=-90, exclusiveMaximum=90)}
@@ -507,12 +607,19 @@ def methods() -> list[dict]:
     metadata = {
         "bishop_d30": ("简化Bishop法", "JTG D30—2015 3.6.9", [21, 22]),
         "imbalance_d30": ("不平衡推力法", "JTG D30—2015 3.6.10", [22]),
-        "thrust_3334": ("正常工况设计推力", "JTG/T 3334—2018 5.4.9", [38, 39]),
+        "thrust_3334": ("滑坡支挡设计推力与工况试算", "JTG/T 3334—2018 5.4.9", [39, 40]),
     }
     for method, (title, source, pages) in metadata.items():
-        props = {"scenario": _SCENARIO, "slices": {"type": "array", "minItems": 1, "maxItems": 10000,
-                                                  "items": _object(slice_fields[method], list(slice_fields[method]))}}
+        fields = slice_fields[method]
+        props = {**_CONDITIONS}
         required = ["scenario", "slices"]
+        if method in _EXTRA_LOAD:
+            props["target_slice"] = {"type": "integer", "minimum": 1, "title": "取推力的条块序号（出口，默认末条）"}
+            extra = _EXTRA_LOAD[method]
+            unit = "kN" if extra == "extra_kn" else "kN/m"
+            fields = {**fields, extra: _num("另加竖向荷载（已计入时留空）", unit)}
+        props["slices"] = {"type": "array", "minItems": 1, "maxItems": 10000,
+                           "items": _object(fields, list(slice_fields[method]))}
         if method != "thrust_3334":
             props.update(width_m=_num("断面外宽度；W/Q按该宽度计总力", "m", exclusiveMinimum=0), solver=_SOLVER)
             required.append("width_m")
@@ -522,20 +629,23 @@ def methods() -> list[dict]:
                          bracket={"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number", "exclusiveMinimum": 0}, "title": "反算Fs的正值区间；与fs互斥"})
             required.append("e0_kn")
         elif method == "thrust_3334":
-            props.update(ks=_num("设计稳定安全系数", "1", exclusiveMinimum=0), t0_kn_m=_num("初始传入推力", "kN/m", minimum=0),
+            props.update(grade=_GRADE_3334, ks=_num("设计稳定安全系数 Ks", "1", exclusiveMinimum=0), t0_kn_m=_num("初始传入推力", "kN/m", minimum=0),
                          alpha0_deg=_num("初始推力方向倾角，非零t0时必填", "deg", exclusiveMinimum=-90, exclusiveMaximum=90))
             required += ["ks", "t0_kn_m"]
         schema = _object(props, required)
+        if method == "thrust_3334":
+            schema.update({"if": {"properties": {"scenario": {"const": "normal"}}}, "then": {"required": ["grade"]}})
         if method == "imbalance_d30":
             schema["oneOf"] = [{"required": ["fs"], "not": {"required": ["bracket"]}},
                                {"required": ["bracket"], "not": {"required": ["fs"]}}]
         entries.append({"id": method, "title": title, "source": source, "pdf_pages": pages,
-                        "input_schema": schema, "method_version": VERSION})
+                        "input_schema": schema})
     entries += [
         {"id": "stability_gb", "title": "GB表4稳定系数列", "source": "GB/T 40112—2021 表4", "pdf_pages": [10],
          "input_schema": _object({"fs": _num("稳定系数", "1", minimum=0), "fst": _num("稳定安全系数；Fs>1时必填", "1", exclusiveMinimum=1)}, ["fs"])},
-        {"id": "stability_3334", "title": "3334正常工况稳定状态", "source": "JTG/T 3334—2018 表5.1.5", "pdf_pages": [34],
-         "input_schema": _object({"scenario": _SCENARIO, "fs": _num("稳定系数", "1", minimum=0), "ks": _num("设计稳定安全系数", "1", minimum=1.05)}, ["scenario", "fs", "ks"])},
+        {"id": "stability_3334", "title": "3334正常工况稳定状态", "source": "JTG/T 3334—2018 表5.1.5", "pdf_pages": [35],
+         "input_schema": _object({"scenario": _NORMAL_3334, "fs": _num("实算稳定系数 Fs", "1", minimum=0),
+                                  "grade": _GRADE_3334, "ks": _KS_3334}, ["scenario", "fs"])},
         {"id": "interval_score", "title": "显式区间分项取分", "source": "调用方指定已核原表及区间，未内置权重", "pdf_pages": [],
          "input_schema": _object({"x": _num("原值", "由unit声明"), "unit": {"type": "string", "minLength": 1, "maxLength": 64},
             "bands": {"type": "array", "minItems": 1, "maxItems": 1000, "items": _object({
@@ -563,7 +673,7 @@ def methods() -> list[dict]:
          "formula_lines": ["Ks = ΣRi / ΣTi", "Ni = (Gi + Gbi) cosθi + Pwi sin(αi − θi)",
                            "Ti = (Gi + Gbi) sinθi + Pwi cos(αi − θi)", "Ri = Ni tanφi + ci li"],
          "limitations": project_limitations,
-         "input_schema": _object({"scenario": _SCENARIO,
+         "input_schema": _object({**_CONDITIONS,
                                   "slices": {"type": "array", "title": "条块参数", "ui_hint": "slice_table",
                                              "minItems": 1, "maxItems": 10000,
                                              "items": _object(project_fields, list(_PROJECT_FIELDS))}}, ["scenario", "slices"])},
@@ -572,102 +682,6 @@ def methods() -> list[dict]:
          "formula_lines": ["Ks = R / T", "N = (G + Gb) cosθ + Pw sin(α − θ)",
                            "T = (G + Gb) sinθ + Pw cos(α − θ)", "R = N tanφ + c l"],
          "limitations": project_limitations,
-         "input_schema": _object({"scenario": _SCENARIO, **project_fields}, ["scenario", *_PROJECT_FIELDS])},
+         "input_schema": _object({**_CONDITIONS, **project_fields}, ["scenario", *_PROJECT_FIELDS])},
     ]
-    examples = {
-        "bishop_d30": {"scenario": "normal", "width_m": 1, "slices": [{"b_m": 2, "c_kpa": 5, "phi_deg": 30, "alpha_deg": 20, "w_kn": 100, "q_kn": 10}]},
-        "imbalance_d30": {"scenario": "normal", "width_m": 1, "e0_kn": 0, "bracket": [0.5, 4], "slices": [{"l_m": 2, "c_kpa": 5, "phi_deg": 30, "alpha_deg": 20, "wq_kn": 110}]},
-        "thrust_3334": {"scenario": "normal", "ks": 1.2, "t0_kn_m": 0, "slices": [{"l_m": 2, "c_kpa": 5, "phi_deg": 10, "alpha_deg": 30, "w_kn_m": 100}]},
-        "stability_gb": {"fs": 1, "fst": 1.2},
-        "stability_3334": {"scenario": "normal", "fs": 1, "ks": 1.2},
-        "interval_score": {"x": 20, "unit": "deg", "bands": [{"lower": 0, "upper": 30, "lower_inclusive": True, "upper_inclusive": False, "score": 85, "label": "示例区间"}]},
-        "circular_project_20261127": {"scenario": "normal", "slices": [
-            {"g_kn_m": 100, "gb_kn_m": 10, "pw_kn_m": 0, "c_kpa": 5, "phi_deg": 25, "l_m": 2, "base_angle_deg": 15},
-            {"g_kn_m": 150, "gb_kn_m": 0, "pw_kn_m": 0, "c_kpa": 8, "phi_deg": 30, "l_m": 3, "base_angle_deg": 40}]},
-        "planar_project_20261127": {"scenario": "normal", "g_kn_m": 100, "gb_kn_m": 0, "pw_kn_m": 0,
-                                  "c_kpa": 0, "phi_deg": 45, "l_m": 2, "base_angle_deg": 45},
-    }
-    for row in entries:
-        row["method_version"] = PROJECT_VERSION if row["id"] in PROJECT_METHODS else VERSION
-        row["example"] = examples[row["id"]]
-        row["example_status"] = "synthetic_software_example"
-        row["engineering_validation"] = "not_established"
     return deepcopy(entries)
-
-
-@lru_cache(maxsize=1)
-def _input_schemas():
-    return {method["id"]: method["input_schema"] for method in methods()}
-
-
-def _check_parameters(data, schema, prefix="", *, frozen=False):
-    """Check supplied fields only. The calculator reports any missing measurements."""
-    fields = schema["properties"]
-    _keys(data, set(fields), prefix)
-    for key, value in data.items():
-        spec = fields[key]
-        if spec["type"] == "number":
-            number = _number(data, key, prefix, minimum=spec.get("minimum"), maximum=spec.get("maximum"))
-            if (number <= spec.get("exclusiveMinimum", -math.inf)
-                    or number >= spec.get("exclusiveMaximum", math.inf)):
-                raise ValueError(f"{prefix}{spec.get('title', key)}超出允许范围")
-        elif "enum" in spec and value not in spec["enum"]:
-            raise ValueError(f"{spec.get('title', key)}应为已支持的选项")
-        elif key == "solver":
-            _settings(data)
-        elif key == "bracket":
-            if "fs" in data:
-                raise ValueError("正算稳定系数和反算区间只能选择一种")
-            _bracket_bounds(value)
-        elif key == "slices":
-            if not isinstance(value, list) or not spec["minItems"] <= len(value) <= spec["maxItems"]:
-                raise ValueError("条块数量不符合要求")
-            for i, row in enumerate(value):
-                if not isinstance(row, dict):
-                    raise ValueError(f"第 {i + 1} 个条块参数应为对象")
-                if frozen and not set(spec["items"]["required"]) <= row.keys():
-                    raise ValueError(f"第 {i + 1} 个固定条块缺少必要参数")
-                _check_parameters(row, spec["items"], f"第 {i + 1} 个条块 · ")
-                if frozen and row.get("pw_kn_m", 0) > 0 and "water_surface_angle_deg" not in row:
-                    raise ValueError(f"第 {i + 1} 个条块缺少地下水位面倾角")
-
-
-def validate_rule_parameters(method_id, fixed):
-    """A rule may freeze part of a method, but must supply the entire scoring table."""
-    if not isinstance(method_id, str) or method_id not in _input_schemas():
-        raise ValueError("未注册的计算方法")
-    if not isinstance(fixed, dict):
-        raise ValueError("规则固定参数应为对象")
-    if method_id == "interval_score":
-        if set(fixed) != {"unit", "bands"}:
-            raise ValueError("规则须设置分档与单位，测量值由试算时填写。")
-        for _ in _validated_bands(fixed):
-            pass
-    else:
-        _check_parameters(fixed, _input_schemas()[method_id], frozen=True)
-
-
-def prepare_rule_inputs(method_id, fixed, inputs, *, allow_fixed=False):
-    """Bind a trial or assessment to authoritative fixed values from its rule revision."""
-    validate_rule_parameters(method_id, fixed)
-    if not isinstance(inputs, dict):
-        raise ValueError("计算输入应为对象")
-    supplied = inputs.keys() & fixed.keys()
-    if supplied:
-        if not allow_fixed:
-            raise ValueError("请只填写本次测量参数，规则固定项不能更改。")
-        if any(inputs[key] != fixed[key] for key in supplied):
-            raise ValueError("不能通过参数覆盖规则中的固定判据")
-    # Validate echoed values too: Python equality alone accepts True for 1.
-    submitted = {**fixed, **inputs}
-    if method_id == "interval_score":
-        if supplied:
-            validate_rule_parameters(method_id, {key: submitted[key] for key in fixed})
-        if set(submitted) != {"x", "unit", "bands"}:
-            raise ValueError("请填写一个有效数值，分档与单位由规则提供。")
-        x = _number(submitted, "x")
-        if fixed["unit"] == "deg" and not 0 <= x <= 90:
-            raise ValueError("坡度应在 0° 到 90° 之间。")
-    else:
-        _check_parameters(submitted, _input_schemas()[method_id])
-    return {**inputs, **fixed}

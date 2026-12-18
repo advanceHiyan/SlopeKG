@@ -1,5 +1,8 @@
 """HTTP adapter for source-backed slope dossiers."""
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, unquote
+import hashlib
+import json
+from io import BytesIO
 from . import slope_library as library
 from . import slope_identity as identity
 from . import slope_attributes as attributes
@@ -19,12 +22,65 @@ def field_notes(paths, slope_id, body=None):
             'identity_revision': data['identity_revision'], 'records': notes}
 
 
+def _photo(handler, paths, get):
+    if handler.command == 'GET':
+        with library.database(paths) as db:
+            row = db.execute("SELECT source FROM attribute_records WHERE record_id=? AND slope_id=? AND status='adopted'",
+                             (get('record_id'), get('slope_id'))).fetchone()
+            if not row or json.loads(row['source']).get('verification') != 'uploaded_image':
+                raise KeyError('本坡没有这张图片')
+            image = db.execute('SELECT content FROM slope_photo_bytes WHERE record_id=?', (get('record_id'),)).fetchone()
+            if not image:
+                raise KeyError('图片不存在')
+            content = image[0]
+            media = json.loads(row['source'])['media']
+        handler.send_response(200)
+        handler.send_header('Content-Type', media)
+        handler.send_header('X-Content-Type-Options', 'nosniff')
+        handler.send_header('Cache-Control', 'private, no-store')
+        handler.send_header('Content-Length', str(len(content)))
+        handler.end_headers()
+        handler.wfile.write(content)
+        return
+    if handler.command != 'POST':
+        handler.write_json({'error': '仅支持读取或上传图片'}, status=405)
+        return
+    from PIL import Image
+    length = int(handler.headers.get('Content-Length', 0))
+    if not 0 < length <= 12 * 1024 * 1024:
+        raise ValueError('请选择不超过 12 MB 的 JPEG、PNG 或 WebP 图片')
+    meta = json.loads(unquote(handler.headers.get('X-Slope-Photo', '')))
+    if not isinstance(meta, dict) or meta.get('confirmed') is not True:
+        raise ValueError('请确认图片所属边坡')
+    name = attributes._text(meta.get('name'), '图片名称', 255)
+    content = handler.rfile.read(length)
+    if len(content) != length:
+        raise ValueError('图片上传不完整')
+    try:
+        with Image.open(BytesIO(content), formats=['JPEG','PNG','WEBP']) as image:
+            if image.width*image.height > 40000000 or getattr(image,'is_animated',False):
+                raise ValueError('请选择不超过 4000 万像素的静态图片')
+            media = Image.MIME[image.format]
+            image.verify()
+        with Image.open(BytesIO(content)) as image:
+            image.load()
+    except (OSError, Image.DecompressionBombError, SyntaxError) as exc:
+        raise ValueError('无法读取图片，请上传完整的 JPEG、PNG 或 WebP') from exc
+    photo = dict(content=content, ref=dict(filename=name, media=media, image_sha256=hashlib.sha256(content).hexdigest()))
+    body = {k:meta.get(k) for k in ('slope_id','version','actor','reason','confirmed')}
+    body.update(field_code='photos', fact_scope={'subject':{'part_raw':'整坡'}})
+    handler.write_json(attributes.save_adopted(paths, body, photo=photo))
+
+
 def route(handler, parsed, paths):
     if not parsed.path.startswith('/api/slope-library'):
         return False
     try:
         query = parse_qs(parsed.query)
         get = lambda key: query.get(key, [''])[0]
+        if parsed.path == '/api/slope-library/photo':
+            _photo(handler, paths, get)
+            return True
         if parsed.path == '/api/slope-library/map':
             from . import slope_map
             if handler.command != 'GET':

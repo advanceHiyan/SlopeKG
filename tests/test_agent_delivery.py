@@ -14,7 +14,7 @@ from tests.support import write_form_contract
 from tests.support import workspace_paths
 
 
-def fixture(root):
+def fixture(root, *, grouped=False, modes=False):
     import fitz
     paths = workspace_paths(root)
     paths.raw_dir.mkdir(parents=True)
@@ -27,11 +27,20 @@ def fixture(root):
         source = paths.raw_dir / (name+'.pdf')
         with fitz.open() as pdf:
             pdf.new_page().insert_text((30, 30), 'Synthetic slope 10 m')
+            if grouped and name=='a':
+                pdf[0].insert_text((30, 55), 'L1 33 deg\nL2 76 deg\nL1 + L2 section A-A F=1.24\nL1 + L2 section B-B F=1.05')
+            if modes and name=='a':
+                pdf[0].insert_text((30, 130), 'W1 Mode I: J1 + J2 toppling\nW1 Mode II: J2 + J3 rockfall\nSlope 14 m')
             pdf.save(source)
         image = workspace / 'inputs' / (name+'.png')
         image.write_bytes(b'synthetic page image')
         objects = [{'id': 'o'+name, 'document_id': name, 'name': name, 'type':'slope', 'parent_object': '', 'relations': [],
                     'source':{'physical_page':1,'locator':'title'}}]
+        if grouped and name=='a':
+            objects.extend(dict(objects[0],id='plane-'+k,name=k,type='plane',parent_object='oa') for k in ('L1','L2'))
+        if modes and name=='a':
+            objects.append(dict(objects[0], id='w',name='W1',type='body',parent_object='oa'))
+            objects.extend(dict(objects[0],id=k,name=k,type='plane',parent_object='w') for k in ('J1','J2','J3'))
         docs.append({'id': name, 'name': source.name, 'path': str(source), 'source_sha256': sha(source),
             'selection': {'selected_pages': [1]}, 'objects': objects, 'facts': []})
         entries.append({'document_id': name, 'original_filename': source.name, 'original_source_sha256': sha(source),
@@ -41,9 +50,26 @@ def fixture(root):
     facts = [{'id': 'f', 'document_id': 'a', 'object': 'oa', 'parent_object': '',
         'scope_kind':'unknown','scenario':'not_applicable','stage':'','field_code':'slope_height_m','item_key':'','scope':'','time':'','field': 'height', 'value': '10', 'unit': 'm', 'condition': '', 'role': 'observed',
         'evidence': {'physical_page': 1, 'quote': 'slope 10 m', 'locator': 'row 1'}, 'status': 'ok', 'uncertainty': ''}]
+    if grouped:
+        def add(key,quote,**changes):
+            facts.append(dict(facts[0],id=key,evidence=dict(facts[0]['evidence'],quote=quote),**changes))
+        for label,value in [('L1','33'),('L2','76')]:
+            add(label,f'{label} {value} deg',field='dip',field_code='plane.dip_deg',item_key=label,scope=label,
+                scope_kind='local',object='plane-'+label,parent_object='oa',unit='deg',value=value)
+        for unit,value in [('A-A','1.24'),('B-B','1.05')]:
+            add(unit,f'L1 + L2 section {unit} F={value}',field='F',field_code='stability.factor',
+                item_key='L1 + L2',scope_kind='whole',scenario='',unit='1',value=value,role='computed',
+                calculation_unit=unit,related_subjects=['plane-L2','plane-L1'])
+    if modes:
+        for mode, members, value in [('Mode I',['J1','J2'],'toppling'),('Mode II',['J2','J3'],'rockfall')]:
+            quote = 'W1 '+mode+': '+' + '.join(members)+' '+value
+            facts.append(dict(facts[0],id=value,field='failure',field_code='body.failure_mode',unit='',value=value,
+                              role='judgement',object='w',parent_object='oa',scope='W1',scope_kind='local',item_key='W1',
+                              mode=mode,related_subjects=members,evidence=dict(facts[0]['evidence'],quote=quote)))
+        facts.append(dict(facts[0],id='height2',value=14,evidence=dict(facts[0]['evidence'],quote='Slope 14 m')))
     run = {'run_id': run_id, 'run_directory': str(folder), 'recognizer': 'agent',
         'workflow': 'recognition_to_library', 'processing_status': 'completed', 'documents': docs,
-        'summary': {'facts': 1}, 'errors': []}
+        'summary': {'facts': len(facts)}, 'errors': []}
     manifest = {'documents':entries,'workflow':'recognition_to_library'}
     write_form_contract(workspace,manifest)
     contract = json.loads((workspace/'attribute-contract.json').read_text(encoding='utf8'))
@@ -66,6 +92,62 @@ def fixture(root):
             d[kind]=[o for o in checked[kind] if o['document_id']==d['id']]
     dump(folder/'run.json',run)
     return paths, folder, run
+
+
+class GroupedDeliveryTests(unittest.TestCase):
+    def test_two_modes_keep_distinct_combinations_and_citations_after_adoption(self):
+        from slopekg.library.slope_attributes import view
+        with TemporaryDirectory() as tmp:
+            paths, _, run = fixture(Path(tmp),modes=True)
+            request = dict(operation='preview',route='agent',run_id=run['run_id'],document_id='a')
+            initial = handle(paths,request)
+            group, = initial['groups']
+            self.assertFalse(group['gaps'])
+            modes = [r for r in group['rows'] if r['state']=='new']
+            self.assertEqual({r['value'] for r in modes},{'toppling','rockfall'})
+            height, = [r for r in group['rows'] if r['state']=='conflict']
+            self.assertEqual(height['field_code'],'slope_height_m')
+            saved = handle(paths,dict(request,operation='adopt',actor='test',operation_id='offline-mode-test',
+                version=initial['version'],confirmed=True,groups=[{'id':group['id'],'accept':[r['id'] for r in modes]}]))
+            records = view(paths,saved['slopes'][0]['id'])['adopted_records']
+            self.assertEqual(len(records),2)
+            self.assertEqual(len({r['subject_id'] for r in records}),1)
+            members = {}
+            for record in records:
+                scope = record['fact_scope']
+                members[scope['mode']] = set(scope['related_subjects'])
+                ref, = record['source']['references']
+                self.assertEqual(ref['physical_page'],1)
+                self.assertIn(scope['mode']+':',ref['quote'])
+                self.assertIn(record['raw_value'],ref['quote'])
+            self.assertEqual(len(members['Mode I'] & members['Mode II']),1)
+            self.assertEqual(len(members['Mode I'] | members['Mode II']),3)
+            again, = handle(paths,request)['groups']
+            self.assertEqual(sorted(r['state'] for r in again['rows']),['attached','attached','conflict'])
+
+    def test_source_ids_to_dossier_and_repeat_after_partial_adoption(self):
+        from slopekg.DSHscan.service import agent_payload
+        from slopekg.library.slope_attributes import view
+        with TemporaryDirectory() as tmp:
+            paths, folder, run = fixture(Path(tmp),grouped=True)
+            raw = agent_payload(paths,run_id=run['run_id'])['rows'][-1]['record']
+            self.assertEqual(raw['related_names'],['L2','L1'])
+            request = dict(operation='preview',route='agent',run_id=run['run_id'],document_id='a')
+            initial = handle(paths,request)
+            group, = initial['groups']
+            self.assertFalse(group['gaps'])
+            self.assertEqual(len(group['rows']),5)
+            picked = [r['id'] for r in group['rows'] if r['value']!='1.05']
+            saved = handle(paths,dict(request,operation='adopt',actor='test',operation_id='offline-calculation-test',
+                version=initial['version'],confirmed=True,groups=[{'id':group['id'],'accept':picked}]))
+            records = view(paths,saved['slopes'][0]['id'])['adopted_records']
+            self.assertEqual(len(records),4)
+            factor, = [r['fact_scope'] for r in records if r['field_code']=='stability.factor']
+            self.assertEqual(factor['calculation_unit'],'A-A')
+            self.assertEqual(factor['related_subjects'],sorted(r['subject_id'] for r in records if r['field_code']=='plane.dip_deg'))
+            again, = handle(paths,request)['groups']
+            self.assertEqual([(r['value'],r['state']) for r in again['rows'] if r['state']!='attached'],[('1.05','new')])
+            self.assertEqual(json.loads((folder/'run.json').read_text('utf8')),run)
 
 
 class DeliveryTests(unittest.TestCase):

@@ -115,8 +115,12 @@ def _index(manifest, checked):
             facts[key].append({k:v for k,v in fact.items() if k!='source_line'})
             if fact.get('parent_object') in sources:
                 links[key].update(sources[fact['parent_object']])
-            for name in ('object','parent_object'):
-                obj_id = fact.get(name)
+            # A calculation also depends on the participating objects, even
+            # when their own definitions were on different pages.
+            members = [] if fact.get('validation_errors') else fact.get('related_subjects', [])
+            for member in members:
+                links[key].update(sources[member])
+            for obj_id in (fact.get('object'), *members):
                 while obj_id:
                     obj = by_id[obj_id]
                     if obj.get('document_id') != key[0]:
@@ -125,7 +129,8 @@ def _index(manifest, checked):
                     obj_id = obj.get('parent_object')
     result = {}
     for key, row in pages.items():
-        if key in blocked or not (facts[key] or figures[key] or str(row.get('no_facts_reason') or '').strip()):
+        reason = row.get('no_facts_reason')
+        if key in blocked or not (facts[key] or figures[key] or (isinstance(reason,str) and reason.strip())):
             continue
         refs = {obj['id']:obj for obj in objects[key]}
         # Depend on a parent's or relation target's own source, never all

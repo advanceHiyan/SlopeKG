@@ -1,4 +1,4 @@
-"""Manual screening rules and their audit history."""
+"""Store user-authored rules and their audit history."""
 from __future__ import annotations
 
 from copy import deepcopy
@@ -19,12 +19,15 @@ _WRITE_LOCK = threading.Lock()
 def merged_rule_library(base: dict[str, Any], paths: DemoPaths = PATHS) -> dict[str, Any]:
     result = deepcopy(base)
     manual_rows = read_json(paths.manual_rules_json, {"rules": []}).get("rules", [])
-    result["rules"] = [*result.get("rules", []), *deepcopy(manual_rows)]
+    # Historical execution flags are not part of the current catalogue.
+    # Leave the stored manual records and their original audit history intact.
+    for row in manual_rows:
+        for key in ("execution_enabled", "execution_status", "risk_engine_candidate"):
+            row.pop(key, None)
+    result["rules"] = [*result.get("rules", []), *manual_rows]
     stats = result.setdefault("stats", {})
     stats["rules"] = len(result["rules"])
     stats["manual_rules"] = len(manual_rows)
-    stats["executable_manual_rules"] = sum(bool(row.get("execution_enabled")) for row in manual_rows)
-    stats["risk_engine_candidates"] = sum(bool(row.get("risk_engine_candidate")) for row in result["rules"])
     return result
 
 
@@ -44,7 +47,7 @@ def save_manual_rule(body: dict[str, Any], paths: DemoPaths = PATHS) -> dict[str
         rule.setdefault("created_at", now)
         payload["updated_at"] = now
         write_json(paths.manual_rules_json, payload)
-        append_audit(paths, "manual_rule_saved", rule_id, {"execution_status": rule["execution_status"], "enabled": rule["execution_enabled"]})
+        append_audit(paths, "manual_rule_saved", rule_id, {"approval_status": rule["approval_status"]})
     return rule
 
 

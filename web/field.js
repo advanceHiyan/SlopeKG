@@ -2,7 +2,7 @@
   'use strict';
   const $ = id => document.getElementById(id);
   const {requestJson:request, escapeHtml:esc} = window.SlopeKGApi;
-  const {locationOf, matches, excerpts, answer, topics, reviewState} = window.FieldLookup;
+  const {locationOf, matches, excerpts, answer, topics} = window.FieldLookup;
   const params = new URLSearchParams(location.search);
   const id = params.get('slope_id'), query = params.get('q') || '';
   const target = new URLSearchParams({slope_id:id || ''}).toString();
@@ -14,7 +14,6 @@
     if (slopeId) search.set('slope_id', slopeId);
     return './field.html' + (search.toString() ? '?' + search : '');
   }
-  const assessment = '/api/slope-assessment/';
   const notesApi = '/api/slope-library/field-notes?' + target;
   let places = [], results = [], entries = [], notes, busy = false;
   let generation = 0, retryFrom = null, retryHint = '';
@@ -181,30 +180,20 @@
       $('notes').insertAdjacentHTML('afterbegin', '<p role="status" data-draft-status>' + retryHint + '</p>');
     }
   }
-  async function readReview() {
-    const history = await request(assessment + 'hybrid-history?' + target);
-    const last = history.cases.find(item => !item.test_run && !item.test_only);
-    if (!last) return null;
-    const data = await request(assessment + 'hybrid-case?' + new URLSearchParams({case_id:last.case_id}));
-    if (data.case?.case_id !== last.case_id || data.case.slope_id !== id) throw Error('研判记录与本边坡不符');
-    if (data.case.test_run || data.case.test_only) return null;
-    return data;
-  }
   function load() {
     const turn = ++generation;
     notes = null;
     entries = [];
     $('latest').hidden = true;
     $('report').disabled = true;
-    $('toReview').textContent = '查看本边坡研判 →';
     $('questions').hidden = true;
     $('answer').replaceChildren();
     $('question').value = '';
-    for (const key of ['notes','history','reviewState']) $(key).textContent = '正在读取…';
+    for (const key of ['notes','history']) $(key).textContent = '正在读取…';
     function paint(promise, render, key, msg) {
       promise.then(data => {
         if (turn !== generation) return;
-        if (key !== 'reviewState' && !samePlace(data)) {
+        if (!samePlace(data)) {
           $(key).innerHTML = retry('边坡信息有变化，请重新读取并确认位置。', true);
           if (key === 'notes' && retryFrom) {
             const fields = form.elements;
@@ -219,11 +208,7 @@
         .catch(() => { if (turn === generation) $(key).innerHTML = retry(msg); });
     }
     paint(request(notesApi), showNotes, 'notes', '现场记录暂时读不到，请刷新后再登记。');
-    paint(request(assessment + 'library-sources?view=field&' + target), showHistory, 'history', '历史报告暂时读不到。');
-    paint(readReview(), data => {
-      $('reviewState').textContent = reviewState(data);
-      $('toReview').textContent = data ? '查看最近一次研判 →' : '核对资料与规则 →';
-    }, 'reviewState', '研判进度暂时读不到。');
+    paint(request('/api/professional/field?' + target), showHistory, 'history', '历史报告暂时读不到。');
   }
   function initDetail(p) {
     $('lookup').hidden = true;
@@ -232,7 +217,6 @@
     $('location').innerHTML = '<h1>' + address(p) + '</h1>';
     $('where').textContent = title(p);
     document.title = title(p) + ' · 查边坡';
-    $('toReview').href = $('reviewLink').href = './slope-assessment.html?' + target + '&suggest=1&history=latest';
     $('toLibrary').href = $('libraryLink').href = './slope-library.html?' + target + '#attributes';
     $('refresh').onclick = load;
     load();

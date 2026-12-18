@@ -169,7 +169,10 @@ def persist(db,record):
     for path in paths:
         if path and path[-1]['id']!=record.get('subject_id'):
             raise ValueError('补充依据与采用值必须指向同一局部对象')
-    for item in (i for path in paths for i in path):
+    related = record.pop('related_paths', [])
+    if related and {p[-1]['id'] for p in related} != set(record['fact_scope'].get('related_subjects', [])):
+        raise ValueError('组合成员与已核对的资料归属不一致')
+    for item in (i for path in [*paths,*related] for i in path):
         current=db.execute('SELECT * FROM slope_subjects WHERE id=?',(item['id'],)).fetchone()
         if current:
             if (current['slope_id']!=slope or any(current[k]!=item[k]

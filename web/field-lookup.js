@@ -111,19 +111,7 @@
     }
     return {text, rows:found};
   }
-  function reviewState(data) {
-    if (!data) return '暂无专业研判记录';
-    if (data.read_only || data.stale_reasons?.length) return '旧研判需重新核对';
-    const latest = data.results?.filter(r => !r.question).at(-1);
-    if (!latest) return '已选好资料，等待研判结果';
-    if (latest.status === 'failed') return '本次研判未成功';
-    const review = data.reviews?.filter(r => r.result_id === latest.result_id).at(-1);
-    if (review?.decision === 'needs_evidence' || latest.assessment?.decision === 'abstain') return '研判还需补充资料';
-    if (review?.decision === 'disagree') return '复核未通过';
-    if (review?.decision === 'agree') return '历史研判已复核';
-    return latest.status === 'calculated' ? '试算结果待核对' : '研判结果待复核';
-  }
-  const api = {locationOf, matches, excerpts, answer, topics, reviewState};
+  const api = {locationOf, matches, excerpts, answer, topics};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else window.FieldLookup = api;
 })();

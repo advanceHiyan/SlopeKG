@@ -98,11 +98,10 @@ test('whole run counts all sources, deduplicates dossier links and distinguishes
   assert.equal(all(review).length,1);
 });
 
-test('supplement opens its verified source, previews once and never forwards an assessment to another slope',async t=>{
-  const p=await recognition(t,'tab=library&document=d2&slope_id=s2&hybrid_case=c2');
+test('supplement opens its verified source, previews once and links each adopted slope to its dossier',async t=>{
+  const p=await recognition(t,'tab=library&document=d2&slope_id=s2');
   const link=p.$(review),q=params(link);
-  assert.equal(q.get('slope_id'),'s2');assert.equal(q.get('hybrid_case'),'c2');
-  for(const a of p.all(dossier))assert.equal(params(a).get('hybrid_case'),params(a).get('slope_id')==='s2'?'c2':null);
+  assert.equal(q.get('slope_id'),'s2');
   const group={id:'g',name:'边坡 B',slope_id:'s2',rows:[{id:'height',field_code:'slope_height_m',label:'坡高',state:'new',value:'最大约28m'}]};
   const result={slopes:['s2','s3'].map(id=>({id,name:'边坡 '+id,added:1,supported:0,kept:0,replaced:0}))};
   const ui=await page(t,link.href,{reply:body=>body.operation==='preview'?
@@ -110,7 +109,7 @@ test('supplement opens its verified source, previews once and never forwards an 
       rows:[{...group.rows[0],id:'height2'}]}]}:result});
   assert.deepEqual(ui.writes,[{url:'/api/slope-library/form',method:'POST',body:{operation:'preview',snapshot_id:'snap2',slope_id:'s2'}}]);
   const back=new URL(ui.$('#return').href);
-  for(const [k,v] of Object.entries({run:'r',document:'d2',tab:'library',slope_id:'s2',hybrid_case:'c2'}))assert.equal(back.searchParams.get(k),v);
+  for(const [k,v] of Object.entries({run:'r',document:'d2',tab:'library',slope_id:'s2'}))assert.equal(back.searchParams.get(k),v);
   assert.match(ui.$('#impact').textContent,/暂无要写入/);
   assert.equal(ui.$('[data-row]:checked'),null);
   assert.equal(ui.$('#review').disabled,true);
@@ -124,10 +123,9 @@ test('supplement opens its verified source, previews once and never forwards an 
   assert.equal(adopted.operation,'adopt');assert.equal(adopted.confirmed,true);
   assert.deepEqual(adopted.groups,[{id:'g',accept:['height']},{id:'g2',accept:['height2']}]);
   assert.equal(adopted.snapshot_id,'snap2');assert.equal(adopted.slope_id,'s2');
-  assert.equal('hybrid_case' in adopted,false);
   const links=ui.all('#receipt a');
-  assert.equal(links.length,4);
-  for(const a of links)assert.equal(params(a).get('hybrid_case'),params(a).get('slope_id')==='s2'?'c2':null);
+  assert.deepEqual(links.map(a=>a.getAttribute('href')),[
+    './slope-library.html?slope_id=s2#attributes','./slope-library.html?slope_id=s3#attributes']);
 });
 
 test('a transport interruption with no valid row is described as an unverified draft',async t=>{
@@ -230,9 +228,9 @@ test('a missing selected file is not replaced by a different snapshot, even afte
   assert.equal(failed.writes.length,0);
 });
 
-test('a delayed response from a different file or task cannot restore its case, evidence or target',async t=>{
+test('a delayed response from a different file or task cannot restore its evidence or target',async t=>{
   let finish;
-  const p=await recognition(t,'tab=results&document=d1&slope_id=s1&hybrid_case=study',{onRead:u=>{
+  const p=await recognition(t,'tab=results&document=d1&slope_id=s1',{onRead:u=>{
     if(u.pathname==='/api/agent-recognition' && u.searchParams.get('document')==='d2')
       return new Promise(resolve=>{finish=resolve;});
   }});
@@ -244,14 +242,14 @@ test('a delayed response from a different file or task cannot restore its case, 
   finish({run_id:'r',documents:docs,processing_status:'completed',summary,slope_library:mixed});await tick();
   const q=params(p.$(review));
   assert.equal(q.get('run'),'other');
-  for(const k of ['document_id','slope_id','snapshot_id','hybrid_case'])assert.equal(q.has(k),false);
+  for(const k of ['document_id','slope_id','snapshot_id'])assert.equal(q.has(k),false);
   assert.equal(p.$(source),null);assert.equal(p.$(dossier),null);
   assert.deepEqual(p.writes,[]);
 });
 
 test('a resume that returns after switching tasks never replaces the newly selected run',async t=>{
   let finish;
-  const p=await recognition(t,'tab=library&slope_id=s1&hybrid_case=study',{
+  const p=await recognition(t,'tab=library&slope_id=s1',{
     onRead:u=>{
       if(u.pathname==='/api/agent-recognition' && u.searchParams.get('run')==='r')
         return {run_id:'r',processing_status:'partial',documents:docs,summary,can_resume:true};
@@ -262,23 +260,21 @@ test('a resume that returns after switching tasks never replaces the newly selec
   p.$('[data-run="other"]').click();await tick();
   finish({id:'new-job',run_id:'resumed'});await tick();
   assert.equal(params(p.$(review)).get('run'),'other');
-  assert.equal(params(p.$(review)).has('hybrid_case'),false);
   assert.equal(new URL(p.w.location.href).searchParams.get('run'),'other');
 });
 
 test('an older engine without URLSearchParams.size still gives explicit task links priority over session history',async t=>{
   const p=await recognition(t,'tab=library&document=d1',{setup:w=>{
     delete w.URLSearchParams.prototype.size;
-    w.sessionStorage.setItem('slopekg-agent-context',JSON.stringify({url:'?run=other&document=d2&slope_id=s2&hybrid_case=old'}));
+    w.sessionStorage.setItem('slopekg-agent-context',JSON.stringify({url:'?run=other&document=d2&slope_id=s2'}));
   }});
   assert.equal(params(p.$(review)).get('snapshot_id'),'snap1');
-  assert.equal(params(p.$(review)).has('hybrid_case'),false);
   assert.equal(params(p.$(review)).has('slope_id'),false);
 });
 
 test('an outstanding new job cannot take over a different task even if the prepare button was clicked twice',async t=>{
   let finish;
-  const p=await recognition(t,'new=1&file=a.pdf&slope_id=s1&hybrid_case=old',{
+  const p=await recognition(t,'new=1&file=a.pdf&slope_id=s1',{
     onRead:u=>{
       if(u.pathname.endsWith('/profiles'))return {profiles:[{id:'p',model:'m',tasks:['agent']}]};
       if(u.pathname.endsWith('/documents'))return {documents:[{name:'a.pdf',path:'a.pdf'}]};
@@ -290,7 +286,6 @@ test('an outstanding new job cannot take over a different task even if the prepa
   p.$('[data-run="other"]').click();await tick();
   finish({id:'new-job',run_id:'prepared'});await tick();
   assert.equal(params(p.$(review)).get('run'),'other');
-  assert.equal(params(p.$(review)).has('hybrid_case'),false);
   assert.equal(new URL(p.w.location.href).searchParams.get('run'),'other');
 });
 
@@ -303,10 +298,10 @@ test('a mismatched receipt or workspace cannot show an unrelated review target',
   assert.equal(wrong.$(review),null);assert.equal(wrong.$(source),null);
 });
 
-test('a source shared by related objects links to one table and one dossier, never an unrelated assessment',async t=>{
+test('a source shared by related objects links to one table and one dossier',async t=>{
   const snapshot={id:'snap',name:'工程资料.pdf',facts:4,recognized_slopes:1,linked_slopes:1,adopted_fields:3,
     slope_groups:[{id:'a',label:'边坡 A',member_ids:['a','wall'],slope_id:'s1',adopted_fields:3}]};
-  const p=await page(t,'slope-library.html?snapshot_id=snap&hybrid_case=study',{read:u=>{
+  const p=await page(t,'slope-library.html?snapshot_id=snap',{read:u=>{
     if(u.searchParams.get('snapshot_id'))return {document:snapshot,
       sources:['a','wall'].map((id,i)=>({id,slope_id:'s1',snapshot:{object:{facts:[{evidence:[{physical_page:i+2,image_url:'/page/'+(i+2)}]}]}}}))};
     return {slopes:[{id:'s1',name:'边坡 A'}],snapshots:[snapshot]};
@@ -316,13 +311,11 @@ test('a source shared by related objects links to one table and one dossier, nev
   assert.deepEqual(p.all('#detail [data-page]').map(button=>button.dataset.page),['2','3']);
   assert.equal(params(p.$('[data-dossier]')).get('slope_id'),'s1');
   assert.equal(params(p.$('[data-review]')).get('snapshot_id'),'snap');
-  assert.equal(params(p.$('[data-dossier]')).has('hybrid_case'),false);
-  assert.equal(params(p.$('[data-review]')).has('hybrid_case'),false);
   assert.equal(p.$('#bindForm,[data-bind]'),null);
   assert.deepEqual(p.writes,[]);
 });
 
-test('saved dossier supports manual attributes, supplement, field view and professional assessment history',async t=>{
+test('saved dossier supports manual attributes, supplement and field view',async t=>{
   const p=await page(t,'slope-library.html?slope_id=s2',{read:u=>{
     const slope={id:'s2',name:'测试边坡'};
     if(u.pathname.endsWith('/attribute-dictionary'))return {compiled_contract:{fields:[{code:'slope_height_m',label:'坡高',data_type:'number',unit:'m'}]}};
@@ -333,7 +326,6 @@ test('saved dossier supports manual attributes, supplement, field view and profe
   assert.equal(p.$('[data-field-slope]').getAttribute('href'),'./field.html?slope_id=s2');
   assert.equal(p.$('[data-supplement]').getAttribute('href'),'./pdf-ingestion.html?new=1&slope_id=s2');
   assert.ok(p.$('#attributes [data-fill-field="slope_height_m"]'));
-  assert.equal(p.$('#assessmentContinuation a').getAttribute('href'),'./slope-assessment.html?slope_id=s2&history=latest');
   assert.deepEqual(p.writes,[]);
 });
 

@@ -73,6 +73,10 @@
 #excluded:empty,#saveStatus:empty {display:none}
 #receipt .card {margin:.8rem 0;overflow-wrap:anywhere}
 #receipt p {color:var(--muted)}
+.skipped-items {margin:.8rem 0;line-height:1.6;overflow-wrap:anywhere;font-size:.92rem}
+.skipped-items summary {cursor:pointer;color:var(--warning);font-weight:600}
+.skipped-items ul {padding-left:1.4rem;margin:.35rem 0}
+.skipped-items li {margin:.3rem 0}
 #evidence,#confirm {max-width:96vw;max-height:90vh;width:min(960px,94vw);border-radius:13px;border:1px solid var(--line);padding:0 1.35rem 1.35rem;color:var(--ink)}
 #confirm {width:min(640px,94vw);padding-bottom:0}
 dialog::backdrop {background:#10292871}

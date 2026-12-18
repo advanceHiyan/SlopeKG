@@ -27,10 +27,10 @@ Git 仓库保留源码、测试和技术说明。`output/`、`outputs/` 下的 O
 - 全页自适应 PDF 解析 sidecar：documents/pages/text_blocks/tables/ocr_tasks；按页选择原生版面、表格抽取、整页 OCR 或图纸标题栏 OCR。
 - OCR 队列：扫描页/图纸页可渲染为图片；PaddleOCR 可用时自动识别，不可用时标记为待处理。
 - 边坡中心图谱：当前资料对应62处边坡，并区分灾害体、灾害类型、防护工程实例、稳定性分析和证据。
-- 数据完整性：逐边坡生成缺失项、待接入项和风险研判就绪度。
+- 数据完整性：按边坡列出已有资料和缺失项。
 - 后端 API：安全上传PDF、后台运行流水线、查询真实进度，以及读取图谱、Schema、边坡档案、完整性和预留接口状态。
 - 多模态资产层：数据契约、STAC式资产清单、SHA-256校验、PDF视觉资产溯源和元数据质量报告；缺少原始空间数据时不生成伪分析结果。
-- 多页面前端：总览、PDF解析、边坡档案、关系图谱、数据与接口、风险研判就绪检查。
+- 多页面前端：总览、PDF解析、边坡档案、关系图谱、数据与接口、规则查阅与手工试算。
 
 ## 环境
 
@@ -81,7 +81,7 @@ pip install -r requirements.txt
 
 `python scripts/check_workflow.py --isolated` 会用临时本机端口核对当前已发布成果，不启动目录监听、PDF重解析、OCR或模型。也可用 `--base-url http://127.0.0.1:8766` 检查已运行的服务。
 
-加上 `--exports` 验证图谱、筛查、监测三类报告的生成与下载，测试报告使用独立名称，不覆盖已有文件。用 `--output 路径.json` 保存检查记录。检查失败退出码为1；缺少数据或未开启导出显示 `waiting`，整体显示 `partial`，不会冒充验收通过。这是功能和版本一致性检查，不代表抽取准确率、预测效果或工程风险验收。详见[全流程核查与下一步](docs/全流程核查与下一步.md)。
+加上 `--exports` 验证图谱和监测两类报告的生成与下载，测试报告使用独立名称，不覆盖已有文件。用 `--output 路径.json` 保存检查记录。检查失败退出码为1；缺少数据或未开启导出显示 `waiting`，整体显示 `partial`，不会冒充验收通过。这是功能和版本一致性检查，不代表抽取准确率、预测效果或工程风险验收。详见[全流程核查与下一步](docs/全流程核查与下一步.md)。
 
 ### 会昌原值基线实验
 
@@ -231,7 +231,8 @@ GET  /api/multimodal/quality
 GET  /api/evaluation
 GET  /api/extracted/slopes
 GET  /api/assertions
-GET  /api/risk/readiness?slope_id={slope_id}
+GET  /api/professional/slopes
+GET  /api/professional/field?slope_id={slope_id}
 GET  /api/monitoring/catalog
 GET  /api/monitoring/observations
 GET  /api/monitoring/replay
@@ -242,11 +243,9 @@ GET  /api/inspections/history
 GET  /api/inspections/history/catalog
 GET  /api/inspections/history/source
 POST /api/export/standalone
-POST /api/export/risk-standalone
 POST /api/export/monitoring
-GET  /api/risk/rules
-GET  /api/risk/screening
-POST /api/risk/assess
+GET  /api/professional/rules
+POST /api/professional/trial
 GET  /api/parsed/documents
 GET  /api/parsed/pages
 GET  /api/parsed/text_blocks
@@ -265,7 +264,7 @@ GET  /api/inspections
 GET  /api/exposure
 ```
 
-预留查询接口返回空数组只表示“数据源尚未接入”，不表示现场不存在相应数据。风险接口当前输出P1—P4人工复核顺序，不输出正式风险等级。人工补录保存在独立数据层，不会被PDF重解析覆盖；人工规则仅在字段、运算符和输出均属于白名单且状态为“审核启用”时参与排序，复杂规则会保存为不可执行记录。
+预留查询接口返回空数组只表示“数据源尚未接入”，不表示现场不存在相应数据。人工补录保存在独立数据层，PDF 重解析时仍可保留。从「专业工作台 → 规则库」可查阅原文、手工试算、选择边坡做专业分析。启动分析或重算会向设置中选定的图像与工具模型发送本坡相关资料和规则，按量计费。报告独立保存在 `output/demo/professional-analysis/reports.sqlite3`，可在同页复查原页、计算记录，添加复核意见或删除单份报告。分析不会改写档案，不生成跨体系整坡总等级。
 
 `POST /api/pipeline/run` 示例：
 
@@ -291,7 +290,7 @@ python scripts/run_tests.py --suite all
 
 默认只运行使用临时目录和匿名样例的单元测试，不需要原始 PDF、生成成果或 API 密钥。集成测试验证本地资料的抽取与图谱回归，需要先生成 `output/demo/parsed/` 下的解析数据；缺少输入时会明确报错。私有资料及生成数据仍保留在本地。
 
-`identity.py` 统一桩号、路线与稳定标识；`jobs.py` 管理后台任务和 PDF 目录监听；`queries.py` 负责读取成果及合并人工修订；`server.py` 按业务分组处理 HTTP 路由。图谱构建按地质、防护、稳定性和观测分别组装，风险评估按证据、判断依据、风险轴和数据质量逐步处理。
+`identity.py` 统一桩号、路线与稳定标识；`jobs.py` 管理后台任务和 PDF 目录监听；`queries.py` 负责读取成果及合并人工修订；`server.py` 按业务分组处理 HTTP 路由。图谱构建按地质、防护、稳定性和观测分别组装。
 
 ## OCR
 

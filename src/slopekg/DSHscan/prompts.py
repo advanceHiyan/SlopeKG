@@ -1,4 +1,4 @@
-"""智能识别的实际提示词；旧评估交付提示见 retired-code/prompts/。
+"""智能识别的实际提示词。
 
 字符串直接表示发送内容，避免先定义旧任务再用切片和替换覆盖要求。
 修改这里会影响模型行为；需按项目识别回归规则验证。
@@ -7,6 +7,7 @@
 from .form_audit import DELIVERY_SHAPE
 
 FACT_FORMAT = '每行一个完整事实，必须包含 ' + '、'.join(DELIVERY_SHAPE['facts']) + '。object 只填所属对象 id，范围、阶段和工况逐行声明，不明也要保留键。'
+FACT_FORMAT += '有直接依据时另填 ' + '、'.join(DELIVERY_SHAPE['optional_facts']) + '，无依据省略。'
 
 SYSTEM = '''你是一名负责工程与研究资料识别的自主智能体。目标是忠实、完整地阅读资料，按属性表给每处边坡填值并保留依据。
 识别可区分的对象、事实、关系、条件和证据。你可以自己规划、调整顺序、搜索、裁图放大、
@@ -78,18 +79,29 @@ FORM_TASK = '''
 • 按目录、工点一览表、分项标题、表头、桩号和侧别交叉核对现实工点。实际存在的边坡或灾点建 type="slope"，有依据的路线、起讫桩号、侧别逐项填身份字段，仅写在名称中不算填值。有编号也不能因桩号相交合并。相邻段、对侧、旧里程、项目范围或控制点不能顶替本坡身份。纯拟建坡用 proposed_slope，不建现实档案。公共区域、项目、指南、论文方法等不得虚构现实坡。
 • 每个对象用 source={physical_page,locator} 指到所属文件的原页。部位、危岩、剖面、结构面、材料、设施等为局部对象，沿 parent_object 追到唯一现实坡。可用 segment、section、body、plane、material、rock、facility、hazard_site、event、monitoring_point、crack、collapse、uplift、seepage、part。相同编号在不同坡、断面或层级各自建对象。事实的 parent_object 必须与所挂对象的父对象一致。不得借用另一文件的对象或引用。
 • scope_kind 表示 whole 整坡、local 局部、unknown 未明，scope 只写具体部位原词。范围不清不能上推整坡。表号和模式编号不能代替实际主体。身份直接挂 slope。局部值直接挂有依据的局部对象，危岩体用 body，岩段用 rock。表格和计算过程只作证据，不能作为属性主体。多个局部共用算例时按原文适用范围记录，不分派给各单体。
+• calculation_unit 只写本次计算明确采用的剖面、断面或计算范围原词（最多200字），并单引对应原句。与该计算同属的参数、结果和原判用相同原词。先划分分析小节，不能把后续轨迹计算的剖面套给前一张稳定系数表。单体算例没有点名具体编号时按原文的单体范围记录，不摊给前文各编号，不升为整坡。
+• related_subjects 只列本条明确共同参与组合的其他局部对象 id，至少两个不同成员，同一原件同一边坡。成员 name 用引文中的原词或编号，补充说明放 locator。附同一段明确说明组合的逐字引文，跨页可另引成员定义。每种组合分别写，事实仍挂实际主体。仅并列、同页、对照、邻近、单体分别验算均不生成组合。编号重复或矛盾时保留原词与疑义，不猜改配对。
 
 第二步，按对象向属性表填值。
+• 分段、剖面和块体分别核查。坡面产状的倾向、倾角拆填 slope_aspect_deg、slope_gradient，勿与岩层、节理产状混用。斜坡结构原判填 slope_structure。整坡取值、相邻段取值不能代替本段。整坡或分段的可能破坏机制分项写入 conclusion，topic 写破坏模式，保留原判断与限定，不登记成已发生的灾害。
+• 同一块体可有多种破坏模式。每种单写一条 body.failure_mode，保持同一 object、item_key。mode 用原模式编号，无编号则用引文中区分机制的短语，单引模式标题和对应原句。相应计算、要求和原判沿用有依据的 mode。明确的剖面或组合分别填 calculation_unit、related_subjects，不把区分标识只写进 value、locator 或报告，不猜无依据的编号、成员或工况。
 • field 保留原名称。field_code 填属性表的完整可填编码。value 按类型填写，保留约、最大、平均、区间、上下限、坡比等，如“最大约28”“5～20”“≥1.15”“1:0.75”。unit 用原单位，系数填“1”，整数不带单位。枚举按选项，数组为 JSON 数组，布尔只用 true/false，未提及留空。绝不从未见资料推出否定或零。区间是一个值，方向和角度分别填写。仅字典重复组填 item_key，同一明细用相同原文编号或明确名称，不用随机号、表号、页号或任务号。
+• 科学计数法仍填对应数值栏。按原页保留有效数字、约数、正负号及单位，如 value="约7×10⁴"、unit="m³"，也可用 7×10^4 或 7e4。文字层丢失上标时回看原图，quote 保留原图上标。普通连续数字不能猜成指数。
+• 同一设施同一构件不同尺寸分行，facility_dimensions 的 field 写原列名，parameter_kind 写尺寸名（长度、顶宽、底宽、高度、埋深等），同义尺寸用同一名称。不得用行号或数值区分。同一材料不同层位、风化带或量测部位分别填 material.layer_thickness_m，scope 写具体层位或部位，重复出现的同一层位保持一致，保留揭露、未揭穿等限定。
+• 主滑方向填 slide_direction_deg，裂缝走向填 cracks.items.strike_deg，分别保留原文对象，不推算倾向。单位宽度剩余下滑力填 stability.residual_thrust_kn_m，role=computed，保留计算单元、工况、方法和单位，不取条块中间值。
 • 每条可填事实写 stage=current/design/as_built/historical，原件未明留空。time 填实际观测时期，不以报告时间补齐。condition 只保留工况原词。scenario 天然 natural、正常 normal、降雨 rainfall、饱和 saturated、暴雨 storm、地震 seismic、组合或其他 other。静态量无关工况时用 not_applicable，condition 留空；工况未知二者留空。现状工况不能推成天然，校核工况不能推成降雨。保留多重作用，不硬套单一工况。
 • 同一设计文件的调查、已建实物照实填。拟设、未证实建成的原设计坡高坡率、措施、升级目标、治理后方案试算和开挖情景要求只归 design_note，stage=design、role=design，按同一方案和部位合并成条，附全部页证。有现状亦分开，无现状不回填。纯拟建坡的信息留 @source。同一句有既有设施和拟建设施须拆开。
 • 灾点分类、已发生事件、隐患和预测分别记。崩塌、落石、垮塌、滑坡不得当成实际滑塌。原文明确滑塌才用 collapses，明细连同所指灾种一起引。道路对侧或路基外侧水体不能证明本坡临河。材料和结构面的参数按对象、工况及直接依据填写。
 • stability.factor 只填计算系数 role=computed，stability.requirement 只填适用于该对象的校核要求 role=requirement，stability.conclusion 只填原文稳定性判断 role=judgement。逐对象、模式、工况分行，分别引用表头、原值及其对应判定。mode 只记破坏模式，method 记计算方法，symbol 保留原符号，parameter_kind 记量义。不可推算原判，不能把共同标准逐坡复制。不同主题的 conclusion 分条并用 topic 标主题。监测测项用 measurement 记录 metric、type、basis、direction、datum、start，设防类别用 measure_kind。没有依据不猜。
 • 逐字引文只放连续原文，不能重排单元格、添加解释或省略号。每段 evidence 分别写物理页和 locator，用多个引文引用跨页表格、行头、列头、原值和必要限定。定位细节放 locator。引用必须能核实数值、单位及归属。
+• status 仅评价当前事实。先区分对象、部位、计算单元、工况、取值用途和表头列义。整坡原判与单个剖面、计算采用值与反演值分别取证。按原文能独立确定的填 ok，其他行的疑点在其自身记录标明，必要时在本行 uncertainty 交代限定。不同用途用 parameter_kind 写明，不将有疑点的印值改成推测值。同一含义确有相斥证据仍标 conflict，不能靠另造名称拆散矛盾。
 • @source 只作资料依据，含背景、方法、公共标准、专项计算原表、无现实归属的资料。注明适用范围与出处。@gap 仅用于确有工点业务价值且字典无合适字段或选项的内容，附 gap_reason 说明具体缺少什么。原文不明确用 status 和 uncertainty 说明原因。不能用 @source、@gap、备注或结论绕过可填写的字段。
 
 第三步，交付前自查。
+• 从 facts.jsonl 逐对象写 report.md，事实段标明完整对象 id。反查报告里的每个具体值和原判能否在该对象的属性行找到，尤其逐项核对坡面倾向、坡度、斜坡结构及各项破坏机制。再从原页核对各模式编号、计算单元和每组成员与引文一一对应。其他对象有值、同页有图都不能算填完。漏项回查原页补行，不删报告规避检查，未查清的页在 coverage 写 partial 和 remaining。
+• 对照 check_outputs 的 worksites 逐坡核对。按对象、计算单元、组合、破坏模式和工况交叉检查原表各行与 stability.factor、stability.requirement、stability.conclusion 的条数和去向。合并表头也要逐行追到原值。跨表按上述含义配对，不按顺序配对。漏项回查，不能为凑齐数量补造缺失的要求或原判。仅有身份或没有填值的工点在 report 说明原因。
 • 对照工点表和分项章节逐处查漏与串坡，逐页回看每个计算表的模式、工况、要求和判定。检查设计混入实况、灾种或对象误用、背景掩盖已有栏、同一证据既填值又报缺栏。只回看有疑义的依据，不重读已核实内容。每页 coverage 声明实际阅读状态。无事实和图件的页说明 no_facts_reason，未完成跨页关系记 pending_relations。
+• 回查 worksites 里的 review_facts，逐条核对疑点究竟属于当前值还是另一行。确认本条独立成立才改为 ok，保留疑点原行和原页。核对同一设施的每种尺寸、同一材料的每一层和各计算单元每种工况的剩余下滑力，逐项检查去向。
 • 调用 check_outputs，逐条查看对象、页码、编码与冲突诊断。按原文修正并再次检查，错误不可改成背景、无依据换值或删除事实。原文确有的歧义分别保留，附具体原因和依据。
 '''
 TASK += FORM_TASK

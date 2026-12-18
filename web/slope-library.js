@@ -5,7 +5,7 @@
   const api='/api/slope-library';
   const params=values=>new URLSearchParams(values).toString();
   const query=new URLSearchParams(location.search);
-  const originalSlope=query.get('slope_id'), assessmentId=query.get('hybrid_case');
+  const originalSlope=query.get('slope_id');
   const sourceId=query.get('snapshot_id') || query.get('snapshot') ||
     (query.get('record_kind')==='source' && query.get('record_id'));
   const runId=!sourceId && query.get('run');
@@ -15,7 +15,7 @@
     station_system:'里程体系',namespace:'编号所属单位或项目',external_id:'边坡编号'};
   const join=values=>values.filter(Boolean).join(' · ');
   const views=new Map();
-  let catalog={slopes:[],snapshots:[]},current,selected,profile,assessment;
+  let catalog={slopes:[],snapshots:[]},current,selected,profile;
   let listRequest=0,detailRequest=0,identityBusy=false;
   function message(text='',failed=false) {
     $('message').textContent=text;$('message').classList.toggle('library-warning',failed);
@@ -39,37 +39,10 @@
   }
   function link(page,values) {return './'+page+'.html?'+params(values);}
   function dossierURL(id) {
-    const values={slope_id:id};
-    if (id===assessment?.slope_id) values.hybrid_case=assessmentId;
-    return link('slope-library',values);
+    return link('slope-library',{slope_id:id});
   }
   function supplementURL(id) {
-    const values={new:'1',slope_id:id};
-    if (id===assessment?.slope_id) values.hybrid_case=assessmentId;
-    return link('pdf-ingestion',values);
-  }
-  function assessmentHTML(id) {
-    if (assessment?.slope_id===id) {
-      const values={slope_id:id,hybrid_case:assessmentId};
-      return `<a data-return-assessment class="button secondary" href="${esc(link('slope-assessment',values))}">返回原评价</a>
-        <a data-revise-assessment class="button" href="${esc(link('slope-assessment',{...values,editing:'1'}))}">用补充资料重新研判</a>`;
-    }
-    return `<a class="button" href="${esc(link('slope-assessment',{slope_id:id,history:'latest'}))}">专业研判 →</a>`;
-  }
-  async function checkAssessment() {
-    if (!originalSlope || !assessmentId) return;
-    try {
-      const result=await getJson('/api/slope-assessment/hybrid-case?'+params({case_id:assessmentId}));
-      if (result.case?.slope_id!==originalSlope || result.case.case_id!==assessmentId) throw Error();
-      assessment=result.case;
-      if (current?.slope?.id!==originalSlope) return;
-      $('assessmentContinuation').innerHTML=assessmentHTML(originalSlope);
-      const add=$('attributes').querySelector('[data-supplement]');
-      if (add) add.href=supplementURL(originalSlope);
-      setAddress('slope',originalSlope,location.hash);
-    } catch {
-      if (current?.slope?.id===originalSlope) message('未找到对应的原评价，可从本坡的研判历史中查找。',true);
-    }
+    return link('pdf-ingestion',{new:'1',slope_id:id});
   }
   function reviewURL(values) {
     const url=link('slope-review',values);
@@ -80,7 +53,6 @@
     const q=new URLSearchParams();
     if (kind==='slope' && id) {
       q.set('slope_id',id);
-      if (id===originalSlope && assessmentId) q.set('hybrid_case',assessmentId);
       if (runId && !$('fromRun').hidden && id===originalSlope) {
         q.set('run',runId);
         q.set('route',query.get('route') || 'agent');
@@ -151,8 +123,7 @@
       const file=source.snapshot;
       if (file) files.set(file.id,file);
     }
-    return `<header class="library-detail-heading"><h2>${esc(slope.name)}</h2>
-      <div class="action-row" id="assessmentContinuation">${assessmentHTML(slope.id)}</div></header>
+    return `<header class="library-detail-heading"><h2>${esc(slope.name)}</h2></header>
       <section id="identity" class="identity-box">
         <div class="library-actions"><strong>边坡信息</strong><div class="action-row">
           <a class="button secondary" data-field-slope href="${esc(link('field',{slope_id:slope.id}))}">查边坡</a>
@@ -200,8 +171,10 @@
         const label=fact.field_label || raw.field || '原文';
         const body=format(raw.value);
         const refs=Array.from(new Set((fact.evidence || []).map(ref=>ref.physical_page || ref.page)));
-        const note=join([...new Set([owner,raw.scope,raw.item_key,raw.condition,raw.time])]);
+        const note=window.SlopeKGApi.compactScope([owner,raw.scope,raw.mode,raw.condition,raw.time,raw.item_key],[],raw.condition);
+        const spelling=window.SlopeKGApi.cellWording(raw.value,raw.condition,fact.evidence);
         return `<div><dt>${esc(label)}${note?`<small>${esc(note)}</small>`:''}</dt><dd>${esc(body || '原文未给值')}${body && raw.unit && !body.endsWith(raw.unit)?' '+esc(raw.unit):''}
+          ${spelling?`<small>${esc(spelling)}</small>`:''}
           ${refs.map(p=>{
             const ref=fact.evidence.find(e=>(e.physical_page || e.page)===p);
             const url=local(ref.image_url);
@@ -286,9 +259,15 @@
     const subjectName=entry=>subjects.find(s=>s.id===entry)?.label||'直接属于边坡';
     const sourceName=s=>s.document||s.basis||s.original_description||'现场记录';
     const namedSubject=s=>join([s.parent_id&&subjectName(s.parent_id),s.label]);
-    const valueText=r=>join([r.field_label,r.subject_id&&subjectName(r.subject_id),r.item_key,
-      r.fact_scope?.topic,r.fact_scope?.scenario?.raw,r.fact_scope?.observation_time?.raw,
-      (Array.isArray(r.raw_value)?r.raw_value.join('、'):String(r.raw_value))+(r.unit||'')]);
+    const valueText=r=>{
+      const scope=r.fact_scope||{}, condition=scope.scenario?.raw;
+      const subject=subjects.find(s=>s.id===r.subject_id);
+      const context=window.SlopeKGApi.compactScope([subject?.display_path||subject?.label||r.item_key,
+        scope.topic,scope.mode,scope.calculation_unit,condition,scope.observation_time?.raw],[],condition);
+      const value=Array.isArray(r.raw_value)?r.raw_value.map((item,i)=>item?.filename ||
+        r.source?.verified_assets?.[i]?.caption || (typeof item==='object'?'图件 '+(i+1):item)).join('、'):String(r.raw_value);
+      return join([r.field_label,context,value+(r.unit||'')]);
+    };
     const roots=data.sources.filter(s=>s.id===s.group_id);
     const withdrawn=(view.records||[]).filter(r=>r.status==='withdrawn');
     const panel=document.createElement('div');
@@ -334,10 +313,10 @@
         const refs=values.filter(r=>ids.has(r.subject_id));
         const sources=[...new Set(refs.map(r=>sourceName(r.source)))];
         impact.textContent=join([refs.length+' 项关联值',sources.join('、'),bound?'已连到原件，如需改归属请先解除错误关联。':
-          '仅改名不影响判断。改变上级后，相关值及其研判需复核。']);
+          '改变上级后，请核对相关属性的归属。']);
       }else if(op==='withdraw'){
         impact.textContent=join([valueText(item),sourceName(item.source),
-          '撤回后退出当前档案和研判取值，原值、依据和修改记录保留。']);
+          '撤回后不再作为档案当前值，原值、依据和修改记录保留。']);
       }else{
         const ids=new Set(data.sources.filter(s=>s.group_id===item.id).map(s=>s.id));
         const affected=values.filter(r=>[r.source,...(r.supporting_sources||[]),...(r.source.verified_assets||[])].some(s=>ids.has(s.binding_id)));
@@ -372,7 +351,7 @@
         return;
       }
       if(current===data){
-        message('已保存更正。原始资料和历史研判仍可查。');
+        message('已保存更正。原始资料和修改记录仍可查。');
         await select('slope',id);
       }
       refresh().catch(e=>message('已保存，但列表刷新失败。'+e.message,true));
@@ -492,7 +471,6 @@
       const scope={run:runId,route:query.get('route') || 'agent'};
       if (documentId) scope.document_id=documentId;
       if (originalSlope) scope.slope_id=originalSlope;
-      if (originalSlope && assessmentId) scope.hybrid_case=assessmentId;
       $('fromRun').hidden=false;
       $('fromRun').innerHTML=`<a class="button secondary" href="${esc(reviewURL(scope))}">核对本次识别结果 →</a>`;
     }
@@ -586,6 +564,5 @@
     });
   }
   events();
-  checkAssessment();
   initialize();
 })();

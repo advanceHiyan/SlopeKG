@@ -20,7 +20,7 @@ async function page(t, {facts=0, summary={}, latest={status:'none'}, query='?run
     if(url.endsWith('/latest'))return fixture.latest;
     if(url.includes('/pipeline/jobs/'))return viewedJob||fixture.latest;
     if(url.endsWith('/profiles'))return {profiles:[{id:'test-model',model:'deepseek-flash',endpoint:'https://api.deepseek.com'}]};
-    if(url.endsWith('/documents'))return {documents:[{path:'report.pdf',name:'报告.pdf'}]};
+    if(url.endsWith('/documents'))return {documents:fixture.files||[{path:'report.pdf',name:'报告.pdf'}]};
     if(url.includes('/workspace?'))return {rows:[],pages:[],files:[],errors:['Missing deliverable: D:/private/run/facts.json']};
     return {run_id:'failed',processing_status:'failed',can_resume:!resumeIssue,resume_issue:resumeIssue,summary:{facts,pages:32,...summary},documents:[{id:'doc',name:'核对报告.pdf'}],rows:[],count:0,errors:['ConnectionAbortedError: remote disconnected','识别会话未正常完成；已有候选已保留，需继续核对后才能标为完成。'],...fixture.run};
   };
@@ -48,6 +48,17 @@ test('完成页单列有差异的记录，不让用户靠减法猜剩余记录�
   const summary=p.doc.querySelector('.run-summary').textContent;
   assert.match(summary,/有差异的填表记录 6 条/);
   assert.match(summary,/背景资料 216 条/);
+});
+
+test('识别结果展示剖面、组合成员、模式和工况，区分保存来源和采用',async t=>{
+  const p=await page(t,{facts:1,query:'?run=failed&tab=results&stage=facts',run:{
+    processing_status:'completed',errors:[],count:1,rows:[{document_id:'doc',record:{
+      id:'f1',object_name:'局部危岩',field:'稳定系数',value:'1.23',mode:'模式二',condition:'暴雨',
+      calculation_unit:'北侧断面',related_names:['L1','L2'],status:'ok',attribute_code:'stability.factor'
+    }}]}});
+  assert.match(p.doc.querySelector('.record-card').textContent,/计算单元 北侧断面 · 组合成员 L1、L2 · 模式二 · 暴雨/);
+  assert.match(p.doc.querySelector('#finishedActions').textContent,/保存来源，确认采用后才写入档案/);
+  assert.equal(p.requests.length,0);
 });
 
 test('sheet archiving is optional per new task and never disables reading by accident on opt-out',async t=>{
@@ -92,8 +103,8 @@ test('开放包缺少 PDF 绑定时显示原因，不提供无法执行的重试
   assert.equal(p.doc.querySelector('[data-resume]'),null);
   assert.equal(p.requests.length,0);
 });
-for(const [status,tab] of [['completed','library'],['completed','assessment'],['partial','results'],['failed','chat']]){
-  test(`旧版任务仅查阅原记录，不接续或转入核对及研判（${status} / ${tab}）`,async t=>{
+for(const [status,tab] of [['completed','library'],['partial','results'],['failed','chat']]){
+  test(`旧版任务仅查阅原记录，不接续或转入核对（${status} / ${tab}）`,async t=>{
     const issue='旧任务只供查阅，请用原 PDF 重新识别后核对入库。';
     const p=await page(t,{facts:1,resumeIssue:issue,query:'?run=failed&slope_id=example&tab='+tab,
       run:{processing_status:status,read_only:true,rows:[{document_id:'doc',record:{
@@ -104,7 +115,6 @@ for(const [status,tab] of [['completed','library'],['completed','assessment'],['
     assert.equal(find('[data-resume]'),null);
     assert.equal(find('#nextLibrary').hidden,true);
     assert.equal(find('[data-tab="library"]').hidden,true);
-    assert.equal(find('[data-tab="assessment"]').hidden,true);
     assert.equal(find('#feed a[href*="slope-"]'),null);
     assert.doesNotMatch(find('#feed').textContent,/打开核对表|已对应 ·|可核对采用/);
     if(tab!=='chat')assert.equal(find('.fact-quote').textContent,'高约28米');
@@ -197,4 +207,27 @@ test('document pinned running job keeps polling even when latest is complete',as
  w.eval(readFileSync(path.join(web,'document-recognition.js'),'utf8'));await tick();await tick();
  assert.match(w.document.querySelector('#job').textContent,/原任务仍在处理/);
  assert.ok(scheduled.includes(1500));assert.equal(w.document.querySelector('#maxCalls').disabled,true);
+});
+
+test('同名 PDF 逐份比较全文哈希并按各自文件身份展开登记和上传回执',async t=>{
+  const {w,doc,fixture}=await page(t);
+  const hash='a'.repeat(64);
+  const file=(id,dir,name,digest,pages)=>({path:dir+'/'+name,name,pages,source_document_id:id,
+    source_sha256:digest,source_ref:id+'@'+digest});
+  fixture.files=[file('a','原件','347.pdf',hash,1),file('b','调查','347.pdf',hash,1),
+    file('c','原件','347_1.pdf',hash.slice(0,-1)+'b',2)];
+  doc.querySelector('#newTask').click();
+  await tick();
+  const input=doc.querySelector('#uploadInput');
+  Object.defineProperty(input,'files',{value:[new w.File(['pdf'],'347.pdf')]});
+  w.fetch=async()=>({ok:true,json:async()=>({files:[{...fixture.files[2],original_name:'347.pdf'}],message:'已登记'})});
+  await input.onchange();
+  const rows=[...doc.querySelectorAll('#files .pick-file')];
+  assert.equal(rows.length,3);
+  assert.match(rows[1].textContent,/调查 · 1 页.*内容相同.*内容不同/s);
+  assert.match(rows[2].textContent,/原件 · 2 页.*内容不同.*本浏览器上传 · 347.pdf/s);
+  assert.doesNotMatch(rows[0].textContent,/本浏览器上传 ·/);
+  assert.equal(rows[2].querySelector('input').checked,true);
+  assert.equal(rows[0].querySelector('input').checked,false);
+  assert.equal(new Set(rows.map(r=>r.querySelector('input').value)).size,3);
 });

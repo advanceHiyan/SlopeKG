@@ -47,6 +47,10 @@ class ServiceStartupTests(unittest.TestCase):
         self.responses['/api/health']['runtime']['code_revision']='old'
         self.assertEqual(self.probe()['state'],'stale')
 
+    def test_professional_analysis_prevents_restart(self):
+        self.responses['/api/health'].update(status='restart_required',analysis_busy=True)
+        self.assertEqual(self.probe()['state'],'busy')
+
     def test_active_pipeline_or_rule_job_prevents_restart(self):
         self.responses['/api/health']['status']='restart_required'
         for path in ['/api/pipeline/jobs/latest','/api/rules/jobs/latest']:

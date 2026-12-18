@@ -41,6 +41,33 @@ class MapTests(TestCase):
         self.assertEqual(set(result), {'slopes'})
         return result['slopes']
 
+    def test_reference_is_scoped_read_only_and_never_supplies_an_endpoint(self):
+        sid = self.create()
+        note = '项目区地理坐标东经111°17′40″，北纬31°12′47″'
+        self.record(sid, 'remarks', note, unit='', source={'kind':'manual','basis':'调查记录'})
+        before = attrs.view(self.paths, sid)
+        row, = self.get()
+        self.assertFalse(row['points'])
+        ref, = row['references']
+        self.assertNotIn('page', ref)
+        self.assertEqual(ref['quote'], note)
+        self.assertAlmostEqual(ref['lng'], 111 + 17/60 + 40/3600)
+        self.assertEqual(before, attrs.view(self.paths, sid))
+        for key, value in [('x_or_longitude','110.1'),('y_or_latitude','31.2'),('crs','WGS84')]:
+            self.record(sid,'start_coordinate.'+key,value)
+        row, = self.get()
+        self.assertNotIn('references',row)
+        self.assertEqual(row['points'],[dict(kind='start',lng=110.1,lat=31.2,crs='WGS84')])
+
+    def test_position_evidence_is_specific_and_complete(self):
+        clue = '滑坡区位于南充市南部县G245 碑院镇双寨村鹰嘴崖'
+        self.assertEqual(slope_map._reference(clue,'G245')['address'], '南充市南部县碑院镇双寨村')
+        for bad in ('G347南德线K230+100',clue,'边坡控制点东经111°北纬33°',
+                    '项目区东经111°30′21，北纬31°','项目区东经111°～112°，北纬31°',
+                    '项目区东经111°67′北纬32°','项目区经度110，测站纬度31'):
+            with self.subTest(bad=bad):
+                self.assertIsNone(slope_map._reference(bad,'G347'))
+
     def test_get_only_and_missing_coordinates_do_not_open_dossiers(self):
         sid = self.create()
         with patch.object(lib, 'detail', side_effect=AssertionError):

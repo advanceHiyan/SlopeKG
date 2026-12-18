@@ -62,15 +62,28 @@ def profile_catalog(paths):
 
 
 def recognition_documents(paths):
-    from ..library.source_catalog import register
+    import fitz
+    from ..library.source_catalog import register, version_history
     rows = []
+    counts = {}
     for p in discover_pdf_files(paths.raw_dir, recursive=True):
         if not p.resolve().is_relative_to(paths.raw_dir.resolve()):
             continue
         ref = register(paths.root, p)
-        rows.append({**ref, 'path': ref['relative_path'],
+        sha = ref['source_sha256']
+        if sha not in counts:
+            try:
+                with fitz.open(p) as pdf:
+                    counts[sha] = len(pdf) if pdf.is_pdf else None
+            except (OSError, RuntimeError, ValueError):
+                counts[sha] = None
+        rows.append({**ref, 'path': ref['relative_path'], 'pages': counts[sha],
                      'source_ref': ref['source_document_id'] + '@' + ref['source_sha256'],
                      'name': p.name, 'size_bytes': p.stat().st_size})
+    if rows:
+        history = version_history(paths.root)
+        for row in rows:
+            row['versions'] = history.get(row['source_document_id'], [])
     return {'documents': rows}
 
 

@@ -1,4 +1,4 @@
-"""Validate structured screening rules before they can be enabled."""
+"""Normalize user-authored rule records and report invalid input fields."""
 import math
 from typing import Any
 from .manual_contract import RULE_FIELDS, RULE_OPERATORS
@@ -68,11 +68,9 @@ def normalize_manual_rule(body: dict[str, Any], *, rule_id: str, now: str) -> di
         unsupported.append("输出只支持P1-P4复核优先级")
     logic_note = clean_text(body.get("logic_note"), 4000)
     if not normalized_conditions:
-        unsupported.append("没有可执行的结构化条件")
+        unsupported.append("缺少结构化条件")
     requested_status = str(body.get("approval_status") or "draft").strip()
     approval_status = requested_status if requested_status in {"draft", "approved", "disabled"} else "draft"
-    executable = not unsupported
-    execution_enabled = executable and approval_status == "approved"
     if not rule_id.startswith("manual_rule_"):
         raise ValueError("只能通过此接口修改人工规则")
     rule = {
@@ -85,7 +83,7 @@ def normalize_manual_rule(body: dict[str, Any], *, rule_id: str, now: str) -> di
         "conditions": normalized_conditions,
         "match": match,
         "condition_text": human_condition_text(normalized_conditions, match),
-        "output_text": f"复核优先级={priority}" if priority else "未形成可执行输出",
+        "output_text": f"复核优先级={priority}" if priority else "未填写复核优先级",
         "output": {"screening_priority_code": priority, "reason": clean_text(body.get("reason"), 500) or title},
         "logic_note": logic_note or None,
         "exceptions": [],
@@ -95,10 +93,7 @@ def normalize_manual_rule(body: dict[str, Any], *, rule_id: str, now: str) -> di
         "extraction_method": "manual_input",
         "evidence_validation": "manual_source",
         "approval_status": approval_status,
-        "execution_enabled": execution_enabled,
-        "execution_status": "executable" if executable else "stored_not_executable",
         "unsupported_reasons": unsupported,
-        "risk_engine_candidate": True,
         "updated_at": now,
     }
     return rule

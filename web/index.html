@@ -2,8 +2,6 @@
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>查边坡 · SlopeKG</title>
 <script>
-  const query = new URLSearchParams(location.search);
-  const specialist = location.hash || [...query.keys()].some(key => !['slope_id', 'q', 'map'].includes(key));
-  location.replace((specialist ? './slope-assessment.html' : './field.html') + location.search + location.hash);
+  location.replace('./field.html' + location.search + location.hash);
 </script>
 </head><body><a href="./field.html">查边坡</a></body></html>

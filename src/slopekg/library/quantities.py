@@ -10,21 +10,24 @@ import unicodedata
 
 # Decimal powers relative to the common unit of each dimension.
 _UNITS = {
+    'mm/d': ('daily_rainfall', 0),
     'm': ('length', 0), 'km': ('length', 3), 'cm': ('length', -2), 'mm': ('length', -3),
     '°': ('angle', 0), '%': ('percent', 0), 'm3': ('volume', 0), '万m3': ('volume', 4),
     '条/单元': ('area_count', 0), '组': ('set_count', 0),
     'kPa': ('pressure', 3), 'MPa': ('pressure', 6), 'Pa': ('pressure', 0),
-    'kN/m3': ('weight_density', 0), '条/m': ('frequency', 0),
+    'kN/m': ('force_per_length', 0), 'kN/m3': ('weight_density', 0), '条/m': ('frequency', 0),
     '1': ('dimensionless', 0),
 }
 _ALIAS = {
     '米': 'm', '千米': 'km', '公里': 'km', '厘米': 'cm', '毫米': 'mm', '立方米': 'm3', '万立方米': '万m3',
     '度': '°', 'degree': '°', 'deg': '°', 'º': '°', '百分比': '%', 'percent': '%',
     '角度': '°', 'ratio': '坡比', '无量纲': '1', '千帕': 'kPa', '兆帕': 'MPa', '帕': 'Pa',
-    '条/米': '条/m', '千牛/立方米': 'kN/m3',
+    '条/米': '条/m', '千牛/米': 'kN/m', '千牛/立方米': 'kN/m3',
     **{u.lower():u for u in _UNITS},
 }
-_NUM = r'[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)'
+_DECIMAL = r'[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)'
+_NUM = rf'{_DECIMAL}(?:[eE][+-]?[0-9]{{1,3}}(?![0-9]))?'
+_POWER = re.compile(rf'(?<![\d.])(?:(?P<factor>{_DECIMAL})\s*[×xX*·]\s*)?10\s*\^\s*(?P<exp>[+-]?\d+)')
 _UNIT = r'[a-zA-Z°%条米度毫米厘米千公里万单元组立方兆帕牛/³]+3?'
 _TESTS = {'>':'>','<':'<','>=':'>=','<=':'<=','≥':'>=','≤':'<=',
           '大于':'>','小于':'<','大于等于':'>=','小于等于':'<=',
@@ -35,7 +38,15 @@ _PATTERN = re.compile(
     rf"(?P<op>{'|'.join(sorted((_ for _ in _TESTS),key=len,reverse=True))})?"
     rf'(?P<a>{_NUM})(?P<u>{_UNIT})?(?:[-~～至–—](?P<b>{_NUM})(?P<v>{_UNIT})?)?'
     r'(?P<end>以上|以下|左右)?')
-_RATIO = re.compile(rf'(约|≈)?({_NUM})[:∶]({_NUM})')
+_RATIO = re.compile(rf'(约|≈)?({_DECIMAL})[:∶]({_DECIMAL})')
+
+
+def numeric_text(value):
+    # NFKC would erase the distinction between 10⁴ and 104. Unit exponents
+    # (m³) are handled separately. Never guess an exponent in flattened OCR.
+    text = re.sub(r'10\s*([⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)', r'10^\1', str(value))
+    text = unicodedata.normalize('NFKC', text.replace('º','°')).replace('−','-')
+    return _POWER.sub(lambda m: (m['factor'] or '1') + 'e' + m['exp'], text)
 
 
 def unit_name(value):
@@ -67,7 +78,7 @@ def number(spec, raw, unit=''):
     if type(raw) not in (str, int, float) or len(str(raw)) > 200:
         raise ValueError('请填写一项数值或区间')
     raw = format(Decimal(str(raw)), 'f') if type(raw) is float else str(raw)
-    word = unicodedata.normalize('NFKC',raw.replace('º','°').replace('−','-')).strip()
+    word = numeric_text(raw).strip()
     if re.search(r'\d\s+\d', word):
         raise ValueError('相邻数字缺少单位或分隔符')
     word = re.sub(r'\s+', '', word)
@@ -114,7 +125,7 @@ def number(spec, raw, unit=''):
         target = actual = '1'
     a = _convert(lo,actual,target)
     b = _convert(hi,actual,target) if hi else None
-    if b is not None and b<a and spec.get('code') not in ('slope_aspect_deg','plane.direction_deg'):
+    if b is not None and b<a and spec.get('code') not in ('slope_aspect_deg','plane.direction_deg','slide_direction_deg','cracks.items.strike_deg'):
         raise ValueError('区间上限小于下限')
     for x in (a,b):
         if x is not None:
@@ -153,7 +164,7 @@ def check_excerpt(spec, raw, quotes, unit=''):
         return
 
     def tokens(value):
-        value = unicodedata.normalize('NFKC', str(value).replace('−','-').replace('º','°'))
+        value = numeric_text(value)
         # A hyphen separating the two ends of a range is not a minus sign.
         value = re.sub(r'(?<=\d)(\s*(?:[mck°度厘毫千米%]+)?\s*)-\s*(?=\d)', r'\1~', value)
         for m in re.finditer(rf'({_NUM})\s*({_UNIT})?', value):

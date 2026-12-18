@@ -98,6 +98,37 @@ def save(db, record, decision, operation=None):
     else:
         db.execute('INSERT INTO attribute_records ('+','.join(fields)+') VALUES ('+
                    ','.join('?' for _ in fields)+')', values)
+    members = record['fact_scope'].get('related_subjects', [])
+    if members or (before and previous['fact_scope'].get('related_subjects')):
+        _index_combination(db, record, members if cell else [])
+
+
+def combination_revisions(db, slope_id):
+    """Read a slope's complete index without migrating archives lacking combinations."""
+    groups = {}
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='fact_subject_links'").fetchone():
+        for rid, sid, rev in db.execute(
+                'SELECT record_id,subject_id,scope_revision FROM fact_subject_links WHERE slope_id=?', (slope_id,)):
+            groups.setdefault(rid,{})[sid] = rev
+    return groups
+
+
+def _index_combination(db, record, members):
+    """Materialize same-slope links atomically. Opening an older archive needs no DDL."""
+    db.execute('CREATE UNIQUE INDEX IF NOT EXISTS attribute_slope_record ON attribute_records(slope_id,record_id)')
+    db.execute('''CREATE TABLE IF NOT EXISTS fact_subject_links(
+        slope_id TEXT NOT NULL, record_id TEXT NOT NULL, subject_id TEXT NOT NULL,
+        scope_revision INTEGER NOT NULL, PRIMARY KEY(record_id,subject_id),
+        FOREIGN KEY(slope_id,record_id) REFERENCES attribute_records(slope_id,record_id) ON DELETE CASCADE,
+        FOREIGN KEY(slope_id,subject_id) REFERENCES slope_subjects(slope_id,id))''')
+    rid, slope = record['record_id'], record['slope_id']
+    db.execute('DELETE FROM fact_subject_links WHERE record_id=?', (rid,))
+    for sid in members:
+        row = db.execute('SELECT scope_revision FROM slope_subjects WHERE slope_id=? AND id=?',
+                         (slope,sid)).fetchone()
+        if not row or sid == record.get('subject_id'):
+            raise ValueError('组合成员必须是本坡的其他局部对象')
+        db.execute('INSERT INTO fact_subject_links VALUES(?,?,?,?)', (slope,rid,sid,row[0]))
 
 
 def decide_report(db, record, decision):

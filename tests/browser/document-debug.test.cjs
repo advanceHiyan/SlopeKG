@@ -24,7 +24,6 @@ async function fixture(t,initial=''){
     if(p==='/api/recognition/profiles')return r.fulfill({json:{profiles:[{id:'deepseek-knowledge',name:'Fixture',model:'fixture',endpoint:'https://example.invalid'}]}});
     if(p==='/api/recognition/documents')return r.fulfill({json:{documents:[{path:'anonymous.pdf'}]}});
     if(p==='/api/pipeline/jobs/latest')return r.fulfill({json:{status:'completed'}});
-    if(p==='/api/assessment-debug/catalog')return r.fulfill({json:{linked_cases:[]}});
     if(p.startsWith('/web/')){const f=path.basename(p);return r.fulfill({contentType:f.endsWith('.js')?'text/javascript':f.endsWith('.css')?'text/css':'text/html',body:await readFile(path.join(__dirname,'../../web',f))});}
     return r.fulfill({json:{records:[],datasets:[]}});
   });

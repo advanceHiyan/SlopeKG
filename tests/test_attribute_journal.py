@@ -6,7 +6,6 @@ import unittest
 from slopekg.DSHscan.gateway import dump
 from slopekg.library import attribute_journal as journal, deletion, slope_attributes as attrs, slope_library as lib
 from slopekg.library.slope_library_http import field_notes
-from slopekg.standard_assessment.store import HybridAssessmentStore
 from tests import test_slope_attributes as fixture
 from tests.test_attribute_contract import dictionary
 class AttributeJournalTests(unittest.TestCase):
@@ -72,20 +71,6 @@ class AttributeJournalTests(unittest.TestCase):
         with lib.database(self.paths) as db:
             for table in ('attribute_changes', 'attribute_records'):
                 self.assertEqual(db.execute('SELECT count(*) FROM ' + table).fetchone()[0], 0)
-
-    def test_frozen_assessment_protects_even_an_older_attribute_revision(self):
-        sid = self.create()
-        old = attrs.save_adopted(self.paths, self.field(sid))['record']
-        evidence = attrs.adopted_evidence(self.paths, sid)
-        attrs.save_adopted(self.paths, self.field(sid, raw_value='11 米', record_id=old['record_id'],
-                                                record_revision=1))
-        store = HybridAssessmentStore(self.paths.output_dir / 'assessment-workspace/assessment.sqlite')
-        with store.transaction() as db:
-            store.put('hybrid_case', {'case_id': 'frozen', 'slope_id': sid, 'packet': {'evidence': evidence}}, db)
-        for target in (deletion.ref('attribute', old['record_id']), deletion.ref('slope', sid)):
-            plan = deletion.preview(self.paths, target)
-            self.assertFalse(plan['allowed'])
-            self.assertIn('frozen', [b.get('target', {}).get('id') for b in plan['blockers']])
 
     def test_edited_field_report_keeps_one_original_observation_for_the_submitter(self):
         sid = self.create()

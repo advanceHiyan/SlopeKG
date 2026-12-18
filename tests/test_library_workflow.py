@@ -1,12 +1,8 @@
 """Recognition, saved drafts, assignment and adoption must remain distinct."""
 from tests.support import bind_fixture
-import json
-import sqlite3
-from contextlib import closing
 from pathlib import Path
 import unittest
 from slopekg.library import slope_library as lib, slope_attributes as attrs, deletion, slope_identity
-from slopekg.core.storage import write_json
 from tests import test_deletion
 
 
@@ -80,16 +76,6 @@ class LibraryWorkflowTests(unittest.TestCase):
                 task=deletion.ref('task',run['run_id'],route)
                 self.assertTrue(any(item['target']==task for item in deletion.catalog(self.paths)['items']))
                 self.remove(task)
-
-    def test_assessment_using_a_draft_blocks_combined_deletion(self):
-        run=self.run_data();sid=lib.ingest(self.paths,run)['snapshots'][0]['id']
-        database=self.paths.output_dir/deletion.DBS[2];database.parent.mkdir(parents=True)
-        with closing(sqlite3.connect(database)) as db,db:
-            db.execute('CREATE TABLE assessment_case(record_id TEXT PRIMARY KEY,payload TEXT)')
-            db.execute('INSERT INTO assessment_case VALUES(?,?)',('case-uses-draft',json.dumps({'snapshot_id':sid})))
-        plan=deletion.preview(self.paths,deletion.ref('task',run['run_id'],'agent'))
-        self.assertFalse(plan['allowed'])
-        self.assertTrue(any(b.get('target',{}).get('id')=='case-uses-draft' for b in plan['blockers']))
 
     def test_snapshot_detail_does_not_show_a_different_run_version(self):
         run=self.run_data('first');a=lib.ingest(self.paths,run)['snapshots'][0]['id']

@@ -7,5 +7,5 @@ from .legacy_pipeline import LegacyPipeline
 
 
 class BasicPipeline(LegacyPipeline):
-    """Local recognition publishes source data; assessment is a later operation."""
+    """Publish locally extracted records for the slope library."""
     recognition_only = True

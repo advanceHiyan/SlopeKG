@@ -65,5 +65,51 @@
     return labels[status] || status || "未知";
   }
 
-  window.SlopeKGApi = { getJson, requestJson, escapeHtml, statusLabel };
+  // Display only. Keep different parents, stations, loads and durations intact.
+  function compactScope(parts, shown=[], condition='') {
+    const key=s=>s.normalize('NFKC').replace(/[’′]/g,"'").replace(/\s/g,'').replace(/^计算单元/,'');
+    const seen=new Set();
+    // Split only an explicit condition suffix. Keep section names such as A-A′ intact.
+    const separate=item=>condition && item.endsWith('-'+condition) ?
+      item.slice(0,-condition.length-1)+'|'+condition : item;
+    const remember=s=>String(s).split(/ · | \/ /).forEach(item=>{
+      for(const part of separate(item).split(/[|｜]/))seen.add(key(part));
+    });
+    shown.filter(Boolean).forEach(remember);
+    const result=[];
+    for(const item of parts.filter(Boolean).flatMap(s=>String(s).split(' · '))) {
+      for(const part of separate(item).split(/[|｜]/)) {
+        const word=part.trim();
+        if(!word || seen.has(key(word)))continue;
+        result.push(word);
+        remember(word);
+      }
+    }
+    return result.join(' · ');
+  }
+
+  // Recover only unambiguous decimal spellings from the actual citations.
+  // Never round with Number/toFixed or invent a precision not in the source.
+  function cellWording(value,condition,refs=[],standard='') {
+    const clean=s=>s.replace(/(\.\d*?)0+$/,'$1').replace(/\.$/,'');
+    const scalar=String(value??'').trim();
+    const terms=new Set(), amounts=new Set();
+    const current=/^(现在|现状)工况$/;
+    for(const ref of refs) {
+      const quote=String(ref.quote||'').trim();
+      if (current.test(condition)) for(const word of quote.match(/(?:现在|现状)工况/g)||[])terms.add(word);
+      if (/^[+-]?\d+(?:\.\d+)?$/.test(scalar)) {
+        for(const [n] of quote.matchAll(/(?<![\d.+-])[+-]?\d+(?:\.\d+)?(?![\d.])/g))
+          if(clean(n)===clean(scalar))amounts.add(n);
+      }
+    }
+    const word=terms.size===1?[...terms][0]:'';
+    const amount=amounts.size===1?[...amounts][0]:'';
+    const text=[];
+    if(word) text.push('原词 '+word+'　规范工况 现状工况');
+    if(amount) text.push('原数 '+amount+'　规范值 '+(standard||clean(scalar)));
+    return text.join(' · ');
+  }
+
+  window.SlopeKGApi = { getJson, requestJson, escapeHtml, statusLabel, compactScope, cellWording };
 })();

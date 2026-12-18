@@ -24,15 +24,30 @@ def fixture(root):
     for name, profile in [('text',p),('vision',replace(p,name='Vision',input_modalities=['text','image'])),
                           ('ocr',replace(p,name='OCR',kind='ocr',supports_tools=False,input_modalities=['text','image']))]:
         atomic(root/f'config/models/{name}.json',asdict(profile))
-    atomic(root/'config/model-settings.json',{k:'ocr' if k=='agent_ocr' else 'vision' if k=='document' else 'text' for k in TASKS})
+    atomic(root/'config/model-settings.json',{k:'ocr' if k=='agent_ocr' else 'vision' if k in ('document','professional') else 'text' for k in TASKS})
     return p
 
 
 class ModelSettingsTests(unittest.TestCase):
+    def test_catalog_only_exposes_active_jobs_without_rewriting_saved_settings(self):
+        with TemporaryDirectory() as td:
+            fixture(td)
+            path = Path(td) / 'config/model-settings.json'
+            active = bindings(td)
+            self.assertEqual(set(active), {'agent', 'agent_ocr', 'document', 'rules', 'professional'})
+            atomic(path, {**active, 'retired_task': 'missing-model'})
+            before = path.read_bytes()
+            current = catalog(td)
+            self.assertEqual(current['bindings'], active)
+            self.assertEqual({row['id'] for row in current['tasks']}, set(active))
+            self.assertEqual(path.read_bytes(), before)
+            with self.assertRaisesRegex(ValueError, '未知任务'):
+                resolve(td, 'retired_task')
+
     def test_task_save_rejects_ocr_in_llm_and_text_in_visual(self):
         with TemporaryDirectory() as td:
             p=fixture(td); original=bindings(td)
-            for task,value in [('agent','ocr'),('document','text'),('agent_ocr','text'),('rules','ocr')]:
+            for task,value in [('professional','text'),('agent','ocr'),('document','text'),('agent_ocr','text'),('rules','ocr')]:
                 with self.assertRaises(ValueError): save(td,{'operation':'bindings','bindings':{**original,task:value}})
                 self.assertEqual(bindings(td),original)
             self.assertEqual(resolve(td,'agent').model,'text')

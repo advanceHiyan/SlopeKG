@@ -53,11 +53,6 @@ class DeepRemovalTests(unittest.TestCase):
             page.insert_text((72, 72), 'Anonymous report with enough native text for local parsing.')
             doc.save(paths.raw_dir / 'sample.pdf')
             doc.close()
-            # Export templates are unchanged production templates, supplied explicitly to this isolated workspace.
-            from slopekg.config import PATHS
-            paths.web_dir.mkdir(parents=True)
-            for name in ['standalone-report.template.html', 'risk-standalone.template.html']:
-                (paths.web_dir / name).write_bytes((PATHS.web_dir / name).read_bytes())
             old = paths.extracted_dir / 'llm_candidates.jsonl'
             old.parent.mkdir(parents=True)
             old.write_text('invalid old deep cache; must never be read', encoding='utf-8')
@@ -74,6 +69,8 @@ class DeepRemovalTests(unittest.TestCase):
                 self.assertEqual(read_json(paths.state_json)['parse_mode'], 'basic')
                 self.assertEqual(read_json(paths.graph_json)['meta']['pipeline']['layers'],
                                  ['adaptive_pdf_parse', 'deterministic_extraction'])
+            self.assertFalse((paths.output_dir / 'risk').exists())
+            self.assertTrue(paths.completeness_json.is_file())
             self.assertEqual(old.read_text(encoding='utf-8'), 'invalid old deep cache; must never be read')
 
 

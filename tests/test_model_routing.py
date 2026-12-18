@@ -9,7 +9,7 @@ import urllib.error
 import urllib.request
 from urllib.response import addinfourl
 
-from slopekg.DSHscan.gateway import AgentGateway, ASSESSMENT_TOOLS
+from slopekg.DSHscan.gateway import AgentGateway, DOCUMENT_TOOLS
 from slopekg.models.model_client import CompatibleVisionClient, ModelError, ModelProfile
 from slopekg.models.transport import open_generation, read_page
 
@@ -74,19 +74,22 @@ class ModelRoutingTests(unittest.TestCase):
         read_page(profile('https://ocr.example', kind='ocr'), Path.cwd(), b'png')
         self.assert_proxy('ocr.example')
 
-    def test_agent_and_assessment_share_file_and_generation_transport(self):
+    def test_agent_tools_can_only_be_restricted_to_document_tools(self):
+        self.assertEqual(AgentGateway(profile(), Path.cwd(), Path.cwd()).allowed_tools, DOCUMENT_TOOLS)
+        with self.assertRaises(ValueError):
+            AgentGateway(profile(), Path.cwd(), Path.cwd(), allowed_tools={'read_page', 'other'})
+
+    def test_agent_files_and_generation_share_transport(self):
         stream = b'data: {"choices":[{"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
-        self.https.return_value.getresponse.side_effect = [
-            response({}), response(stream), response({}), response(stream)]
-        for tools in (None, ASSESSMENT_TOOLS):
-            gateway = AgentGateway(profile(), Path.cwd(), Path.cwd(), allowed_tools=tools)
-            gateway._key = 'fixture-key'
-            gateway.files.call('POST', '/files', data=b'image')
-            receipt = {'number': 1}
-            with patch('slopekg.DSHscan.gateway.dump'):
-                gateway.forward(Mock(), {'model': 'fixture'}, receipt)
-            self.assertEqual(receipt['status'], 'complete')
-        self.assert_proxy('provider.example', 4)
+        self.https.return_value.getresponse.side_effect = [response({}), response(stream)]
+        gateway = AgentGateway(profile(), Path.cwd(), Path.cwd())
+        gateway._key = 'fixture-key'
+        gateway.files.call('POST', '/files', data=b'image')
+        receipt = {'number': 1}
+        with patch('slopekg.DSHscan.gateway.dump'):
+            gateway.forward(Mock(), {'model': 'fixture'}, receipt)
+        self.assertEqual(receipt['status'], 'complete')
+        self.assert_proxy('provider.example', 2)
 
     def test_private_ocr_does_not_use_a_configured_http_proxy(self):
         self.proxies['http'] = 'http://proxy.example:8080'

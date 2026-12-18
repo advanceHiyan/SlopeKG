@@ -3,7 +3,7 @@ const {test} = require('node:test');
 const {JSDOM} = require('jsdom');
 const {readFileSync} = require('node:fs');
 const path = require('node:path');
-const {locationOf, matches, answer, excerpts, reviewState} = require('../../web/field-lookup');
+const {locationOf, matches, answer, excerpts} = require('../../web/field-lookup');
 const read = file => readFileSync(path.resolve(__dirname,'../../web',file),'utf8');
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
@@ -39,19 +39,7 @@ test('rejects unresolved, unadopted or conflicting excerpts and deduplicates the
   assert.match(answer([{...row,field:'防治建议',quote:'建议挂网'}],'protection').text,/验收/);
 });
 
-test('outdated assessments, follow-ups, failed runs and reviews remain distinct', () => {
-  const data = {results:[{result_id:'1',status:'completed'},{question:'追问',status:'failed'}],reviews:[]};
-  assert.match(reviewState(data),/待复核/);
-  data.reviews.push({result_id:'1',decision:'needs_evidence'});
-  assert.match(reviewState(data),/补充/);
-  data.reviews.push({result_id:'1',decision:'agree'});
-  assert.match(reviewState(data),/历史研判已复核/);
-  data.results.push({result_id:'2',status:'failed'});
-  assert.match(reviewState(data),/未成功/);
-  assert.match(reviewState({...data,stale_reasons:['规则变化']}),/重新核对/);
-});
-
-async function page(t, query, request, cases=[], options={}) {
+async function page(t, query, request, options={}) {
   const dom = new JSDOM(read('field.html'),{url:'http://slopekg.test/web/field.html'+query,runScripts:'outside-only'});
   t.after(()=>dom.window.close());
   const w=dom.window;
@@ -63,7 +51,6 @@ async function page(t, query, request, cases=[], options={}) {
   w.eval(read('api.js'));
   w.SlopeKGApi.requestJson=async (u, opts) => {
     if (u==='/api/slope-library') return {slopes:options.slopes || [slope,{id:'s2',name:'无桩号边坡'}]};
-    if (u.includes('hybrid-history')) return {cases};
     return request(u,opts);
   };
   w.eval(read('field-lookup.js')); w.eval(read('field.js'));
@@ -109,7 +96,7 @@ test('field reports stay scoped to the chosen slope and do not accept late respo
   assert.equal($('history').querySelector('script'),null);
   assert.match($('history').textContent,/无脚本/);
   assert.equal($('report').disabled,false);
-  assert.match($('toReview').href,/slope_id=s1&suggest=1&history=latest/);
+  assert.equal(new URL($('toLibrary').href).search,'?slope_id=s1');
   $('refresh').click();
   pending[2]({slope_id:'s1',identity_revision:3,evidence:[row]});
   await tick();
@@ -140,34 +127,17 @@ test('site note submits only once and clearly indicates it has not been sent',as
   assert.ok(!$('latest').hidden);
 });
 
-test('field review links resume the last case for this slope and ignore a mismatched response',async t=>{
-  for(const resultSlope of ['s1','s2']){
-    const $=await page(t,'?slope_id=s1',url=>url.includes('hybrid-case') ?
-      {case:{case_id:'c1',slope_id:resultSlope},results:[{status:'calculated'}]} :
-      {slope_id:'s1',identity_revision:2,version:'1',records:[],evidence:[]},[{case_id:'c1'}]);
-    for(const name of ['toReview','reviewLink']){
-      assert.deepEqual(Object.fromEntries(new URL($(name).href).searchParams),
-        {slope_id:'s1',suggest:'1',history:'latest'});
-    }
-    if(resultSlope==='s1'){
-      assert.match($('reviewState').textContent,/试算结果/);
-      assert.match($('toReview').textContent,/最近一次/);
-    } else assert.match($('reviewState').textContent,/读不到/);
-  }
-});
-test('the field review ignores test runs and machine-only cases even when they are the most recent',async t=>{
-  const trials=[{case_id:'experimental',test_run:true},{case_id:'debug',test_only:true}];
-  for (const cases of [trials,[...trials,{case_id:'business'}]]) {
-    const ids=[];
-    const $=await page(t,'?slope_id=s1',url=>{
-      if(url.includes('hybrid-case')){
-        ids.push(new URL(url,'http://slopekg.test').searchParams.get('case_id'));
-        return {case:{case_id:'business',slope_id:'s1'},results:[{status:'calculated'}]};
-      }
-      return {slope_id:'s1',identity_revision:2,version:'1',records:[],evidence:[]};
-    },cases);
-    assert.deepEqual(ids,cases===trials ? [] : ['business']);
-    assert.match($('reviewState').textContent,cases===trials ? /暂无/ : /试算结果/);
+test('查边坡只请求当前档案的现场记录和报告摘录',async t=>{
+  const seen=[];
+  const $=await page(t,'?slope_id=s1',url=>{
+    seen.push(url);
+    return {slope_id:'s1',identity_revision:2,version:'1',records:[],evidence:[]};
+  });
+  assert.deepEqual(seen.sort(),['/api/professional/field?slope_id=s1','/api/slope-library/field-notes?slope_id=s1']);
+  for(const name of ['toLibrary','libraryLink']){
+    const target=new URL($(name).href);
+    assert.equal(target.pathname,'/web/slope-library.html');
+    assert.equal(target.search+target.hash,'?slope_id=s1#attributes');
   }
 });
 
@@ -264,7 +234,7 @@ async function draftPage(t,{id='s1',revision=2,version='v',session,local,records
       if(fail)throw Error('unknown receipt');
     }
     return {slope_id:id,identity_revision:revision,records,version,evidence:[]};
-  },[],{slopes:[{...slope,id,identity:{...slope.identity,revision}}],prepare(win){
+  },{slopes:[{...slope,id,identity:{...slope.identity,revision}}],prepare(win){
     w=win;
     Object.defineProperty(w,'crypto',{value:require('node:crypto').webcrypto});
     Object.assign(w,{TextEncoder,TextDecoder});

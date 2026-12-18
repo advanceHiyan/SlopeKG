@@ -125,22 +125,6 @@ test('bulk slope deletion freezes the filtered selection and refreshes in place'
   assert.match(p.doc.querySelector('#rows').textContent,/G351 C/);
 });
 
-test('deleted assessment stays absent when an older catalog request returns',async t=>{
-  let finish,second=false;
-  const target={kind:'assessment',id:'remove-me',route:'assessment-debug/assessment.sqlite|assessment_case'};
-  const item={target,label:'样例评估',category:'debug',url:'#',status:'已完成'};
-  const p=page(t,'slope-assessment.html',{getJson:()=>second?new Promise(resolve=>finish=resolve):Promise.resolve({items:[item],pending:[]})});
-  p.load('record-actions.js');await tick();
-  const select=p.doc.querySelector('[data-record-filter]');select.value='debug';select.dispatchEvent(new p.w.Event('change'));
-  const search=p.doc.querySelector('[data-record-search]');search.value='样例';search.dispatchEvent(new p.w.Event('input'));
-  second=true;p.doc.dispatchEvent(new p.w.CustomEvent('records-changed'));
-  const event=new p.w.CustomEvent('record-deleted',{detail:target,cancelable:true});p.doc.dispatchEvent(event);
-  assert.equal(event.defaultPrevented,true);
-  finish({items:[item],pending:[]});await tick();
-  assert.equal(p.doc.querySelector('[data-delete-index]'),null);
-  assert.equal(search.value,'样例');assert.equal(select.value,'debug');
-});
-
 function agentReviewPage(t,query,requests,receipt){
   const runs=['current','other'].map(run_id=>({run_id,title:run_id+'.pdf',processing_status:'completed'}));
   return page(t,'pdf-ingestion.html',{
@@ -159,7 +143,7 @@ function agentReviewPage(t,query,requests,receipt){
 }
 
 for(const tab of ['results','library'])test('agent opens one review and retries preview without adopting: '+tab,async t=>{
-  const requests=[],query='?run=current&tab='+tab+'&document=doc&slope_id=s1&hybrid_case=c1';
+  const requests=[],query='?run=current&tab='+tab+'&document=doc&slope_id=s1';
   const p=agentReviewPage(t,tab==='results'?query:'',requests);
   if(tab==='library')p.w.sessionStorage.setItem('slopekg-agent-context',JSON.stringify({url:'/web/pdf-ingestion.html'+query}));
   p.load('navigation.js');
@@ -187,7 +171,6 @@ for(const tab of ['results','library'])test('agent opens one review and retries 
   assert.equal(url.pathname,'/web/slope-review.html');
   assert.equal(back.pathname,'/web/pdf-ingestion.html');
   for(const [key,v] of new URLSearchParams(query))assert.equal(back.searchParams.get(key),v);
-  assert.equal(url.searchParams.get('hybrid_case'),'c1');
   const pending=[];
   const review=page(t,'slope-review.html',{requestJson:(path,options)=>{
     requests.push({path,method:options.method,body:JSON.parse(JSON.stringify(options.body))});
@@ -219,7 +202,7 @@ test('a restored result uses only its own saved source and switching runs drops 
   const writes=[],p=agentReviewPage(t,'',writes,{snapshots:[
     {id:'wrong',document_id:'unrelated',recognized_slopes:2},{id:'right',document_id:'doc',recognized_slopes:1,adopted_fields:2}
   ]});
-  p.w.sessionStorage.setItem('slopekg-agent-context',JSON.stringify({url:'/web/pdf-ingestion.html?run=current&tab=library&document=doc&slope_id=s1&hybrid_case=c1'}));
+  p.w.sessionStorage.setItem('slopekg-agent-context',JSON.stringify({url:'/web/pdf-ingestion.html?run=current&tab=library&document=doc&slope_id=s1'}));
   p.load('navigation.js');p.load('agent-recognition.js');await tick();await tick();
   const entry=()=>new URL(p.doc.querySelector('#feed a[href*="slope-review.html"]').href);
   assert.equal(entry().searchParams.get('snapshot_id'),'right');
@@ -232,7 +215,7 @@ test('a restored result uses only its own saved source and switching runs drops 
   assert.equal(back.searchParams.get('run'),'other');
   assert.equal(back.searchParams.get('document') || '','','返回任务不再筛选先前的资料');
   assert.equal(entry().searchParams.has('document'),false);
-  for(const u of [entry(),back]) for(const key of ['snapshot_id','document_id','slope_id','hybrid_case'])assert.equal(u.searchParams.has(key),false,key);
+  for(const u of [entry(),back]) for(const key of ['snapshot_id','document_id','slope_id'])assert.equal(u.searchParams.has(key),false,key);
   assert.deepEqual(writes,[]);
 });
 
@@ -492,6 +475,33 @@ test('cancelled preview cannot overwrite a later deletion dialog', async t => {
   assert.doesNotMatch(p.doc.querySelector('.record-dialog').textContent,/旧任务/);
 });
 
+test('monitoring history keeps search, paging and deletion scoped to the displayed batch',async t=>{
+  let chosen;
+  const items=Array.from({length:12},(_,i)=>({target:{kind:'monitoring',id:'batch-'+i},
+    label:'监测批次 '+i,period:'2026-11-03',source_names:['原表'+i+'.xlsx'],url:'/web/monitoring.html?batch='+i,
+    result_summary:'1 份原表 · 8 条观测'}));
+  const p=page(t,'monitoring.html',{getJson:async()=>({items,pending:[]})},
+    '?record_kind=monitoring&record_id=batch-11');
+  p.w.SlopeKGDeletion={open:target=>{chosen=target;}};
+  p.load('record-actions.js');await tick();
+  const list=p.doc.querySelector('[data-record-list]');
+  assert.equal(list.querySelectorAll('article').length,2);
+  assert.match(list.querySelector('.record-selected').textContent,/监测批次 11/);
+  const search=p.doc.querySelector('[data-record-search]');
+  search.value='原表3.xlsx';search.dispatchEvent(new p.w.Event('input'));
+  assert.equal(list.querySelectorAll('article').length,1);
+  assert.match(list.textContent,/2026-11-03/);
+  assert.match(list.textContent,/8 条观测/);
+  assert.equal(list.querySelector('.record-buttons a').getAttribute('href'),items[3].url);
+  list.querySelector('[data-delete-index]').click();
+  assert.equal(chosen.id,'batch-3');
+  p.doc.dispatchEvent(new p.w.Event('records-changed'));
+  p.doc.dispatchEvent(new p.w.CustomEvent('record-deleted',{detail:chosen,cancelable:true}));
+  await tick();
+  assert.equal(search.value,'原表3.xlsx');
+  assert.equal(list.querySelector('[data-delete-index]'),null);
+});
+
 test('record refreshes coalesce while loading and refresh again after data changes', async t => {
   const pending=[];
   const p=page(t,'document-recognition.html',{getJson:()=>new Promise(resolve=>pending.push(resolve))});
@@ -502,23 +512,6 @@ test('record refreshes coalesce while loading and refresh again after data chang
   pending[0]({items:[],pending:[]});await tick();
   assert.equal(pending.length,2);
   pending[1]({items:[],pending:[]});await tick();
-});
-
-test('assessment records separate debug history and keep actions tied to filtered rows', async t => {
-  let deleted;
-  const items=[{target:{kind:'assessment',id:'real'},label:'实际边坡',category:'business',status:'尚未评估',url:'/real'},
-    ...Array.from({length:12},(_,i)=>({target:{kind:'assessment',id:'debug'+i},label:'调试边坡 '+i,category:'debug',status:'缺少依据，尚未定级',period:'2026-11-03',created_at:'2026-11-07T05:35:28Z',source_names:['巡查.pdf'],url:'/case'+i}))];
-  const p=page(t,'slope-assessment.html',{getJson:async()=>({items,pending:[]})});
-  p.w.SlopeKGDeletion={open:t=>deleted=t};p.load('record-actions.js');await tick();
-  const list=p.doc.querySelector('[data-record-list]'),filter=p.doc.querySelector('[data-record-filter]');
-  assert.match(list.textContent,/实际边坡/);assert.doesNotMatch(list.textContent,/调试边坡/);
-  filter.value='debug';filter.dispatchEvent(new p.w.Event('change'));
-  assert.equal(list.querySelectorAll('article').length,10);
-  list.querySelector('[data-record-page="1"]').click();assert.equal(list.querySelectorAll('article').length,2);
-  list.querySelector('[data-delete-index="0"]').click();assert.equal(deleted.id,'debug10');
-  const search=p.doc.querySelector('[data-record-search]');search.value='调试边坡 3';search.dispatchEvent(new p.w.Event('input'));
-  assert.equal(list.querySelectorAll('article').length,1);assert.match(list.textContent,/资料时期：2026-11-03/);
-  assert.equal(list.querySelector('.record-buttons a').getAttribute('href'),'/case3');
 });
 
 for(const suffix of ['','&snapshot=s'])test('source management link opens the exact source without another record queue: '+suffix,async t=>{
@@ -539,15 +532,6 @@ for(const suffix of ['','&snapshot=s'])test('source management link opens the ex
   assert.equal(new URL(p.w.location.href).searchParams.get('snapshot_id'),'s');
   assert.equal(new URL(p.doc.querySelector('[data-dossier]').href).searchParams.get('slope_id'),'s2');
 });
-
-test('a deep-linked older assessment opens its category and page', async t => {
-  const items=Array.from({length:21},(_,i)=>({target:{kind:'assessment',id:'d'+i},label:'边坡 '+i,category:'debug',status:'尚未评估',url:'/case'+i}));
-  const p=page(t,'slope-assessment.html',{getJson:async()=>({items,pending:[]})},'?record_kind=assessment&record_id=d20');
-  p.load('record-actions.js');await tick();
-  assert.equal(p.doc.querySelector('[data-record-filter]').value,'debug');
-  assert.match(p.doc.querySelector('.record-selected').textContent,/边坡 20/);
-});
-
 
 test('source navigation restores the chosen site and scopes the dossier and original pages after one adoption',async t=>{
   const cases=Array.from({length:8},(_,i)=>({id:'b'+i,label:'边坡 '+(i+1),member_ids:['b'+i],slope_id:i===0?'s1':null,adopted_fields:i===0?2:0}));

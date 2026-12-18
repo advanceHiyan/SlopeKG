@@ -1,4 +1,4 @@
-"""Allowed inputs, operators and priorities for manual screening rules."""
+"""Allowed inputs, operators and recorded priorities for manual rules."""
 from copy import deepcopy
 from typing import Any
 
@@ -38,6 +38,6 @@ def manual_schema() -> dict[str, Any]:
             {"code": "P1", "label": "P1 优先复核"}, {"code": "P2", "label": "P2 重点复核"},
             {"code": "P3", "label": "P3 常规复核"}, {"code": "P4", "label": "P4 资料补录"},
         ],
-        "boundary": "结构化规则只影响P1-P4人工复核优先级，不生成正式风险等级。复杂公式和自然语言逻辑可登记，但不会自动执行。",
+        "boundary": "人工规则仅供登记和查阅。P1 至 P4 为录入的复核优先级，系统不据此自动排序。",
     }
     return deepcopy(payload)

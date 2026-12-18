@@ -21,7 +21,7 @@ function render(t, file, media) {
 test('primary links stay one click from the menu and separate from feedback and settings', t => {
   const doc = render(t, 'pdf-ingestion.html');
   assert.deepEqual([...doc.querySelectorAll('.app-nav > a, .app-more > summary')].map(a => a.textContent),
-    ['查边坡', '识别任务', '边坡资料库', '专业研判', '规则库', '后台管理']);
+    ['查边坡', '识别任务', '边坡资料库', '规则库', '后台管理']);
   assert.equal(doc.querySelector('.app-nav > [aria-current=page]').getAttribute('href'), './pdf-ingestion.html');
   assert.equal(doc.querySelectorAll('.app-header .app-tools > a').length, 2);
   const tools = doc.querySelector('.app-header-inner > .app-tools');
@@ -103,16 +103,26 @@ test('review return links preserve the slope, run, source and active tab without
 });
 
 test('old archive bookmarks retain the validated return path and never invoke a second store',async ()=>{
-  const location=new URL('https://local.test/web/slopes.html?slope_id=s1&hybrid_case=h#attributes');
+  const location=new URL('https://local.test/web/slopes.html?slope_id=s1#attributes');
   let result;
   location.replace=url=>{result=new URL(url);};
-  const back='/web/slope-assessment.html?slope_id=s1&hybrid_case=h';
+  const back='/web/field.html?slope_id=s1';
   await require('node:vm').runInNewContext(read('portal.js'),{
     window:{SlopeKGNav:{returnTo:back}},document:{body:{dataset:{page:'slopes'}}},location,URL,URLSearchParams,
   });
   assert.equal(result.pathname,'/web/slope-library.html');
   assert.equal(result.searchParams.get('slope_id'),'s1');
-  assert.equal(result.searchParams.get('hybrid_case'),'h');
   assert.equal(result.searchParams.get('return_to'),back);
   assert.equal(result.hash,'#attributes');
+});
+
+test('the home page opens field lookup even with extra URL parameters or a section',()=>{
+  for (const suffix of ['', '?q=G347', '?map=1&slope_id=s1#attributes', '?old=1']) {
+    const location=new URL('https://local.test/web/index.html'+suffix);
+    let result;
+    location.replace=url=>{result=new URL(url,location);};
+    require('node:vm').runInNewContext(read('index.html').match(/<script>([\s\S]*?)<\/script>/)[1],{location,URLSearchParams});
+    assert.equal(result.pathname,'/web/field.html');
+    assert.equal(result.search+result.hash,suffix);
+  }
 });

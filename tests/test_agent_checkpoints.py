@@ -86,6 +86,21 @@ class PageCheckpointTests(TestCase):
         self.assertTrue(changed['errors'])
         self.assertEqual(changed['inherited_pages'],0)
 
+    def test_calculation_checkpoint_depends_on_member_definition_not_unrelated_pages(self):
+        checked=validate_outputs(self.ws,self.manifest,self.calls)
+        for key,page in [('L1',1),('L2',2)]:
+            checked['objects'].append(dict(id=key,document_id='d',name=key,type='plane',parent_object='s',
+                                           source={'physical_page':page,'locator':'table'}))
+        checked['facts'][2]['related_subjects']=['L1','L2']
+        original,links=cp._index(self.manifest,checked)
+        self.assertIn(('d',2),links['d',3])
+        checked['objects'][-1]['name']='L3'
+        changed,_=cp._index(self.manifest,checked)
+        self.assertNotEqual(original['d',3],changed['d',3])
+        self.assertEqual(original['d',1],changed['d',1])
+        checked['coverage']['pages'][1]['remaining']=['核对成员']
+        self.assertEqual(set(cp._consistent(*cp._index(self.manifest,checked))),{('d',1)})
+
     def test_cross_page_evidence_and_pending_relations_propagate(self):
         self.facts[0]['evidence']=[self.facts[0]['evidence'],self.facts[1]['evidence']]
         self.pages[1]['pending_relations']=['unresolved parent']

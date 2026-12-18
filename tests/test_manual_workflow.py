@@ -7,21 +7,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from slopekg.config import DemoPaths
+from slopekg.core.storage import read_jsonl, write_json
 from slopekg.library.manual import (
     merged_rule_library,
     save_manual_rule,
     manual_schema,
 )
-from slopekg.engineering.risk import build_risk_screening
-from slopekg.graph.schema import build_completeness
-
-
-def minimal_graph() -> dict:
-    return {
-        "nodes": [{"id": "s1", "type": "Slope", "label": "测试边坡", "summary": "", "props": {"slope_id": "TEST-1"}}],
-        "edges": [],
-        "evidence": [],
-    }
 
 
 class ManualWorkflowTests(unittest.TestCase):
@@ -44,15 +35,7 @@ class ManualWorkflowTests(unittest.TestCase):
         self.assertNotEqual(fresh['rule_fields'][0]['label'], 'changed')
         self.assertTrue(fresh['rule_operators'])
 
-    def test_negative_manual_inspection_text_does_not_raise_alarm(self) -> None:
-        graph = minimal_graph()
-        graph["nodes"][0]["props"]["deformation_observation"] = "现场未发现坡面渗水，未见管涌。"
-        assessment = build_risk_screening(graph, {"rules": [], "execution_enabled": False}, build_completeness(graph))["assessments"][0]
-
-        self.assertNotEqual(assessment["screening_priority_code"], "P1")
-        self.assertFalse(any(item.get("kind") == "deformation_observation" for item in assessment["basis"]))
-
-    def test_approved_supported_manual_rule_changes_review_priority(self) -> None:
+    def test_approved_manual_rule_is_kept_in_library(self) -> None:
         paths = self.paths(self.root)
         rule = save_manual_rule(
                 {
@@ -65,18 +48,26 @@ class ManualWorkflowTests(unittest.TestCase):
                 },
             paths,
         )
-        graph = minimal_graph()
-        graph["nodes"][0]["props"]["slope_height_m"] = 45
         library = merged_rule_library({"rules": [], "execution_enabled": False, "stats": {}}, paths)
-        screening = build_risk_screening(graph, library, build_completeness(graph))
-        assessment = screening["assessments"][0]
+        self.assertEqual(library["rules"], [rule])
+        self.assertEqual(rule["approval_status"], "approved")
+        self.assertEqual(rule["conditions"][0]["value"], "40")
+        self.assertEqual(rule["output"]["screening_priority_code"], "P2")
+        self.assertTrue({"execution_status", "execution_enabled", "risk_engine_candidate"}.isdisjoint(rule))
+        self.assertEqual(read_jsonl(paths.manual_audit_jsonl)[0]["detail"], {"approval_status": "approved"})
 
-        self.assertTrue(rule["execution_enabled"])
-        self.assertEqual(assessment["screening_priority_code"], "P2")
-        self.assertEqual(assessment["executed_manual_rules"][0]["id"], rule["id"])
-        self.assertIsNone(assessment["formal_risk_level"])
+    def test_reading_existing_manual_rules_does_not_reactivate_or_rewrite_them(self):
+        paths = self.paths(self.root)
+        saved = {"id": "manual_rule_1", "title": "人工复核", "approval_status": "approved"}
+        old = dict(saved, execution_enabled=True, execution_status="executable", risk_engine_candidate=True)
+        write_json(paths.manual_rules_json, {"rules": [old]})
+        original = paths.manual_rules_json.read_bytes()
+        library = merged_rule_library({"rules": [{"id": "source_rule"}]}, paths)
+        self.assertEqual(library["rules"], [{"id": "source_rule"}, saved])
+        self.assertEqual(library["stats"], {"rules": 2, "manual_rules": 1})
+        self.assertEqual(paths.manual_rules_json.read_bytes(), original)
 
-    def test_unsupported_manual_rule_is_stored_but_never_executed(self) -> None:
+    def test_unsupported_manual_rule_is_stored_with_reasons(self) -> None:
         paths = self.paths(self.root)
         rule = save_manual_rule(
                 {
@@ -88,13 +79,11 @@ class ManualWorkflowTests(unittest.TestCase):
                 },
             paths,
         )
-        graph = minimal_graph()
         library = merged_rule_library({"rules": [], "execution_enabled": False, "stats": {}}, paths)
-        assessment = build_risk_screening(graph, library, build_completeness(graph))["assessments"][0]
 
-        self.assertEqual(rule["execution_status"], "stored_not_executable")
-        self.assertFalse(rule["execution_enabled"])
-        self.assertEqual(assessment["executed_manual_rules"], [])
+        self.assertEqual(library["rules"], [rule])
+        self.assertTrue(rule["unsupported_reasons"])
+        self.assertEqual(rule["logic_note"], "需要新的物理计算模块。")
 
 
 if __name__ == "__main__":

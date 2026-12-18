@@ -8,7 +8,7 @@ import unicodedata
 from decimal import Decimal
 
 from . import attribute_contract as fields, quantities
-from ..assessment.evidence_contract import normalize_fact_scope, SCENARIOS, ROLES
+from .fact_scope import normalize_fact_scope, SCENARIOS, ROLES
 
 
 class NativePage:
@@ -139,6 +139,8 @@ def check_owner(spec, kind, extent, part=''):
         raise ValueError('局部对象须填 scope_kind=local，不能标为整坡')
     if spec.get('identity') and kind != 'slope':
         raise ValueError('边坡身份字段只能挂在边坡对象')
+    if spec['code'] == 'slide_direction_deg' and kind not in ('slope', 'body','segment'):
+        raise ValueError('主滑方向须归属于实际滑坡、滑体或滑坡分段')
     expected = spec.get('subject_kind')
     if expected == 'hazard_site':
         # A site-level summary need not invent a separate disaster event.
@@ -148,13 +150,30 @@ def check_owner(spec, kind, extent, part=''):
         raise ValueError(f"{spec['code']} 必须直接挂在 {expected} 对象，不能通过明细编号推断归属")
 
 
+# A dimension is the meaning of a measurement, not another facility.
+# Only promote a field that actually names an axis. Arbitrary row titles,
+# numbers, coordinates and units do not make contradictory readings distinct.
+_DIMENSIONS = {
+    '全长':'长度', '总长':'长度', '长':'长度', '高':'高度', '宽':'宽度', '厚':'厚度',
+    '深':'深度', '埋置深度':'埋深', '埋设深度':'埋深',
+    '顶部宽度':'顶宽', '顶部宽':'顶宽', '底部宽度':'底宽', '底部宽':'底宽',
+    '顶宽度':'顶宽', '底宽度':'底宽', '内径':'内径', '外径':'外径', '直径':'直径',
+    '间距':'间距', '净宽':'净宽', '净高':'净高', '半径':'半径',
+}
+
+
+def dimension(name):
+    name = re.sub(r'\s+', '', unicodedata.normalize('NFKC', name or ''))
+    return _DIMENSIONS.get(name, name if name in _DIMENSIONS.values() else '')
+
+
 def check_scope(code, scope):
     check_part(scope.get('subject', {}).get('part_raw',''))
     scenario = scope['scenario']
     declared = scenario.get('code')
     if declared and declared not in SCENARIOS:
         raise ValueError('工况编码无效，不能推断未说明的工况')
-    if scenario['status'] == 'not_applicable' and code in ('stability.factor','stability.requirement'):
+    if scenario['status'] == 'not_applicable' and code in ('stability.factor','stability.requirement','stability.residual_thrust_kn_m'):
         raise ValueError('稳定计算或校核工况未说明时应留空，不能标为不适用')
     if scenario['status'] == 'known':
         single = explicit_scenario(scenario['raw'])
@@ -178,7 +197,7 @@ def check_scope(code, scope):
     elif 'design' in (scope.get('stage'), scope.get('role')):
         raise ValueError('设计或建议不能填写实况。现实坡的方案归 design_note，纯拟建坡或公共要求留在资料层')
     expected = {'stability.factor':'computed', 'stability.requirement':'requirement',
-                'stability.conclusion':'judgement'}.get(code)
+                'stability.conclusion':'judgement', 'stability.residual_thrust_kn_m':'computed'}.get(code)
     if expected and scope.get('role') != expected:
         raise ValueError('稳定计算、要求和原文判定须分栏，分别标记 computed、requirement、judgement')
 
@@ -186,7 +205,7 @@ def check_scope(code, scope):
 def check_evidence(spec, raw, unit, normalized, quotes, *, observation=False):
     """Check the same contradictions on declared sources regardless of who filled a value."""
     code = spec['code']
-    text = '\n'.join(re.sub(r'\s+', '', unicodedata.normalize('NFKC', q)) for q in quotes)
+    text = '\n'.join(re.sub(r'\s+', '', quantities.numeric_text(q)) for q in quotes)
     _check_design(code, raw, text)
     if code=='slope_length_m':
         _check_length_owner(raw,text)
@@ -205,7 +224,7 @@ def _numbers(text):
 
 def _check_length_owner(raw, text):
     """A body or affected road length is not the measured length of a slope."""
-    value = unicodedata.normalize('NFKC', str(raw))
+    value = quantities.numeric_text(raw)
     stated = _numbers(value)
     body = r'崩塌体|危岩(?:体|块)?|滑坡体|崩落体|滑塌体|堆积体|块体|影响(?:路段|公路|里程|范围|路基|道路)?长|受灾(?:路段|里程)?长'
     slope = r'坡长|(?:边坡|斜坡|坡面|坡段)(?:的)?(?:总|全)?长'
@@ -271,7 +290,7 @@ def _check_design(code, raw, text):
     # include several comma-separated dimensions or precede a measured value.
     parts = re.split(rf'(?={proposal}|{actual})',text)
     for value in raw if isinstance(raw,list) else [raw]:
-        marker = re.sub(r'\s+', '', unicodedata.normalize('NFKC', str(value)))
+        marker = re.sub(r'\s+', '', quantities.numeric_text(value))
         nums = _numbers(marker)
         if nums:
             relevant = [part for part in parts if nums.issubset(_numbers(part))]
@@ -305,13 +324,13 @@ def _check_qualifiers(raw, parsed, quotes):
     """A single unambiguous number cannot shed an adjacent qualifier in transit."""
     if not isinstance(parsed, dict) or 'value' not in parsed:
         return
-    number = re.search(quantities._NUM, unicodedata.normalize('NFKC', str(raw).replace('−','-')))
+    number = re.search(quantities._NUM, quantities.numeric_text(raw))
     if not number:
         return
     target = Decimal(number[0])
     prefixes = []
     for quote in quotes:
-        text = unicodedata.normalize('NFKC', quote.replace('−','-'))
+        text = quantities.numeric_text(quote)
         for found in re.finditer(quantities._NUM, text):
             if Decimal(found[0]) == target:
                 prefixes.append(re.sub(r'\s+', '', text[:found.start()][-25:]))
@@ -364,10 +383,36 @@ def _scope(row, report, slope_id):
         'observation_time': _date(_string(row,'time')), 'report_time': _date(report),
         'scenario': {'raw':condition,'code':scenario, 'status':status},
         'role': role,
+        **{key:row[key] for key in ('calculation_unit','related_subjects') if key in row},
         **{name: _string(row,name) for name in (
             'stage','scope_kind','topic','mode','method','parameter_kind','measure_kind','symbol')},
         **({'measurement': row['measurement']} if 'measurement' in row else {}),
     }, object_id=slope_id)
+
+
+def check_scope_quotes(scope, quotes, labels=()):
+    """Check literal anchors. Co-occurrence alone does not infer a combination."""
+    def normalized(text):
+        return ' '.join(unicodedata.normalize('NFKC', text).casefold().split())
+
+    def present(text, quote):
+        name = normalized(text)
+        if not name:
+            return False
+        left = r'(?<![a-z0-9])' if name[0].isascii() and name[0].isalnum() else ''
+        right = r'(?![a-z0-9])' if name[-1].isascii() and name[-1].isalnum() else ''
+        return bool(re.search(left + re.escape(name) + right, quote))
+
+    unit = scope.get('calculation_unit')
+    if not unit and not labels:
+        return
+    texts = [normalized(q) for q in quotes]
+    if unit and not any(present(unit,q) for q in texts):
+        raise ValueError('计算单元须在本条原文依据中明确出现')
+    if labels:
+        names = [normalized(label).split('(')[0].strip() for label in labels]
+        if len(set(names)) != len(names) or not any(all(present(n,q) for n in names) for q in texts):
+            raise ValueError('组合成员须在同一条原文依据中明确列出，不能从不同摘录拼接')
 
 
 def cell(row, spec, *, slope_id, quotes, report='', kind=''):
@@ -384,11 +429,18 @@ def cell(row, spec, *, slope_id, quotes, report='', kind=''):
         raise ValueError('图件、文献和通用方法只作资料留存')
     scope = _scope(row,report,slope_id)
     code = spec['code']
+    if code == 'facility_dimensions':
+        # Prefer the structured axis. When the original column itself is the
+        # dimension use it too, even if other dimensions have the same value.
+        axis = dimension(_string(row,'field'))
+        if axis and not scope.get('parameter_kind') and not scope.get('measure_kind'):
+            scope['parameter_kind'] = axis
     if code.startswith(('start_coordinate.', 'end_coordinate.')):
         if re.search('控制点|基准点|水准点|导线点|测站|control[_ -]?point|survey[_ -]?point',
                      str(kind)+scope['subject']['part_raw'],re.I):
             raise ValueError('测量控制点不能填到边坡起终点')
     check_scope(code, scope)
+    check_scope_quotes(scope, quotes)
     parsed = fields.normalize_value(spec,raw,unit)
     check_evidence(spec,raw,unit,parsed['normalized_value'],quotes)
     return {'field_code':code, 'raw_value':raw, 'unit':unit, 'item_key':key, 'fact_scope':scope, **parsed}

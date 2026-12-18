@@ -11,8 +11,7 @@ TASKS = {
     'agent': ('智能识别', 'deepseek-knowledge-max', 'tools'),
     'agent_ocr': ('智能识别 · 页面识字', 'roadsdata-paddleocr', 'ocr'),
     'document': ('整读', 'deepseek-knowledge', 'vision'),
-    'assessment': ('规则辅助研判', 'deepseek-knowledge', 'tools'),
-    'standard': ('标准评估 · 证据整理', 'deepseek-knowledge', 'llm'),
+    'professional': ('规则库 · 专业分析', 'deepseek-knowledge-max', 'vision_tools'),
     'rules': ('规则库 · 条文提取', 'deepseek', 'llm'),
 }
 LOCK = threading.RLock()
@@ -36,6 +35,8 @@ def bindings(root):
 
 def compatible(profile, task):
     required = TASKS[task][2]
+    if required == 'vision_tools':
+        return profile.kind == 'llm' and 'image' in profile.input_modalities and profile.supports_tools
     return (profile.kind == 'ocr' if required == 'ocr' else
             profile.kind == 'llm' and (required != 'vision' or 'image' in profile.input_modalities)
             and (required != 'tools' or profile.supports_tools))

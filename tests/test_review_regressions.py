@@ -10,7 +10,6 @@ from unittest.mock import Mock, patch
 
 from slopekg import server
 from slopekg.library.quantities import number
-from slopekg.engineering.risk import evaluate_condition, maximum_number
 from slopekg.jobs import PdfDirectoryWatcher
 from tests.support import workspace_paths
 
@@ -39,7 +38,7 @@ class ReviewRegressionTests(unittest.TestCase):
                     self.handler("/api/pipeline/jobs", raw).read_json_body()
 
     def test_invalid_json_requests_return_400_without_starting_work(self):
-        for path in ("/api/pipeline/jobs", "/api/rules/jobs", "/api/risk/assess", "/api/pipeline/run"):
+        for path in ("/api/pipeline/jobs", "/api/rules/jobs", "/api/pipeline/run"):
             for raw in (b"[]", b"null", b"{", b'{"value":"\xff"}', b'{"value":NaN}', b'{"value":1e400}'):
                 with self.subTest(path=path, raw=raw), patch("slopekg.server.JOB_MANAGER") as jobs, patch("slopekg.server.RULE_JOB_MANAGER") as rules:
                     handler = self.handler(path, raw)
@@ -48,18 +47,6 @@ class ReviewRegressionTests(unittest.TestCase):
                     jobs.start.assert_not_called()
                     rules.start.assert_not_called()
                     handler.pipeline.run.assert_not_called()
-
-    def test_missing_or_nonfinite_numbers_do_not_satisfy_inequality(self):
-        for value in (None, "", [], {}, "NaN", "1e400", 10**400, float("inf")):
-            with self.subTest(value=value):
-                self.assertFalse(evaluate_condition(value, "neq", 10))
-        self.assertTrue(evaluate_condition(0, "neq", 10))
-        self.assertTrue(evaluate_condition("岩质", "neq", "土质"))
-
-    def test_invalid_numbers_do_not_contaminate_maximum(self):
-        self.assertEqual(maximum_number("NaN", "inf", 12), 12)
-        self.assertIsNone(maximum_number("NaN", "-inf"))
-        self.assertEqual(maximum_number(10**400, 12), 12)
 
     def test_nonfinite_measurements_are_rejected(self):
         for value in (float("nan"), float("inf"), -float("inf"), "NaN"):

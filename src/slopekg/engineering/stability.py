@@ -19,9 +19,3 @@ def normalize_stability_identity(item: dict) -> dict:
         if result.get("analysis_scope") in {None, "", "危岩体"}:
             result["analysis_scope"] = "危岩体"
     return result
-
-
-def eligible_whole_slope(item: dict) -> bool:
-    return (not item.get("quality_issues")
-            and not item.get("body_id") and not item.get("failure_mode")
-            and item.get("analysis_scope") in {"整体边坡", "现状边坡"})

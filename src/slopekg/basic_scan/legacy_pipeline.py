@@ -9,14 +9,13 @@ from typing import Any, Callable
 from ..config import PATHS, DemoPaths
 from ..core.deps import dependency_report
 from .extractors import extract_domain_candidates
-from ..graph.exporter import export_risk_standalone_html, export_standalone_html
+from ..graph.exporter import export_standalone_html
 from ..graph.graph_builder import attach_visual_assets, build_automatic_graph, write_graphml
 from ..graph.multimodal import build_multimodal_outputs
 from .ocr import OcrRunner, with_layout_groups
 from .geometry import project_ocr_boxes
 from .parsers import PdfParser, file_sha256, GEOMETRY_VERSION
 from ..evaluation.quality import evaluate_automatic_pipeline
-from ..graph.queries import assess_graph, evaluate_risk_result
 from ..graph.schema import build_completeness, interface_payload, schema_payload
 from ..core.provenance import runtime_identity, version_status
 from ..core.storage import (
@@ -326,12 +325,7 @@ class LegacyPipeline:
             "note": "图谱仅依据提交文档自动发现、抽取和校验生成；人工复核不是运行前置条件。",
         }
         graph["meta"]["dependencies"] = dependency_report()
-        recognition_only = getattr(self, 'recognition_only', False)
-        if recognition_only:
-            completeness = build_completeness(graph)
-        else:
-            completeness, risk_screening = assess_graph(graph, self.paths)
-            risk_evaluation = evaluate_risk_result(risk_screening, self.paths)
+        completeness = build_completeness(graph)
         graph["meta"]["completeness"] = completeness["summary"]
         self.write_graph_outputs(graph, parse_mode=parse_mode, activate=activate)
         write_json(self.paths.schema_json, schema_payload())
@@ -346,16 +340,9 @@ class LegacyPipeline:
         write_jsonl(self.paths.extracted_dir / f"property_assertions.{parse_mode}.jsonl", extracted.get("document_assertions", []))
         write_json(self.paths.extracted_dir / f"processing_audit.{parse_mode}.json", graph["processing_audit"])
         write_json(self.paths.output_dir / f"evaluation.{parse_mode}.json", evaluation)
-        if not recognition_only:
-            ensure_dir(self.paths.output_dir / "risk")
-            write_json(self.paths.output_dir / "risk" / f"screening.{parse_mode}.json", risk_screening)
-            write_json(self.paths.output_dir / "risk" / f"evaluation.{parse_mode}.json", risk_evaluation)
         if activate:
             write_json(self.paths.completeness_json, completeness)
             write_json(self.paths.evaluation_json, evaluation)
-            if not recognition_only:
-                write_json(self.paths.output_dir / "risk" / "screening.json", risk_screening)
-                write_json(self.paths.output_dir / "risk" / "evaluation.json", risk_evaluation)
         return graph, evaluation
 
     def write_graph_outputs(self, graph: dict[str, Any], *, parse_mode: str, activate: bool) -> None:
@@ -457,12 +444,12 @@ class LegacyPipeline:
             parse_mode,
             publication_stage,
         )
+        recognition_only = getattr(self, 'recognition_only', False)
+        if recognition_only:
+            state['workflow'] = 'recognition_to_library'
         write_json(self.paths.state_json, state)
         write_json(self.paths.basic_state_json, state)
-        if getattr(self, 'recognition_only', False):
-            state.update(workflow='recognition_to_library', assessment_status='not_requested')
-            write_json(self.paths.state_json, state)
-            write_json(self.paths.basic_state_json, state)
+        if recognition_only:
             return state
         standalone_path = self.paths.output_dir / "share" / "SlopeKG_成果展示_离线版.html"
         export_result = export_standalone_html(
@@ -474,10 +461,6 @@ class LegacyPipeline:
         )
         state["standalone_export"] = export_result
         state["outputs"]["standalone_html"] = str(standalone_path.relative_to(self.paths.root))
-        risk_standalone_path = self.paths.output_dir / "share" / "SlopeKG_风险研判_离线版.html"
-        risk_export_result = export_risk_standalone_html(risk_standalone_path, paths=self.paths)
-        state["risk_standalone_export"] = risk_export_result
-        state["outputs"]["risk_standalone_html"] = str(risk_standalone_path.relative_to(self.paths.root))
         write_json(self.paths.state_json, state)
         write_json(self.paths.basic_state_json, state)
         return state

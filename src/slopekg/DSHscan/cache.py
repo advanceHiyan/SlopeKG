@@ -96,7 +96,13 @@ def cleanup(control, *, release=False):
             # A cache ancestor must not redirect deletion out of this run.
             if path.parent.resolve() != path.parent:
                 raise ValueError('Cache parent is a link: '+relative)
-            if path.exists() or path.is_symlink():
+            # exists() is false for a junction whose target has disappeared.
+            # lstat still sees the owned link and lets _remove unlink it.
+            try:
+                path.lstat()
+            except FileNotFoundError:
+                continue
+            else:
                 _remove(path, value)
         except (OSError, ValueError) as exc:
             value['errors'].append({'path': relative, 'reason': str(exc)})
@@ -108,11 +114,11 @@ def cleanup(control, *, release=False):
 
 def recover(output_dir):
     """Only opt-in managed runs; never infer that legacy running tasks are dead."""
-    base = Path(output_dir)/'agent-recognition/runs'
     results = []
-    if not base.is_dir():
+    base = Path(output_dir).resolve()/'agent-recognition/runs'
+    # Do not follow a redirected run collection into another project's jobs.
+    if not base.is_dir() or base.resolve() != base:
         return results
-    base = base.resolve()
     for marker in base.glob('agent-*/control/'+RECEIPT):
         try:
             if marker.resolve() != marker or not marker.resolve().is_relative_to(base):

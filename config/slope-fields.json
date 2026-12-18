@@ -356,6 +356,21 @@
           "exclude": "岩层倾角70°"
         },
         {
+          "code": "slide_direction_deg",
+          "label_zh": "主滑方向",
+          "data_type": "number",
+          "description": "滑坡或滑体原文明示的主滑方向方位角，保留对象和时期。不可由坡向、线路走向或剖面方向推定。",
+          "unit": "°",
+          "constraints": {
+            "minimum": 0,
+            "maximum": 360
+          },
+          "applies_to": "滑坡或滑体",
+          "repeat_by": "对象×时期",
+          "example": "主滑方向264°",
+          "exclude": "坡面倾向"
+        },
+        {
           "code": "slope_aspect_deg",
           "label_zh": "坡面倾向",
           "data_type": "number",
@@ -470,6 +485,18 @@
           "repeat_by": "每对象每时段一值",
           "example": "坡脚局部掏空",
           "exclude": "公路跨河"
+        },
+        {
+          "code": "daily_rainfall_mm",
+          "label_zh": "日降雨量",
+          "data_type": "number",
+          "unit": "mm/d",
+          "constraints": {"minimum": 0},
+          "description": "记录有明确代表区域和日期的日降雨量，保留站点与统计时段。不能用过程总雨量、小时雨强或暴雨工况代替。",
+          "applies_to": "调查单元或适用坡段",
+          "repeat_by": "代表区域或站点×观测日",
+          "example": "日降雨量 48 mm/d",
+          "exclude": "三日累计降雨量 48 mm"
         },
         {
           "code": "groundwater",
@@ -628,7 +655,12 @@
             "胀缩土",
             "冻土",
             "黄土",
-            "风积砂"
+            "风积砂",
+            "坚硬岩体",
+            "较坚硬岩体",
+            "较软弱岩体",
+            "软弱岩体",
+            "松散岩体"
           ],
           "applies_to": "坡或分区",
           "repeat_by": "每对象每时段一值",
@@ -1086,6 +1118,23 @@
           "subject_kind": "crack"
         },
         {
+          "code": "cracks.items.strike_deg",
+          "label_zh": "裂缝走向",
+          "data_type": "number",
+          "description": "逐条裂缝记录原表走向方位角，保留原方向，不换算为倾向或倾角。",
+          "unit": "°",
+          "constraints": {
+            "minimum": 0,
+            "maximum": 360
+          },
+          "repeat_path": "cracks.items",
+          "subject_kind": "crack",
+          "applies_to": "逐条裂缝",
+          "repeat_by": "每对象每时段一值",
+          "example": "走向170°",
+          "exclude": "倾向170°"
+        },
+        {
           "code": "cracks.items.orientation.dip_direction",
           "label_zh": "裂缝 / 产状 / 倾向",
           "data_type": "string",
@@ -1507,6 +1556,17 @@
           "subject_kind": "facility"
         },
         {
+          "code": "surface_deformation_grade",
+          "label_zh": "地表变形分级",
+          "data_type": "enum",
+          "enum": ["无变形", "弱变形", "中变形", "强变形"],
+          "description": "按斜坡或滑坡危险性调查表记录调查单元的地表变形、变形迹象四档原判。不能从整坡损毁程度、变形可能性或局部迹象转换。",
+          "applies_to": "调查单元",
+          "repeat_by": "调查单元×调查期",
+          "example": "弱变形",
+          "exclude": "中等破坏"
+        },
+        {
           "code": "overall_slope_deformation_severity",
           "label_zh": "整坡变形损毁程度",
           "data_type": "enum",
@@ -1884,6 +1944,18 @@
           "repeat_by": "方法×模式×工况×参数定义或判据",
           "example": "模式二暴雨 K=1.23",
           "exclude": "把校核要求或K当Fs"
+        },
+        {
+          "code": "stability.residual_thrust_kn_m",
+          "label_zh": "稳定性 / 剩余下滑力",
+          "data_type": "number",
+          "description": "原文明示的单位宽度剩余下滑力，逐计算单元、模式和工况记录，保留正负号。取对应计算结果，不能将条块中间值、总推力或设计荷载混填。",
+          "unit": "kN/m",
+          "repeat_path": "stability",
+          "applies_to": "滑体或计算剖面",
+          "repeat_by": "计算单元×模式×方法×工况",
+          "example": "某剖面自重工况剩余下滑力120 kN/m",
+          "exclude": "总推力120 kN"
         },
         {
           "code": "stability.requirement",

@@ -3,7 +3,7 @@ from datetime import date, timedelta
 import unittest
 from urllib.parse import urlparse
 
-from slopekg.assessment.hybrid_assessment import HybridAssessment
+from slopekg.assessment.professional_archive import field_report as archive_excerpts
 from slopekg.library import field_report, slope_attributes, slope_identity
 from slopekg.library.slope_library_http import route
 from tests import test_slope_library as lifecycle
@@ -66,9 +66,7 @@ class FieldTests(unittest.TestCase):
         self.assertEqual(record['fact_scope']['subject']['part_raw'], body['part'])
         self.assertEqual(record['source']['kind'], 'field_observation')
         self.assertEqual(view['summary']['adopted'], 0)
-        api = HybridAssessment(self.paths)
-        self.assertEqual(api.field_report(self.slope_id)['evidence'], [])
-        self.assertEqual(api.sources(self.slope_id)['evidence'], [])
+        self.assertEqual(archive_excerpts(self.paths, self.slope_id)['evidence'], [])
 
     def test_structured_measurement_cannot_be_self_approved(self):
         self.create()
@@ -84,7 +82,7 @@ class FieldTests(unittest.TestCase):
         row, = view['records']
         self.assertEqual(row['field_code'], 'slope_height_m')
         self.assertEqual(row['normalized_value'], {'value':'28','unit':'m','about':True})
-        self.assertFalse(HybridAssessment(self.paths).sources(self.slope_id)['evidence'])
+        self.assertFalse(archive_excerpts(self.paths, self.slope_id)['evidence'])
 
     def test_invalid_date_blank_or_malformed_report_is_not_saved(self):
         self.create()

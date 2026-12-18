@@ -18,17 +18,15 @@
   const cards=()=>$('groups').querySelectorAll('[data-group]');
   let preview, groups=[], sources=[], targets={}, resolutions={}, busy=false, stale=false, attempt=null;
   const params=values=>new URLSearchParams(values).toString();
-  function destination(id,page) {
-    const q={slope_id:id};
-    if (id===input.slope_id && query.get('hybrid_case')) q.hybrid_case=query.get('hybrid_case');
-    return './'+page+'.html?'+params(q);
+  function dossierURL(id) {
+    return './slope-library.html?'+params({slope_id:id})+'#attributes';
   }
   function backLink() {
     if (window.SlopeKGNav?.returnTo) {
       $('return').href=window.SlopeKGNav.returnTo;
       $('return').textContent='← 返回上一页';
     } else if (input.slope_id) {
-      $('return').href=destination(input.slope_id,'slope-library')+'#attributes';
+      $('return').href=dossierURL(input.slope_id);
       $('return').textContent='← 返回边坡档案';
     } else if (input.run_id && input.route==='agent') {
       $('return').href='./pdf-ingestion.html?'+params({run:input.run_id,tab:'results',stage:'facts'});
@@ -43,9 +41,9 @@
     dialog.showModal();
     dialog.scrollTop=0;
   }
-  function evidence(label,refs,title) {
+  function evidence(label,refs,title,scenario) {
     if (!refs?.length) return esc(label);
-    const i=sources.push({refs,title})-1;
+    const i=sources.push({refs,title,label,scenario})-1;
     return `<button type="button" class="source-link" data-evidence="${i}" title="查看${esc(title)}的原文依据">${esc(label)}</button>`;
   }
   function localURL(raw,page) {
@@ -58,9 +56,10 @@
     } catch {return '';}
   }
   function showEvidence(index) {
-    const {refs,title}=sources[index];
+    const {refs,title,label,scenario}=sources[index];
+    const wording=window.SlopeKGApi.cellWording(label,scenario,refs);
     $('evidenceTitle').textContent=title+' · 原文依据';
-    $('quotes').innerHTML=refs.map(ref=>{
+    $('quotes').innerHTML=(wording?`<p>${esc(wording)}</p>`:'')+refs.map(ref=>{
       const link=localURL(ref.pdf_url,ref.page), image=localURL(ref.image_url);
       const page=ref.page ? `第 ${ref.page} 页` : '原件';
       return `<article>
@@ -74,17 +73,17 @@
   }
   function scope(row) {
     const parts=[row.subject_label,row.part,stageLabels[row.stage] ?? row.stage,row.scenario,row.scope];
-    return [...new Set(parts.filter(Boolean).flatMap(s=>s.split(' · ')))].join(' · ');
+    return window.SlopeKGApi.compactScope(parts,[],row.scenario);
   }
   function rowHTML(row,i,disabled) {
     const {state,label}=row;
     const context=scope(row), title=[label,context].filter(Boolean).join(' · ');
-    const old=text(row.old) ? evidence(row.old,row.old_source,title+' · 当前值') : '<span class="empty">空白</span>';
+    const old=text(row.old) ? evidence(row.old,row.old_source,title+' · 当前值',row.scenario) : '<span class="empty">空白</span>';
     let next;
     if (state==='kept') next='<span class="empty">本次未提及</span>';
     else if (state==='conflict') next=alternatives(row).map(choice=>
-      `<div>${evidence(choice.value,choice.source,title+' · '+choice.value)}</div>`).join('');
-    else next=evidence(row.value,row.source,title+' · 拟填值');
+      `<div>${evidence(choice.value,choice.source,title+' · '+choice.value,row.scenario)}</div>`).join('');
+    else next=evidence(row.value,row.source,title+' · 拟填值',row.scenario);
     const binding=`data-row="${i}"${disabled?' disabled':''}`;
     let decision;
     if (state==='conflict') {
@@ -168,7 +167,7 @@
     return `<article class="card review-group" data-group="${i}">
       <div class="group-head">
         <div><span class="destination${group.problem?' blocked':''}">${destination}</span>
-          ${group.slope_id && group.slope_name ? `<a href="${esc('./slope-library.html?'+params({slope_id:group.slope_id})+'#attributes')}" target="_blank" rel="noopener">${esc(group.slope_name)} ↗</a>`:''}
+          ${group.slope_id && group.slope_name ? `<a href="${esc(dossierURL(group.slope_id))}" target="_blank" rel="noopener">${esc(group.slope_name)} ↗</a>`:''}
           ${reference}</div>
         ${group.available && rows.some(batchable)?`<label class="check"><input type="checkbox" data-include>全选${changes && same?'新增和补依据':changes?'新增项':'补依据项'}</label>`:''}
       </div>
@@ -202,6 +201,39 @@
       return {group,accepted,supported,replacements,added};
     }).filter(entry=>entry.accepted.length);
   }
+  function exclusions() {
+    let unused=0,held=0,blocked=0,gaps=preview?.gaps?.length || 0;
+    const skipped=groups.map(group=>{
+      const rows=group.rows.filter(r=>writable(r) && !r.accept);
+      gaps+=group.gaps.length;
+      if (group.problem) blocked++;
+      else for (const row of rows) {
+        if (batchable(row)) unused++;
+        else held++;
+      }
+      return {group,rows};
+    });
+    const message=[blocked && `${blocked} 处归属待确认`,unused && `未勾选 ${unused} 项`,
+      held && `${held} 项差异不采用`,gaps && `${gaps} 项未填成`].filter(Boolean).join(' · ');
+    return {skipped,message};
+  }
+  function omissionsHTML() {
+    const {skipped,message}=exclusions();
+    const gapList=gaps=>(gaps || []).map(g=>`<li>未填成 · ${esc(g.label || '原文')} · ${esc(g.reason)}</li>`).join('');
+    const byGroup=skipped.map(({group,rows})=>{
+      if (!rows.length && !group.gaps.length && !group.problem) return '';
+      const items=rows.map(row=>{
+        const reason=group.problem?'归属待确认':row.state==='conflict'?'差异未选':row.state==='same'?'未补依据':'未勾选';
+        const label=[row.label,scope(row)].filter(Boolean).join(' · ');
+        const old=row.state==='conflict' && text(row.old)?`（保留原值 ${esc(row.old)}）`:'';
+        return `<li>${reason} · ${esc(label)} · ${esc(alternatives(row).map(c=>c.value).join(' / '))}${old}</li>`;
+      }).join('');
+      return `<p><strong>${esc(name(group))}</strong> ${esc(group.problem || '')}</p><ul>${items}${gapList(group.gaps)}</ul>`;
+    }).join('');
+    const unassigned=preview.gaps?.length?`<p>未归到具体边坡</p><ul>${gapList(preview.gaps)}</ul>`:'';
+    return byGroup || unassigned ? `<details class="skipped-items"><summary>查看本次未写入的内容${message?' · '+message:''}</summary>
+      ${byGroup}${unassigned}</details>`: '';
+  }
   function update() {
     const active=plan();
     const counts=new Map(active.map(p=>[p.group,p.accepted.length]));
@@ -209,7 +241,7 @@
       const label=card.querySelector('[data-selected-count]');
       if (!label) return;
       const count=counts.get(groups[i]) || 0;
-      label.textContent=`本处已选 ${count} 项`;
+      label.textContent=`本处已选 ${count} 项，共 ${groups[i].rows.filter(writable).length} 项可选`;
       card.querySelector('[data-pick="clear"]').disabled=!count;
       const toggle=card.querySelector('[data-include]');
       if (toggle) {
@@ -221,11 +253,9 @@
     const added=active.reduce((n,p)=>n+p.added,0);
     const sources=active.reduce((n,p)=>n+p.supported,0);
     const replaced=active.reduce((n,p)=>n+p.replacements.length,0);
-    const held=active.reduce((n,p)=>n+p.group.rows.filter(r=>r.state==='conflict' && !r.accept).length,0);
     const skipped=groups.length-active.length;
-    const gaps=groups.reduce((n,g)=>n+g.gaps.length,0);
     $('impact').textContent=active.length?`${active.length} 处 · 新增 ${added} 项 · 补依据 ${sources} 项 · 替换 ${replaced} 项`:'暂无要写入的内容';
-    $('excluded').textContent=[skipped&&`${skipped} 处不写入`,held&&`${held} 项差异不采用`,gaps&&`${gaps} 项未填成`].filter(Boolean).join(' · ');
+    $('excluded').textContent=[skipped&&`${skipped} 处不写入`,exclusions().message].filter(Boolean).join(' · ');
     $('batchLabel').textContent=`共 ${groups.length} 处，已选 ${active.length} 处。仅保存勾选内容。`;
     $('includeAll').disabled=!groups.some(g=>g.available && g.rows.some(r=>batchable(r) && !r.accept));
     $('clearAll').disabled=!active.length;
@@ -272,7 +302,10 @@
         card.scrollIntoView({block:'start'});
       }
     });
-    status(!groups.length?'未找到可核对的边坡，当前没有写入档案。':restored?'已按最新资料重新对照，请核对本次影响。':'');
+    const allSaved=groups.length && groups.every(g=>!g.problem && !g.gaps.length && g.rows.some(r=>r.state==='attached') &&
+      g.rows.every(r=>r.state==='attached' || r.state==='kept')) && !next.gaps?.length && !next.errors?.length;
+    status(!groups.length?'未找到可核对的边坡，当前没有写入档案。':allSaved?'可采用项已全部写入，无需重复保存。点击档案名称可查看或修改。':
+      restored?'已按最新资料重新对照，请核对本次影响。':'当前为预览，本次尚未写入档案。点击数值可查依据，确认保存后只写入选中的项。');
     update();
   }
   function remaining(group,remove) {
@@ -331,7 +364,8 @@
       `<article><strong>${esc(name(group))}</strong>
       <p>${group.slope_id?'补充 '+esc(group.slope_name || '已有档案'):'新建档案'} · 新增 ${added} 项 · 补依据 ${supported} 项 · 替换 ${replacements.length} 项</p>
       ${confirmationRows(accepted,replacements)}</article>`).join('')+
-      `<p class="muted">${esc($('excluded').textContent)}　未选内容不写入，已有值不会因缺项被清空。</p>`;
+      `<p class="muted">只保存以上选择，已有值不会因缺项被清空。</p>`;
+    $('omissions').innerHTML=omissionsHTML();
     $('saveStatus').textContent='';
     open($('confirm'));
     $('actor').focus({preventScroll:true});
@@ -344,11 +378,11 @@
     $('receipt').hidden=false;
     $('receipt').innerHTML=`<h2>${esc(result.message || '已保存到档案。')}</h2>`+
       result.slopes.map(s=>`<article class="card"><h3>${esc(s.name)}</h3>
-        <p>新增 ${esc(s.added)} 项 · 补依据 ${esc(s.supported)} 项 · 替换 ${esc(s.replaced)} 项 · 保留 ${esc(s.kept)} 项</p>
+        <p>本次采用 ${Number(s.added)+Number(s.supported)+Number(s.replaced)} 项 · 新增 ${esc(s.added)} 项 · 补依据 ${esc(s.supported)} 项 · 替换 ${esc(s.replaced)} 项</p>
+        ${s.kept?`<p>原有 ${esc(s.kept)} 项值未变${s.supported?'（含只补依据的项）':''}。</p>`:''}
         <div class="result-actions">
-          <a class="button secondary" href="${esc(destination(s.id,'slope-library'))}#attributes">查看或修改档案</a>
-          <a class="button" href="${esc(destination(s.id,'slope-assessment'))}">专业研判 →</a>
-        </div></article>`).join('');
+          <a class="button" href="${esc(dossierURL(s.id))}">查看或修改档案</a>
+        </div></article>`).join('')+omissionsHTML();
     $('receipt').focus();
     $('receipt').scrollIntoView({block:'start'});
   }

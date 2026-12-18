@@ -8,11 +8,8 @@ import json
 import math
 import unittest
 
-from slopekg.assessment.assessment_calculations import calculate, methods
-
-
-def example(method):
-    return next(m["example"] for m in methods() if m["id"] == method)
+from slopekg.assessment.assessment_calculations import calculate, methods, _thrust_transfer
+from tests.calculation_examples import EXAMPLE_STATUS, example
 
 
 class CalculationTests(unittest.TestCase):
@@ -27,13 +24,16 @@ class CalculationTests(unittest.TestCase):
         self.assertEqual({m["id"] for m in metadata}, {
             "bishop_d30", "imbalance_d30", "thrust_3334", "stability_gb", "stability_3334", "interval_score",
             "circular_project_20261127", "planar_project_20261127"})
+        self.assertEqual(EXAMPLE_STATUS, "synthetic_software_example")
         for m in metadata:
             with self.subTest(method=m["id"]):
-                self.ok(m["id"], m["example"])
-                self.assertEqual(m["example_status"], "synthetic_software_example")
-                self.assertTrue(set(m["input_schema"]["required"]) <= m["example"].keys())
-        metadata[0]["input_schema"]["properties"]["scenario"]["enum"].append("rain")
-        self.assertNotIn("rain", methods()[0]["input_schema"]["properties"]["scenario"]["enum"])
+                self.assertNotIn("example", m)
+                self.assertNotIn("example_status", m)
+                inputs = example(m["id"])
+                self.ok(m["id"], inputs)
+                self.assertTrue(set(m["input_schema"]["required"]) <= inputs.keys())
+        metadata[0]["input_schema"]["properties"]["scenario"]["enum"].append("test")
+        self.assertNotIn("test", methods()[0]["input_schema"]["properties"]["scenario"]["enum"])
 
     def test_bishop_matches_single_block_force_balance(self):
         # The one-block solution is independently obtained from resisting
@@ -130,7 +130,8 @@ class CalculationTests(unittest.TestCase):
         thrust = {"scenario": "normal", "ks": 2, "t0_kn_m": 0,
                   "slices": [{**s, "w_kn_m": 100} for s in base]}
         self.assertAlmostEqual(self.ok("imbalance_d30", d30)["value"], 56.25 * math.sqrt(3), places=10)
-        self.assertAlmostEqual(self.ok("thrust_3334", thrust)["value"], 350 / math.sqrt(3), places=10)
+        self.assertEqual(calculate("thrust_3334", thrust)["status"], "invalid_input")
+        self.assertAlmostEqual(_thrust_transfer(thrust, thrust["ks"])["value"], 350 / math.sqrt(3), places=10)
 
     def test_nonzero_initial_force_requires_direction(self):
         for method, field, force in [("imbalance_d30", "e0_kn", 20), ("thrust_3334", "t0_kn_m", 20)]:
@@ -161,7 +162,8 @@ class CalculationTests(unittest.TestCase):
         data = {"scenario": "normal", "ks": 1, "t0_kn_m": 0, "slices": [
             {"l_m": 2, "c_kpa": 100, "phi_deg": 0, "alpha_deg": 30, "w_kn_m": 100},
             {"l_m": 2, "c_kpa": 0, "phi_deg": 0, "alpha_deg": 30, "w_kn_m": 100}]}
-        result = self.ok("thrust_3334", data)
+        self.assertEqual(calculate("thrust_3334",data)["status"],"invalid_input")
+        result = _thrust_transfer(data, data["ks"])
         self.assertAlmostEqual(result["value"], 50)
         first = result["intermediates"]["slices"][0]
         self.assertAlmostEqual(first["raw_thrust_kn_m"], -150)
@@ -179,22 +181,57 @@ class CalculationTests(unittest.TestCase):
 
     def test_stability_sources_have_distinct_endpoints(self):
         self.assertEqual(self.ok("stability_gb", {"fs": 1})["value"], "不稳定")
-        self.assertEqual(self.ok("stability_3334", {"scenario": "normal", "fs": 1, "ks": 1.2})["value"], "欠稳定")
+        self.assertEqual(self.ok("stability_3334", {"scenario": "normal", "fs": 1})["value"], "欠稳定")
         for fs, expected in [(0.99, "不稳定"), (1.049, "欠稳定"), (1.05, "基本稳定"), (1.2, "稳定")]:
-            self.assertEqual(self.ok("stability_3334", {"scenario": "normal", "fs": fs, "ks": 1.2})["value"], expected)
+            self.assertEqual(self.ok("stability_3334", {"scenario": "normal", "fs": fs, "grade":"Ⅱ级", "ks": 1.2})["value"], expected)
         self.assertEqual(self.ok("stability_gb", {"fs": 1.2, "fst": 1.2})["value"], "欠稳定")
         self.assertEqual(self.ok("stability_gb", {"fs": 1.2001, "fst": 1.2})["value"], "稳定")
         self.assertEqual(calculate("stability_gb", {"fs": 1.1})["status"], "missing_input")
         self.assertEqual(calculate("stability_3334", {"scenario": "normal", "fs": 1, "ks": 1})["status"], "invalid_input")
 
-    def test_explicit_scenario_no_invented_rain_or_seismic_formula(self):
+    def test_3334_design_bands_and_temporary_works(self):
+        for method in ["thrust_3334","stability_3334"]:
+            data=example(method)
+            if method=="stability_3334":
+                data["fs"]=1.05
+                self.assertEqual(calculate(method,dict(scenario="normal",fs=1.05))["status"],"missing_input")
+            natural = calculate(method,dict(data,scenario="natural"))
+            if method == "stability_3334":
+                self.assertEqual(natural["status"], "not_applicable")
+            else:
+                self.assertIn("条件试算", natural["message"])
+            self.assertEqual(calculate(method,dict(data,grade=None))["status"],"missing_input")
+            for grade,low,high in [("Ⅰ级",1.20,1.30),("Ⅱ级",1.15,1.20),("Ⅲ级",1.10,1.15),
+                                   ("临时工程（按注4取值）",1.05,1.05)]:
+                for ks in (low,high):
+                    result=self.ok(method,dict(data,grade=grade,ks=ks))
+                    if method=="stability_3334":
+                        self.assertEqual(result["value"], "稳定" if ks==1.05 else "基本稳定")
+                for ks in (low-.001,high+.001,99):
+                    self.assertEqual(calculate(method,dict(data,grade=grade,ks=ks))["status"],"invalid_input")
+
+    def test_explicit_scenario_no_invented_seismic_formula(self):
         for method in ("bishop_d30", "imbalance_d30", "thrust_3334", "stability_3334"):
             with self.subTest(method=method):
                 data = example(method)
                 data.pop("scenario")
                 self.assertEqual(calculate(method, data)["status"], "missing_input")
-                data["scenario"] = "rainstorm"
+                data["scenario"] = "earthquake"
                 self.assertEqual(calculate(method, data)["status"], "not_applicable")
+
+    def test_wet_inputs_are_not_reduced_twice(self):
+        for method in ("bishop_d30", "imbalance_d30", "thrust_3334"):
+            data = example(method)
+            baseline = self.ok(method, data)["value"]
+            for scenario in ("rain", "rainstorm", "storm", "saturated"):
+                wet = dict(data, scenario=scenario)
+                self.assertIn("未注明", self.ok(method, wet)["message"])
+                r = self.ok(method, dict(wet, parameter_basis="reduced"))
+                self.assertEqual(r["value"], baseline)
+                for label in ("采用饱和参数折减", "未计入动水压力", "未计入裂隙水压力"):
+                    self.assertIn(label, r["message"])
+                    self.assertIn(label, r["intermediates"]["工况与水作用"])
+        self.assertEqual(calculate("stability_3334", dict(scenario="storm", fs=1))["status"], "not_applicable")
 
     def test_nonfinite_boolean_string_and_unknown_fields_rejected(self):
         for bad in (True, False, "1.2", float("nan"), float("inf"), -1):

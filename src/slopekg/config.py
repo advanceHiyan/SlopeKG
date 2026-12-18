@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 RAW_DIR = ROOT / "data" / "rawPDF"
 # 唯一运行字典。历史需求原件留在 data/，修改说明时使用业务库中的变更记录。
 ATTRIBUTE_DICTIONARY_FILE = ROOT / "config" / "slope-fields.json"
-# 默认服务工作区：识别任务、资料库、规则和研判记录都在其下，含持久业务数据。
+# 默认服务工作区：识别任务、资料库和规则资料都在其下，含持久业务数据。
 OUTPUT_DIR = ROOT / "output" / "demo"
 WEB_DIR = ROOT / "web"
 # 仅此子目录用于 OCR/ML 的运行缓存；模型权重可能需要复用，活跃任务期间不能清理。
@@ -45,7 +45,6 @@ class DemoPaths:
     cache_dir: Path = CACHE_DIR
     web_dir: Path = WEB_DIR
     attribute_dictionary_file: Path = ATTRIBUTE_DICTIONARY_FILE
-    assessment_test_only: bool = False
 
     @property
     def graph_json(self) -> Path:

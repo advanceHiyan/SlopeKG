@@ -9,14 +9,13 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from slopekg.graph.exporter import export_standalone_html, export_risk_standalone_html
+from slopekg.graph.exporter import export_standalone_html
 from slopekg.pipeline import (
     DemoPipeline,
     graph_matches_documents,
     mark_cached_ocr_tasks,
     source_file_matches_record,
 )
-from slopekg.engineering.risk_evaluation import evaluate_risk_screening
 from slopekg.core.storage import write_json, write_jsonl
 from slopekg.basic_scan.parsers import GEOMETRY_VERSION
 from tests.support import workspace_paths, sample_graph
@@ -29,9 +28,8 @@ class ResultConsistencyTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.paths = workspace_paths(Path(directory.name))
 
-    def payload(self, file, risk=False):
-        element = "slopekg-risk-data" if risk else "slopekg-data"
-        match = re.search(fr'<script id="{element}" type="application/json">([\s\S]*?)</script>', file.read_text(encoding="utf-8"))
+    def payload(self, file):
+        match = re.search(r'<script id="slopekg-data" type="application/json">([\s\S]*?)</script>', file.read_text(encoding="utf-8"))
         return json.loads(match.group(1))
 
     def test_removed_deep_export_is_rejected(self):
@@ -54,29 +52,6 @@ class ResultConsistencyTests(unittest.TestCase):
         self.assertEqual(payload["evaluation"]["mode"], "basic")
         self.assertEqual(payload["graph"]["nodes"][0]["props"]["slope_height_m"], 42)
         self.assertTrue(payload["completeness"].get("reports"))
-
-    def test_risk_export_uses_graph_and_does_not_reuse_stale_scores(self):
-        write_json(self.paths.graph_json, sample_graph())
-        write_json(self.paths.output_dir / "risk" / "screening.json", {"assessments": [], "summary": {}})
-        write_json(self.paths.output_dir / "risk" / "evaluation.json", {"metrics": {"accuracy": 1.0}})
-        file = self.paths.output_dir / "risk.html"
-        export_risk_standalone_html(file, paths=self.paths)
-        payload = self.payload(file, risk=True)
-        self.assertEqual(len(payload["risk"]["assessments"]), 1)
-        self.assertIsNone(payload["evaluation"]["metrics"])
-
-    def test_duplicate_expert_labels_are_rejected_instead_of_inflating_metrics(self):
-        result = evaluate_risk_screening({"assessments": [
-            {"slope_id": "s1", "screening_priority_code": "P1"},
-            {"slope_id": "s2", "screening_priority_code": "P2"},
-        ]}, {"labels": [
-            {"slope_id": "s1", "expert_priority": "P1"},
-            {"slope_id": "s1", "expert_priority": "P1"},
-            {"slope_id": "s2", "expert_priority": "P2"},
-        ]})
-        self.assertEqual(result["evaluated"], 1)
-        self.assertEqual(len(result["rejected"]), 2)
-        self.assertEqual(result["metrics"]["urgent_recall_p1_p2"], 1.0)
 
     def test_same_size_and_mtime_do_not_hide_changed_source_hash(self):
         graph = {"meta": {"pipeline": {"source_documents": [{

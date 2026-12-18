@@ -49,7 +49,7 @@ async function setup(t,{search='?slope_id=s1',onRead,onWrite,empty=false}={}) {
   return {$,click,fill,w,filter,posts,reads};
 }
 
-test('open archive uses one attributes panel and direct entry points for sources, map and assessment',async t=>{
+test('open archive uses one attributes panel and direct entry points for sources and field lookup',async t=>{
   const {$,reads,posts}=await setup(t);
   assert.match($('#identity').textContent,/K1356\+123\.500/);
   assert.match($('.identity-history').textContent,/边坡名称\s+旧名 → 已有边坡/);
@@ -57,7 +57,6 @@ test('open archive uses one attributes panel and direct entry points for sources
   assert.equal($('#attributes [data-fill-field]').dataset.fillField,'height');
   assert.equal(new URL($('[data-supplement]').href).searchParams.get('slope_id'),'s1');
   assert.equal(new URL($('[data-field-slope]').href).searchParams.get('slope_id'),'s1');
-  assert.equal(new URL($('#assessmentContinuation a').href).searchParams.get('slope_id'),'s1');
   assert.match($('.library-originals').textContent,/1 份/);
   assert.equal(new URL($('.library-originals a').href).searchParams.get('snapshot_id'),'d');
   assert.equal(posts.length,0);

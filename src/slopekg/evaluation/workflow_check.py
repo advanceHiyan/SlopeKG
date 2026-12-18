@@ -75,11 +75,11 @@ def run_workflow_checks(
         require(all(expected.get(s["file_name"]) == s["sha256"] for s in sources), "活动图谱与逐页解析版本不同")
         return {"pdfs": len(rows), "source_version_checked": True}
 
-    def graph_and_risk():
+    def graph_and_completeness():
         graph = get("/api/graph")
         nodes, edges = graph["nodes"], graph["edges"]
         if not nodes:
-            raise WaitingForData("尚无活动图谱，未验证档案和研判")
+            raise WaitingForData("尚无活动图谱，未验证档案和完整性")
         ids = {n["id"] for n in nodes}
         require(len(ids) == len(nodes), "图谱有重复实体编号")
         require(all(e["source"] in ids and e["target"] in ids for e in edges), "图谱关系指向不存在的实体")
@@ -87,29 +87,17 @@ def run_workflow_checks(
         require(slopes, "图谱尚未发现边坡")
         listed = get("/api/slopes")
         require(listed["count"] == len(slopes) and {r["id"] for r in listed["rows"]} == slopes, "边坡档案与图谱不一致")
-        completeness, risk = get("/api/completeness"), get("/api/risk/screening")
+        completeness = get("/api/completeness")
         require(len(completeness["reports"]) == len(slopes) and {r["slope_id"] for r in completeness["reports"]} == slopes, "完整性报告漏项或多项")
-        assessments = risk["assessments"]
-        require(len(assessments) == len(slopes) and {r["slope_id"] for r in assessments} == slopes, "研判与边坡档案不一致")
-        require(risk.get("formal_risk_assessment_enabled") is False, "当前筛查契约不能启用正式风险等级")
-        require(all(r.get("formal_risk_level") is None for r in assessments), "筛查结果误含正式风险等级")
         sid = sorted(slopes)[0]
         require(get("/api/slopes/" + sid)["slope"]["id"] == sid, "单边坡档案无法追溯")
-        filtered = get("/api/risk/screening?" + urlencode({"slope_id": sid}))
-        require([r["slope_id"] for r in filtered["assessments"]] == [sid], "单边坡研判过滤不一致")
-        evaluation = get("/api/risk/evaluation")
-        return {"nodes": len(nodes), "edges": len(edges), "slopes": len(slopes),
-                "ready_for_formal_risk": completeness["summary"].get("ready"),
-                "risk_metrics_available": evaluation.get("metrics") is not None,
-                "formal_risk_enabled": False}
+        return {"nodes": len(nodes), "edges": len(edges), "slopes": len(slopes)}
 
     def rules():
-        library, payload = get("/api/rules/library"), get("/api/risk/rules")
-        require(library.get("execution_enabled") == payload.get("execution_enabled"), "规则库与风险接口的启用状态不一致")
-        if library.get("publication_status") == "not_generated":
+        library = get("/api/rules/library")
+        if library.get("publication_status") == "not_generated" and not library.get("rules"):
             raise WaitingForData("候选规则库尚未生成")
-        return {"rules": len(library.get("rules", [])), "publication_status": library.get("publication_status"),
-                "execution_enabled": library.get("execution_enabled", False)}
+        return {"rules": len(library.get("rules", [])), "publication_status": library.get("publication_status")}
 
     def assets():
         catalog, quality = get("/api/multimodal/assets"), get("/api/multimodal/quality")
@@ -230,24 +218,19 @@ def run_workflow_checks(
             match = re.search(fr'<script id="{marker}" type="application/json">([\s\S]*?)</script>', html)
             require(match is not None, "报告缺少嵌入数据")
             embedded = json.loads(match.group(1))
-            if kind == "图谱":
-                require({n["id"] for n in embedded["graph"]["nodes"]} == {n["id"] for n in get("/api/graph")["nodes"]}, "离线图谱与在线版本不一致")
-            else:
-                require(embedded["risk"]["formal_risk_assessment_enabled"] is False, "离线报告误开启正式风险")
-                require({r["slope_id"] for r in embedded["risk"]["assessments"]} == {r["slope_id"] for r in get("/api/risk/screening")["assessments"]}, "离线研判与在线边坡不一致")
+            require({n["id"] for n in embedded["graph"]["nodes"]} == {n["id"] for n in get("/api/graph")["nodes"]}, "离线图谱与在线版本不一致")
         info = {"kind": kind, "file_name": result["file_name"], "download_url": result["download_url"], "bytes": len(raw), "sha256": sha256(raw).hexdigest()}
         exports.append(info)
         return info
 
     check("documents", "PDF目录到活动图谱版本", documents)
-    check("graph_risk", "图谱、档案、完整性和研判一致性", graph_and_risk)
-    check("rules", "规则发布与执行状态", rules)
+    check("graph", "图谱、档案和完整性报告一致性", graph_and_completeness)
+    check("rules", "规则资料目录", rules)
     check("assets", "页面证据目录与图谱", assets)
     check("monitoring", "会昌回放、原值查询与八表来源", monitoring)
     check("history", "历史巡查检索与近期接口隔离", history)
     check("baseline", "原值实验来源、时间窗口和公平计分", baseline)
     for kind, endpoint, marker in [("图谱", "/api/export/standalone", "slopekg-data"),
-                                   ("研判", "/api/export/risk-standalone", "slopekg-risk-data"),
                                    ("监测", "/api/export/monitoring", "monitoring")]:
         check("export_" + marker, kind + "离线报告", lambda k=kind, e=endpoint, m=marker: report(k, e, m))
 

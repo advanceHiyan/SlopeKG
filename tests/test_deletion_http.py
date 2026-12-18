@@ -32,7 +32,7 @@ class DeletionHttpTests(unittest.TestCase):
             base='http://127.0.0.1:'+str(http.server_port)
             opener=build_opener(ProxyHandler({}))
             try:
-                for endpoint,body in (('/api/slope-library',None),('/api/slope-library',b'{}'),('/api/slope-assessment/library-sources',None)):
+                for endpoint,body in (('/api/slope-library',None),('/api/slope-library',b'{}')):
                     req=Request(base+endpoint,data=body,headers={'Content-Type':'application/json'})
                     with self.assertRaises(HTTPError) as caught:opener.open(req)
                     self.assertEqual(caught.exception.code,409)

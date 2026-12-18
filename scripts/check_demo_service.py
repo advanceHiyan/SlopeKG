@@ -37,6 +37,8 @@ def probe(port, *, fetch=None):
             except (urllib.error.URLError, OSError, ValueError, AttributeError):
                 pass
             return {**result, 'state': 'degraded', 'reason': '服务版本匹配，但调试接口不可用，请检查服务日志'}
+        if health.get('analysis_busy'):
+            return {**result, 'state':'busy', 'reason':'专业分析正在运行，不能中断'}
     else:
         try:
             status = fetch('/api/status')

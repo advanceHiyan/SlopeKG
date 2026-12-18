@@ -8,6 +8,7 @@ from pathlib import Path
 import json
 import re
 from .gateway import dump, utc_now
+from .form_audit import delivery_counts
 from .trace import trace_snapshot
 from .pipeline import AgentPipeline, sha, selection_matches
 from .settings import AgentSettings, VERSION
@@ -127,6 +128,19 @@ def select_run(paths, run_id=''):
     return view(run)
 
 
+def _summary(run):
+    # Backfill missing dispositions only in the read view of a complete
+    # current-format delivery. Never replace the stored model receipt.
+    summary = dict(run.get('summary') or {})
+    if run.get('version') != VERSION or 'unresolved' in summary:
+        return summary
+    rows = [f for doc in run.get('documents', []) for f in doc.get('facts', []) if isinstance(f, dict)]
+    rows.extend(f for f in run.get('unassigned_facts', []) if isinstance(f, dict))
+    if rows and len(rows) == summary.get('facts'):
+        summary.update(delivery_counts(rows))
+    return summary
+
+
 def agent_runs(paths):
     latest=select_run(paths)
     found={latest.get('run_id'):latest} if latest else {}
@@ -155,8 +169,8 @@ def agent_runs(paths):
         except CleanupPending:pass
     rows=[]
     for run in sorted(found.values(),key=lambda r:r.get('started_at',''),reverse=True):
-        rows.append({k:run.get(k) for k in ('run_id','started_at','finished_at','processing_status','summary','elapsed_seconds','resumed_from')} |
-            {'title':'、'.join(d.get('name',d.get('id','')) for d in run.get('documents',[])) or '准备资料中', 'library_counts':saved.get(run['run_id'])})
+        rows.append({k:run.get(k) for k in ('run_id','started_at','finished_at','processing_status','elapsed_seconds','resumed_from')} |
+            {'summary':_summary(run),'title':'、'.join(d.get('name',d.get('id','')) for d in run.get('documents',[])) or '准备资料中', 'library_counts':saved.get(run['run_id'])})
     return {'runs':rows,'latest_id':latest.get('run_id')}
 
 
@@ -172,6 +186,10 @@ def agent_artifact(paths, name, run_id=''):
     run = select_run(paths,run_id)
     root = run_root(paths,run)
     target = (root/name).resolve()
+    if (not target.exists() and re.fullmatch(r'workspace/inputs/pdf_[0-9a-f]{20}/p[1-9][0-9]*\.png',name)
+            and target == root/name):
+        from .page_cache import restored_page
+        return restored_page(paths,root,run,name.removeprefix('workspace/'))
     if not target.is_relative_to(root) or not target.is_file():
         raise ValueError('Run artifact does not exist')
     rel = target.relative_to(root).as_posix()
@@ -193,8 +211,7 @@ def agent_payload(paths, *, document='', stage='facts', offset=0, limit=50, run_
     docs = run.get('documents',[])
     if document and document not in {d['id'] for d in docs}: raise ValueError('文档不存在')
     # Count the whole delivery, independent of the visible tab, page and document.
-    conflicts = sum(f.get('status') == 'conflict' and f.get('attribute_mapping_status') == 'mapped'
-                    for doc in docs for f in doc.get('facts', []) if isinstance(f, dict))
+    summary = _summary(run)
     rows = []
     if stage in {'facts','objects'}:
         rows=[{'document_id':d['id'],'record':r} for d in docs if not document or d['id']==document for r in d.get(stage,[])]
@@ -203,14 +220,18 @@ def agent_payload(paths, *, document='', stage='facts', offset=0, limit=50, run_
         if stage=='facts' and run:
             from ..library.attribute_contract import contract
             labels={} if read_only else {f['code']:f['label_path'] for f in contract(paths)['fields']}
-            names={o['id']:o.get('name',o['id']) for d in docs for o in d.get('objects',[]) if isinstance(o.get('id'),str)}
+            names={(d['id'],o['id']):o.get('name',o['id']) for d in docs for o in d.get('objects',[]) if isinstance(o.get('id'),str)}
             rows=[{**row,'record':{**row['record'],
                      'attribute_label':row['record'].get('attribute_label') if read_only else labels.get(row['record'].get('attribute_code')),
-                     'object_name':names.get(str(row['record'].get('object')),row['record'].get('object'))}} for row in rows]
+                     'object_name':names.get((str(row['document_id']),str(row['record'].get('object'))),row['record'].get('object'))}} for row in rows]
             manifest=read_json(run_root(paths,run)/'workspace/manifest.json',{})
             images={(d['document_id'],f['physical_page']):'workspace/'+f['path']
                 for d in manifest.get('documents',[]) for f in d['files'] if f['kind']=='source_page_image'}
             for row in rows:
+                members = row['record'].get('related_subjects')
+                if isinstance(members, list) and members:
+                    row['record']['related_names'] = [
+                        names.get((str(row['document_id']), str(key)), '未找到对应对象') for key in members]
                 evidence=row['record'].get('evidence',[])
                 evidence=evidence if isinstance(evidence,list) else [evidence]
                 keys = [(e.get('document_id', row['document_id']), e.get('physical_page'))
@@ -250,11 +271,11 @@ def agent_payload(paths, *, document='', stage='facts', offset=0, limit=50, run_
         artifacts += [p.relative_to(root).as_posix() for p in sorted((root/'control/delivery-repair-drafts').glob('*')) if p.is_file()]
     from ..library.slope_library import receipt_for_run
     resume_issue = web_resume_issue(run) if run else ''
-    return {k:run.get(k) for k in ('summary','usage','elapsed_seconds','metric_note','run_id','started_at','finished_at',
+    return {k:run.get(k) for k in ('usage','elapsed_seconds','metric_note','run_id','started_at','finished_at',
         'settings','model','run_directory','resumed_from','delivery_repair_attempted','workflow','image_policy',
         'attribute_contract','validation_diagnostics','errors')} | {
         'read_only':read_only,
-        'field_conflicts':conflicts,
+        'summary':summary, 'field_conflicts':summary.get('field_conflicts',0),
         'slope_library': None if read_only else receipt_for_run(paths, run.get('run_id', '')),
         'processing_status':run.get('processing_status','not_generated'),
         'can_resume':bool(docs) and can_resume(run) and not resume_issue,

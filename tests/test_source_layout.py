@@ -1,8 +1,5 @@
 """Guard the runtime paths that change when flat modules become subpackages."""
-import json
 from pathlib import Path
-import subprocess
-import sys
 from tempfile import TemporaryDirectory
 import unittest
 
@@ -41,14 +38,3 @@ class SourceLayoutTests(unittest.TestCase):
             cache.mkdir()
             (cache / 'worker.pyc').write_bytes(b'cached bytecode')
             self.assertEqual(before, source_revision(root))
-
-    def test_sdk_tool_script_can_bootstrap_from_its_file_path(self):
-        # Without --tool it validates only the CLI contract; no workspace or model is opened.
-        result = subprocess.run(
-            [sys.executable, str(ROOT / 'src/slopekg/assessment/assessment_agent.py')],
-            capture_output=True, text=True, encoding='utf-8', timeout=30,
-        )
-        self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertEqual(json.loads(result.stdout), {
-            'ok': False, 'error': 'expected --tool WORKSPACE ACTION',
-        })

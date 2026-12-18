@@ -12,7 +12,7 @@ const end = {kind:'end',lng:111,lat:32,crs:'WGS84'};
 const rows = [{id:'a',revision:2,points:[start,end]}, {id:'b',revision:2,points:[start]},
   {id:'c',revision:1,points:[end]}, {id:'d',revision:2,points:[],reason:'incomplete'}];
 
-async function page(t, open=true) {
+async function page(t, open=true, mapRows=rows) {
   const dom = new JSDOM(read('field.html'),{runScripts:'outside-only',
     url:'http://127.0.0.1:8766/web/field.html'+(open?'?map=1':'')});
   const w = dom.window;
@@ -25,7 +25,7 @@ async function page(t, open=true) {
     calls.push(url);
     if (url === '/api/slope-library') return {slopes:[slope('a','G209'),slope('b','G347'),
       slope('c','G347'),slope('d','G347')]};
-    if (url === '/api/slope-library/map') return {slopes:rows};
+    if (url === '/api/slope-library/map') return {slopes:mapRows};
     if (url === '/api/amap/config') return config;
     throw Error(url);
   };
@@ -143,4 +143,23 @@ test('network failure retains location counts and a retry action', async t => {
   assert.equal($('mapRetry').hidden,false);
   assert.equal($('mapCount').textContent,'有坐标 2 处 · 待定位 2 处');
   assert.equal($('places').querySelectorAll('a').length,4);
+});
+
+test('reference marker shows its source and never treats an ambiguous location as an endpoint',async t=>{
+  const ref={kind:'reference',address:'某县东镇南村',basis:'按地名查询',quote:'路线经某县东镇南村',source:'abc',page:6};
+  const {load,$,pins,sdk}=await page(t,true,[rows[0],{id:'b',revision:2,points:[],references:[ref]},
+    {id:'d',revision:2,points:[],references:[{...ref,address:'南村',source:null},{...ref,address:'北村',source:null}]}]);
+  sdk.plugin=(_,cb)=>cb();
+  sdk.Geocoder=class {getLocation(address,cb){
+    cb('complete',{geocodes:[{formattedAddress:address,location:{lng:112,lat:32}}]});
+  }};
+  await load();
+  assert.equal(pins.length,3);
+  const pin=pins.find(p=>p.content.textContent==='参考');
+  assert.ok(pin.content.classList.contains('reference'));
+  pin.click();
+  assert.match($('mapCanvas').textContent,/参考位置.*路线经某县东镇南村/);
+  assert.match($('mapHint').textContent,/未写入端点/);
+  assert.equal($('mapClues').querySelectorAll('a').length,1);
+  assert.equal($('mapClues').querySelector('a').hash,'#page=6');
 });

@@ -63,6 +63,42 @@ async function setup(t,{query='?snapshot_id=doc',initial=snapshot(),reply}={}) {
   };
   return {w,$,doc,requests,click,change,confirm};
 }
+test('预览、确认、回执逐项对清未选、差异和未填原因，不把未提及或已采用算作跳过',async t=>{
+  const g=group();
+  g.rows[0].scope='北部剖面 · 组合：L1、L2';
+  g.rows.push({id:'f',state:'attached',label:'已采用的岩性',value:'灰岩'});
+  g.gaps=[{label:'未明坡段',reason:'未指出作用对象'}];
+  const initial=snapshot([g]);
+  initial.gaps=[{label:'公共指标',reason:'未明确工点'}];
+  const {$,click,requests}=await setup(t,{initial,reply:body=>body.operation==='adopt'?
+    {slopes:[{id:'s1',name:'已有档案',added:1,supported:0,replaced:0,kept:4}]}:null});
+  assert.match($('#status').textContent,/预览.*尚未写入/);
+  click('[data-row="1"]');
+  assert.match($('#excluded').textContent,/未勾选 1 项 · 2 项差异不采用 · 2 项未填成/);
+  click('#review');
+  assert.match($('#summary').textContent,/北部剖面 · 组合：L1、L2/);
+  const skipped=$('#omissions').textContent;
+  assert.match(skipped,/未补依据 · 坡度/);
+  assert.match(skipped,/269° \/ 296°/);
+  assert.match(skipped,/未指出作用对象.*公共指标.*未明确工点/s);
+  assert.doesNotMatch(skipped,/公路等级|已采用的岩性/);
+  click('#back');assert.equal($('[data-row="1"]').checked,false);
+  click('#review');$('#actor').value='测试';click('#save');await tick();
+  assert.deepEqual(requests[1].groups,[{id:'g1',accept:['a']}]);
+  assert.equal($('#receipt .skipped-items').textContent,skipped);
+  assert.match($('#receipt').textContent,/本次采用 1 项/);
+  assert.match($('#receipt a').href,/slope_id=s1#attributes/);
+});
+
+test('再次打开已采用的档案无重复提交，仍可直达对应档案',async t=>{
+  const rows=[{id:'f',state:'attached',label:'岩性',value:'灰岩',old:'灰岩'},group().rows[2]];
+  const {$,requests}=await setup(t,{initial:snapshot([group('a',{rows})])});
+  assert.match($('#status').textContent,/已全部写入.*无需重复保存/);
+  assert.equal($('#review').disabled,true);
+  assert.match($('.group-head a').href,/slope_id=s1#attributes/);
+  assert.equal(requests.length,1);
+});
+
 test('资料层的缺项保留原页入口，不能直接当作可采用的属性',async t=>{
   const initial=snapshot();
   initial.gaps=[{label:'区域地震设防',source:[source(7,'本项目区域按六度设防')],reason:'无具体工点'}];
@@ -123,7 +159,7 @@ test('equal conditions on different objects stay distinct from the comparison th
 });
 
 test('run preview has no write, changed rows come first and evidence links return to each original page',async t=>{
-  const ui=await setup(t,{query:'?route=agent&run=task1&slope_id=s1&hybrid_case=original'});
+  const ui=await setup(t,{query:'?route=agent&run=task1&slope_id=s1'});
   const {$,click,requests}=ui;
   assert.deepEqual(requests,[{operation:'preview',route:'agent',run_id:'task1',slope_id:'s1'}]);
   assert.equal($('.group-body').open,true);
@@ -155,8 +191,7 @@ test('run preview has no write, changed rows come first and evidence links retur
     version:'v1',confirmed:true,groups:[{id:'g1',accept:['a','b']}]});
   assert.equal($('#workspace').hidden,true);
   assert.match($('#receipt').textContent,/一号边坡/);
-  assert.match($('#receipt a').href,/slope-library\.html\?slope_id=s1&hybrid_case=original#attributes/);
-  assert.match($('#receipt a:last-child').href,/slope-assessment\.html\?slope_id=s1/);
+  assert.match($('#receipt a').href,/slope-library\.html\?slope_id=s1#attributes/);
 });
 test('resolve selected conflicts, exclude a row and a group, and transmit only selected IDs',async t=>{
   const ui=await setup(t,{initial:snapshot([group(),group('g2',{name:'新边坡',slope_id:'',slope_name:''})])});

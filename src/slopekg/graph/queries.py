@@ -3,14 +3,11 @@ from __future__ import annotations
 from ..library.source_catalog import basic_files
 
 from datetime import datetime
-from pathlib import Path
 from typing import Any
 from ..config import PATHS, DemoPaths
 from ..library.manual import merged_rule_library
-from ..engineering.risk import build_risk_screening
-from ..engineering.risk_evaluation import evaluate_risk_screening
 from .schema import build_completeness
-from ..core.storage import discover_pdf_files, ensure_dir, read_json, read_jsonl
+from ..core.storage import ensure_dir, read_json, read_jsonl
 from ..basic_scan.parsers import file_sha256
 
 def document_inventory(paths: DemoPaths = PATHS) -> dict[str, Any]:
@@ -105,33 +102,8 @@ def current_graph(paths: DemoPaths = PATHS) -> dict[str, Any]:
 
 def current_rule_library(paths: DemoPaths = PATHS) -> dict[str, Any]:
     base = read_json(paths.rules_json, empty_rule_library())
-    result = merged_rule_library(base, paths=paths)
-    from ..assessment.assessment_rule_library import catalog
-    assessment = catalog(paths)
-    result['assessment_entries'] = assessment['entries']
-    result['assessment_stats'] = assessment['stats']
-    return result
+    return merged_rule_library(base, paths=paths)
 
 
 def current_completeness(paths: DemoPaths = PATHS) -> dict[str, Any]:
     return build_completeness(current_graph(paths))
-
-
-def current_risk_screening(paths: DemoPaths = PATHS) -> dict[str, Any]:
-    return assess_graph(current_graph(paths), paths)[1]
-
-
-def assess_graph(graph: dict[str, Any], paths: DemoPaths = PATHS) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Assess one effective graph snapshot using the current reviewed rules."""
-    library = current_rule_library(paths)
-    completeness = build_completeness(graph)
-    return completeness, build_risk_screening(graph, library, completeness)
-
-
-def evaluate_risk_result(screening: dict[str, Any], paths: DemoPaths = PATHS) -> dict[str, Any]:
-    gold = read_json(paths.root / "data" / "validation" / "risk_gold.json", {"labels": []})
-    return evaluate_risk_screening(screening, gold)
-
-
-def current_risk_evaluation(paths: DemoPaths = PATHS) -> dict[str, Any]:
-    return evaluate_risk_result(current_risk_screening(paths), paths)

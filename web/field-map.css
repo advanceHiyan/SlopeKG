@@ -28,3 +28,7 @@
   #slopeMap{padding:8px 12px}
   #mapToggle svg{display:none}
 }
+
+.endpoint-pin.reference{width:48px;height:30px;border-radius:7px;border:2px dashed #fff;background:#99460a;font-size:13px}
+.map-basis{line-height:1.6;font-size:.88rem;margin:.55rem 0;white-space:normal;overflow-wrap:anywhere}
+#mapCanvas .map-basis{max-width:235px;color:#38473f}

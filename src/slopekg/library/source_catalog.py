@@ -84,6 +84,16 @@ def register(root, path):
     return {'source_document_id': document_id, 'source_sha256': digest, 'relative_path': relative}
 
 
+def version_history(root):
+    """Exact catalog entries, not guessed uploads based on basename or mtime."""
+    history = {}
+    with closing(_connect(root)) as db:
+        for row in db.execute('SELECT document_id,sha256,relative_path FROM versions ORDER BY rowid DESC'):
+            history.setdefault(row['document_id'], []).append(
+                dict(path=row['relative_path'], sha256=row['sha256']))
+    return history
+
+
 def relocate(root, reference, destination):
     """Record an already moved file, verifying bytes before changing the catalog."""
     destination = safe_path(root, destination)

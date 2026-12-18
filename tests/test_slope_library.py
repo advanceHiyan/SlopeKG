@@ -137,20 +137,19 @@ class SlopeLibraryTests(unittest.TestCase):
             self.assertFalse(lib.database_path(self.paths).exists())
             self.assertNotIn('slope_library',pipeline.run(recognizer='agent',prepare_only=True))
 
-    def test_basic_recognition_does_not_execute_or_overwrite_risk_assessment(self):
+    def test_basic_recognition_keeps_graph_and_explicit_intake_only(self):
         self.run_data()
-        risk=self.paths.output_dir/'risk/screening.json'
-        dump(risk,{'historical_result':'keep'})
-        with (patch('slopekg.basic_scan.legacy_pipeline.assess_graph',side_effect=AssertionError('No assessment')),
-              patch('slopekg.basic_scan.legacy_pipeline.export_risk_standalone_html',side_effect=AssertionError('No risk export'))):
-            result=DemoPipeline(self.paths).run(ocr_pages=0)
-        self.assertEqual(result['assessment_status'],'not_requested')
+        result=DemoPipeline(self.paths).run(ocr_pages=0)
+        self.assertEqual(result['workflow'], 'recognition_to_library')
+        self.assertTrue(self.paths.graph_json.is_file())
+        self.assertTrue(self.paths.evaluation_json.is_file())
+        self.assertTrue(self.paths.completeness_json.is_file())
+        self.assertFalse((self.paths.output_dir / 'risk').exists())
         self.assertEqual(result['slope_library']['status'],'not_stored')
         receipt = lib.ingest_saved(self.paths, {'route':'basic','run':'live'})
         self.assertEqual(receipt['status'], 'stored', receipt.get('errors'))
         self.assertEqual(len(receipt['snapshots']), 1)
         self.assertEqual(lib.ingest_saved(self.paths, {'route':'basic','run':'live'}), receipt)
-        self.assertIn('keep',risk.read_text(encoding='utf-8'))
 
     def test_new_agent_delivery_needs_no_assessment_and_accepts_archived_only_page(self):
         workspace=Path(self.temp.name)/'workspace'

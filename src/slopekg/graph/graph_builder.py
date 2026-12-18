@@ -12,7 +12,7 @@ from typing import Any
 from ..core.identity import stable_id
 from .schema import SCHEMA_VERSION
 from ..engineering.engineering import condition
-from ..engineering.stability import normalize_stability_identity, eligible_whole_slope
+from ..engineering.stability import normalize_stability_identity
 
 
 @dataclass
@@ -127,7 +127,7 @@ def build_automatic_graph(
 
     # Project/route-level recommended parameters are source data, not missing
     # slope associations. Keep them attached to their document and never let
-    # them silently leak into a nearby slope or risk-screening calculation.
+    # them silently leak into a nearby slope.
     document_scope_records = []
     for record in extracted.get("engineering_records", []):
         if record.get("association_scope") != "document" or not record.get("material_parameters"):
@@ -155,7 +155,6 @@ def build_automatic_graph(
             applicability="报告项目区推荐参数，未自动分配到具体边坡",
             quality_issues=record.get("quality_issues", []),
             review_status=record.get("review_status"),
-            eligible_for_screening=False,
         )
         if document_id in documents:
             add_edge(edges, document_id, parameter_id, "HAS_MATERIAL_PARAMETERS", evidence=evidence_id)
@@ -184,7 +183,7 @@ def build_automatic_graph(
                      analysis_scope=result.get("analysis_scope"), body_id=result.get("body_id"),
                      failure_mode=result.get("failure_mode"), candidate_stations=record["station_candidates"],
                      association_scope="unresolved", quality_issues=record["quality_issues"],
-                     table_evidence_id=record["id"], eligible_for_screening=False)
+                     table_evidence_id=record["id"])
             add_edge(edges, record["document_id"], analysis_id, "DOCUMENTS_STABILITY_ANALYSIS", evidence=evidence_id)
 
     graph = {
@@ -223,7 +222,7 @@ def build_automatic_graph(
                 "page": row.get("page"),
                 "evidence_block_id": row.get("id"),
                 "quality_issues": row.get("quality_issues", []),
-                "resolution": "excluded_from_screening_pending_domain_confirmation",
+                "resolution": "pending_domain_confirmation",
             }
             for row in extracted.get("engineering_records", [])
             if row.get("quality_issues")
@@ -403,7 +402,6 @@ def _add_native_stability(
             failure_mode=scenario.get("failure_mode"),
             table_evidence_id=scenario.get("table_evidence_id"),
             quality_issues=scenario.get("quality_issues", []),
-            eligible_for_screening=scenario.get("eligible_for_screening", True) and eligible_whole_slope(scenario),
         )
         add_edge(
             assembly.edges,
@@ -497,7 +495,6 @@ def _add_semantic_stability(
             section=conclusion.get("section"),
             value_source="validated_llm_extraction",
             quality_issues=table_issues,
-            eligible_for_screening=not table_issues and eligible_whole_slope(conclusion),
         )
         add_edge(
             assembly.edges,

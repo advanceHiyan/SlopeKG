@@ -36,14 +36,6 @@ class HttpRouteTests(unittest.TestCase):
             handler.do_GET()
             handler.write_json.assert_called_once_with({"error": "unknown job: missing"}, status=HTTPStatus.NOT_FOUND)
 
-    def test_risk_query_filters_assessments_without_losing_summary(self):
-        payload = {"summary": {"count": 2}, "assessments": [{"slope_id": "a"}, {"slope_id": "b"}]}
-        with patch("slopekg.server.current_risk_screening", return_value=payload):
-            handler = self.handler("/api/risk/screening?slope_id=b")
-            handler.do_GET()
-        handler.write_json.assert_called_once_with({"summary": {"count": 2}, "assessments": [{"slope_id": "b"}]})
-        self.assertEqual(len(payload["assessments"]), 2)
-
     def test_unknown_parsed_table_is_404(self):
         handler = self.handler("/api/parsed/unknown")
         handler.pipeline.parsed_table.side_effect = KeyError("unknown")

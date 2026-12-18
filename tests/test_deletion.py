@@ -1,10 +1,7 @@
 """Synthetic lifecycle integration: no production records or model calls."""
 from tests.support import bind_fixture
 import json
-from contextlib import closing
-import os
 from pathlib import Path
-import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -147,20 +144,18 @@ class DeletionTests(unittest.TestCase):
             delete.preview(self.paths, delete.ref('slope','s1'))
         self.assertEqual(read_json(self.paths.graph_json), sample_graph())
 
-    def test_assessment_dependencies_and_evidence_garbage_collection(self):
-        run=self.run_data();database=self.paths.output_dir/delete.DBS[2];database.parent.mkdir(parents=True)
-        with closing(sqlite3.connect(database)) as db, db:
-            for table in ('assessment_case','assessment_result','source_record','fact_assertion'):
-                db.execute('CREATE TABLE '+table+'(record_id TEXT PRIMARY KEY,payload TEXT)')
-            for table,rid,payload in [('source_record','src',{'path':run['run_directory']+'/original.pdf'}),
-                ('fact_assertion','fact',{'source_record_refs':['src']}),('assessment_case','case',{'fact_ids':['fact'],'recognition_lineage':{'agent_run_id':run['run_id']}}),
-                ('assessment_result','result',{'case_id':'case'})]:
-                db.execute('INSERT INTO '+table+' VALUES(?,?)',(rid,json.dumps(payload)))
-        self.assertFalse(delete.preview(self.paths,delete.ref('task',run['run_id'],'agent'))['allowed'])
-        self.remove(delete.ref('assessment','case',delete.DBS[2]+'|assessment_case'))
-        with closing(sqlite3.connect(database)) as db:
-            for table in ('assessment_case','assessment_result','source_record','fact_assertion'):self.assertEqual(db.execute('SELECT count(*) FROM '+table).fetchone()[0],0)
-        self.remove(delete.ref('task',run['run_id'],'agent'))
+    def test_pending_plan_for_another_database_stops_before_files_are_removed(self):
+        run = self.run_data()
+        task = delete.ref('task', run['run_id'], 'agent')
+        plan = delete.preview(self.paths, task)
+        plan['rows'].append({'database': 'unrelated.sqlite', 'table': 'slopes', 'where': {'id': 's1'}})
+        pending = self.paths.output_dir / 'maintenance/pending/other.json'
+        write_json(pending, {'id': 'other', 'target': task, 'plan': plan})
+        result = delete.execute(self.paths, {'operation_id': 'other'})
+        self.assertEqual(result['status'], 'pending')
+        self.assertTrue(Path(run['run_directory']).exists())
+        self.assertFalse((self.paths.output_dir / 'unrelated.sqlite').exists())
+        self.assertTrue(pending.exists())
 
     def test_sdk_pid_access_denied_only_releases_verified_preboot_owner(self):
         run = self.run_data()

@@ -26,6 +26,42 @@ class SourceMeaningTests(unittest.TestCase):
         row.update(metadata)
         return cell(row, spec, slope_id='site', quotes=[quote])
 
+    def test_scientific_notation_preserves_scope_units_and_exponents(self):
+        from slopekg.library import quantities as q
+        spec=self.specs['body.volume_m3']
+        for value in ('约7×10⁴', '约7 × 10^4', '约7e4', '约7E+04', '约7×10⁺⁴ m³'):
+            with self.subTest(value=value):
+                row=self.typed('body.volume_m3',value,'总体积约7×10⁴ m³')
+                self.assertEqual(row['raw_value'],value)
+                self.assertEqual(row['normalized_value'],dict(value='70000',unit='m3',about=True))
+        self.assertEqual(q.number(spec,'10^4')['value'],'10000')
+        self.assertEqual(q.number(spec,'10⁴')['value'],'10000')
+        self.assertEqual(q.number(spec,'7×10⁻³～2E-2 m³')['range'],['0.007','0.02'])
+        self.assertEqual(q.number(spec,'≤1.25e-3')['op'],'<=')
+        self.assertEqual(q.number(spec,'2e-2 万m³')['value'],'200')
+        for value in ('7×104','7×10','7×10^','1e9999','110^4','10^-','3e2 m','-2e3'):
+            with self.subTest(value=value),self.assertRaises(ValueError):
+                q.number(spec,value)
+        for raw,quote in [('7','7×10⁴m³'),('4','7×10⁴m³'),('7e4','7×104m³'),
+                          ('7e4','7×10³m³'),('7e4','约7×10⁴m³'),('7e4','7×10⁴m')]:
+            with self.subTest(raw=raw,quote=quote),self.assertRaises(ValueError):
+                self.typed('body.volume_m3',raw,quote)
+
+    def test_direction_strike_and_force_are_different_from_aspect_dip_and_load(self):
+        from slopekg.library.recognition_cells import check_owner
+        for code,owner in [('slide_direction_deg','slope'),('cracks.items.strike_deg','crack')]:
+            check_owner(self.specs[code],owner,'whole' if owner=='slope' else 'local')
+            self.typed(code,250,'250°',unit='°')
+            with self.assertRaises(ValueError):
+                self.typed(code,361,'361°',unit='°')
+            with self.assertRaises(ValueError):
+                check_owner(self.specs[code],'plane','local')
+        code='stability.residual_thrust_kn_m'
+        self.typed(code,'-17.0','-17.0 kN/m',role='computed')
+        for unit,role in [('kN','computed'),('kN/m³','computed'),('kN/m','requirement')]:
+            with self.subTest(unit=unit,role=role),self.assertRaises(ValueError):
+                self.typed(code,17,'17 '+unit,unit=unit,role=role)
+
     def test_design_summary_does_not_supply_real_properties(self):
         proposal = '拟建截水沟，上底1.15 m，下底0.6 m，高0.55 m'
         row = self.typed('design_note', proposal, proposal, stage='design', role='design')
@@ -157,6 +193,32 @@ class AgentReviewTests(unittest.TestCase):
                         condition='',value='约20',unit='m',status='ok',uncertainty='',
                         evidence={'physical_page':1,'quote':'坡高约20 m','locator':'工点页'})
 
+    def test_read_summary_reconciles_all_documents_without_rewriting_a_saved_delivery(self):
+        from slopekg.DSHscan.service import _summary, VERSION
+        rows=[dict(status=status,attribute_mapping_status='mapped') for status in ('ok','conflict','unclear','partial')]
+        run=dict(version=VERSION,summary={'facts':4,'pages':10},
+                 documents=[{'facts':rows[:2]},{'facts':rows[2:]}])
+        summary=_summary(run)
+        self.assertEqual(run['summary'],{'facts':4,'pages':10})
+        self.assertEqual(summary['unresolved'],{'unclear':1,'partial':1})
+        self.assertEqual([summary[k] for k in ('filled','field_conflicts','pages')],[1,1,10])
+
+    def test_uncertainty_is_scoped_to_its_own_value_and_counts_reconcile(self):
+        rows=[dict(self.row,id=str(i),status=status,uncertainty='另一条记录的原文有疑点')
+              for i,status in enumerate(('ok','conflict','partial','unclear','inferred'))]
+        checked=self.verify(*rows)
+        self.assertFalse(checked['errors'])
+        site,=checked['site_review']
+        self.assertEqual([row['id'] for row in site['review_facts']],['1','2','3','4'])
+        self.assertEqual(site['filled'],1)
+        counts=form_audit.delivery_counts(checked['facts']+[
+            dict(field_code='@gap'),dict(field_code='@source'),dict(covered_by='r'),
+            dict(validation_status='quarantined',field_code='@gap')])
+        self.assertEqual(counts['unresolved'],{'partial':1,'unclear':1,'inferred':1})
+        self.assertEqual(counts['field_conflicts'],1)
+        self.assertEqual(sum(counts[k] for k in ('filled','source_notes','field_gaps','already_filled',
+                        'field_conflicts','quarantined_facts'))+sum(counts['unresolved'].values()),counts['facts'])
+
     def verify(self,*rows):
         path = self.outputs/'facts.jsonl'
         path.write_text(''.join(json.dumps(r)+'\n' for r in rows),encoding='utf8')
@@ -171,6 +233,111 @@ class AgentReviewTests(unittest.TestCase):
         self.assertEqual(checked['facts'][0]['validation_errors'],
                          ['Missing fact fields: r 缺少 condition, role, status'])
         self.assertFalse(checked['usable_facts'])
+
+    def calculation(self):
+        def obj(key, label, kind='plane', parent='s'):
+            return dict(id=key, name=label, type=kind, document_id='a', parent_object=parent,
+                        source={'physical_page':1, 'locator':'对象表'})
+        self.objects = [obj('s','边坡甲','slope',''), obj('w','危岩体','body'), obj('a1','L1'),
+                        obj('a2','L2'), obj('s2','边坡乙','slope',''), obj('b2','L2',parent='s2')]
+        dump(self.outputs/'objects.json', {'objects':self.objects})
+        return dict(self.row, field='稳定系数', field_code='stability.factor', item_key='危岩体',
+                    object='w', parent_object='s', scope_kind='local', scope='危岩体', role='computed',
+                    stage='current', scenario='storm', condition='暴雨', mode='模式二', value='1.23', unit='1',
+                    related_subjects=['a2','a1'], calculation_unit='北部剖面',
+                    evidence=[dict(self.row['evidence'],quote=q) for q in
+                              ('北部剖面', '模式二，L1 与 L2 组合', '暴雨 1.23')])
+
+    def test_calculation_ownership_and_raw_ids_survive_delivery(self):
+        row = self.calculation()
+        checked = self.verify(row)
+        self.assertFalse(checked['errors'], checked['errors'])
+        self.assertEqual(checked['usable_facts'][0]['related_subjects'], ['a2','a1'])
+        self.assertEqual(checked['site_review'][0]['stability.factor'], 1)
+        self.assertEqual(checked['site_review'][0]['combinations'], 1)
+        gap = dict(row, id='g', field_code='@gap', gap_reason='未列此项')
+        self.assertEqual(self.verify(dict(gap,related_subjects=['a1','a2']),row)['facts'][0]['covered_by'],'r')
+        for key, empty in (('calculation_unit',''), ('related_subjects',[])):
+            self.assertNotIn('covered_by', self.verify({**gap,key:empty},row)['facts'][0])
+
+    def test_reject_wrong_member_or_scope_before_preview(self):
+        row = self.calculation()
+        cases = [dict(related_subjects=m) for m in (
+            'a1,a2', ['a1'], ['a1','a1'], ['w','a1'], ['s','a1'], ['a1','b2'],
+            ['a1','missing'], ['a1',None], ['a1',{}], ['a1',' a2'])]
+        cases.extend(dict(calculation_unit=u) for u in (False, None, ['北部剖面'], '南部剖面','北部剖面\n','一'*201))
+        for changes in cases:
+            with self.subTest(changes=changes):
+                result = self.verify({**row,**changes})
+                self.assertEqual(result['usable_facts'], [])
+                self.assertEqual(result['diagnostics'][0]['code'],'form_cell')
+                self.assertIn('r 原页 [1]',result['errors'][0])
+        self.objects[3]['document_id']='other'
+        with self.assertRaisesRegex(ValueError,'同一份原件'):
+            form_audit.check_calculation_scope(row, {o['id']:o for o in self.objects},
+                                               [r['quote'] for r in row['evidence']])
+
+    def test_member_ids_need_shared_source_anchors_not_a_specific_wording(self):
+        row = self.calculation()
+        for quotes in (['L1','L2'], ['L1 与 L20 组合']):
+            refs = [dict(self.row['evidence'],quote=q,locator='L1 和 L2 组合') for q in quotes]
+            checked = self.verify(dict(row, evidence=refs + row['evidence'][::2]))
+            self.assertFalse(checked['usable_facts'], quotes)
+            self.assertIn('组合', checked['errors'][0])
+        for quote in ('L1、L2', 'L1 与 L2 分别测量后按同一滑块计算', 'L1 与 L2 未形成组合，复查后按共同作用验算'):
+            refs = [dict(self.row['evidence'],quote=quote,locator='计算表组合栏')]
+            self.assertFalse(self.verify(dict(row,evidence=refs + row['evidence'][::2]))['errors'])
+        for field in ('@source','@gap'):
+            self.assertIn('组合',self.verify(dict(row,field_code=field,
+                            related_subjects=['a1','b2']))['errors'][0])
+
+    def test_single_body_result_cannot_be_promoted_to_whole_on_first_write(self):
+        row = self.calculation()
+        del row['related_subjects'], row['calculation_unit']
+        for condition,scenario,value in [('天然','natural','1.24'), ('饱和','saturated','1.05')]:
+            quote = '单个危岩体稳定性计算表 ' + condition + ' ' + value
+            candidate = dict(row, condition=condition, scenario=scenario, value=value, mode='滑移式',
+                             evidence=dict(self.row['evidence'],quote=quote))
+            self.assertFalse(self.verify(candidate)['errors'])
+            wrong = dict(candidate, object='s', parent_object='', scope_kind='whole',scope='')
+            self.assertIn('单体', self.verify(wrong)['errors'][0])
+
+    def test_both_reading_modes_describe_optional_axes(self):
+        from slopekg.DSHscan import prompts, text_prompts
+        for key in ('mode', 'calculation_unit', 'related_subjects'):
+            self.assertNotIn(key, form_audit.DELIVERY_SHAPE['facts'])
+            for task in (prompts.TASK, text_prompts.TASK):
+                self.assertIn(key, task)
+                self.assertIn('body.failure_mode', task)
+                self.assertIn('slope_aspect_deg', task)
+                self.assertIn('同一原件同一边坡', task)
+
+    def test_free_report_never_rewrites_coverage_or_supplies_facts(self):
+        report = '本段坡面产状 206°/78°，斜坡结构为切向坡，主要破坏模式为局部崩落及楔形体破坏。'
+        (self.outputs/'report.md').write_text(report,encoding='utf8')
+        result = self.verify(self.row)
+        self.assertFalse(result['errors'])
+        self.assertEqual(result['coverage']['pages'][0]['status'],'complete')
+        self.assertEqual([r['field_code'] for r in result['usable_facts']],['slope_height_m'])
+
+    def test_optional_axes_are_structural_not_guessed_from_prose(self):
+        row = self.calculation()
+        body = dict(row,field_code='body.failure_mode',value='前缘崩落',unit='',role='judgement',
+                    evidence=dict(self.row['evidence'],quote='A-A剖面，模式二，L1 与 L2 组合，前缘崩落'))
+        for key in ('mode','calculation_unit','related_subjects'):
+            del body[key]
+        result = self.verify(body)
+        self.assertFalse(result['errors'])
+        self.assertNotIn('mode',result['usable_facts'][0])
+        self.assertFalse(self.verify(dict(body,mode='前部局部破坏'))['errors'])
+        self.assertFalse(self.verify(dict(body,mode=['模式二']))['usable_facts'])
+
+    def test_rejected_row_or_non_text_reason_cannot_cover_an_empty_page(self):
+        dump(self.outputs/'coverage.json',{'pages':[dict(document_id='a',physical_page=1,
+                                                        status='complete',no_facts_reason=True)]})
+        invalid = dict(self.row, calculation_unit='没有引文的断面')
+        self.assertIn('unexplained_page',[d['code'] for d in self.verify(invalid)['diagnostics']])
+        self.assertNotIn('unexplained_page',[d['code'] for d in self.verify(self.row)['diagnostics']])
 
     def test_missing_axes_or_competing_keys_return_to_the_model(self):
         for missing in ('stage','scenario','scope_kind'):
