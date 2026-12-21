@@ -12,6 +12,7 @@ import unicodedata
 from ..library import attribute_contract as fields
 from ..library.fact_scope import normalize_fact_scope
 from ..library.source_groups import slope_kind
+from ..models.prompts import Agent, FormFeedback
 
 
 # Delivery tools and the final verifier use one set of required fields.
@@ -60,15 +61,15 @@ def check_calculation_scope(row, objects, quotes):
         text = '\n'.join(_text(q) for q in quotes)
         if (re.search(r'(?:单个|单一|单体|单块)(?:危岩|岩块|块体|滑块|危石)', text)
                 and not re.search(r'整坡|全坡|边坡整体|整体边坡|坡体整体|整段边坡', text)):
-            raise ValueError('引文仅说明单体计算，不能填为整坡。请挂到原文所指局部对象，整坡结果另引依据')
+            raise ValueError(FormFeedback.SINGLE_BODY)
     supplied = {k: row[k] for k in DELIVERY_SHAPE['optional_facts'] if k in row}
     if not supplied:
         return
     unit = supplied.get('calculation_unit', '')
     if not isinstance(unit, str):
-        raise ValueError('calculation_unit 须为原文中的简短文字，无依据时省略')
+        raise ValueError(FormFeedback.UNIT_SOURCE)
     if '\n' in unit or '\r' in unit:
-        raise ValueError('计算单元须为单行原文')
+        raise ValueError(FormFeedback.SINGLE_LINE)
     scope = normalize_fact_scope(supplied, object_id=row['object'])
     labels = []
     if members := scope.get('related_subjects'):
@@ -76,11 +77,11 @@ def check_calculation_scope(row, objects, quotes):
         for key in members:
             obj = objects.get(key)
             if not obj or key == row['object'] or key not in row['related_subjects']:
-                raise ValueError(f'组合成员 {key} 必须引用本件其他局部对象的原始 id')
+                raise ValueError(FormFeedback.MEMBER_ID.format(key=key))
             path = owner_chain({'object': key, 'document_id': row['document_id'],
                                 'parent_object': obj.get('parent_object', '')}, objects)
             if len(path) < 2 or path[0]['id'] != slope:
-                raise ValueError(f'组合成员 {key} 须与事实属于同一边坡，不能引用整坡或其他工点')
+                raise ValueError(FormFeedback.MEMBER_SLOPE.format(key=key))
             labels.append(obj['name'])
     # Check the cited IDs and anchors. The meaning of the relation belongs
     # to the source review, not a keyword test on the wording of the excerpt.
@@ -207,8 +208,7 @@ def review(objects, facts, specs, issue):
             continue
         if status in ('source', 'gap') and (candidate := _missed_field(row, labels, specs)):
             pages = sorted({e['physical_page'] for e in evidence(row)})
-            issue(f"{row['id']} 原页 {pages} 的{row['field']}与可用栏 {candidate} 同名同型。"
-                  "请核对对象、时期和用途后填表。若仅为背景、对侧或方案，应写清真实含义和适用范围。",
+            issue(Agent.CHECK_FIELD.format(row_id=row['id'], pages=pages, field=row['field'], candidate=candidate),
                   'facts.jsonl', code='form_cell', row=row, line=row['source_line'])
             row['validation_status'] = 'quarantined'
             continue
@@ -249,13 +249,13 @@ def object_pages(obj):
 def check_worksite(obj, expected):
     """Validate source ownership. A relation cannot import a second PDF's facts."""
     if any(not isinstance(obj.get(key), str) or not obj[key].strip() for key in ('name', 'type')):
-        raise ValueError('对象须有明确类型和名称')
+        raise ValueError(FormFeedback.OBJECT_IDENTITY)
     doc = obj.get('document_id')
     origins = list(object_pages(obj))
     if not origins or any(not ref or ref.get('document_id', doc) != doc
             or type(page) is not int or (doc, page) not in expected
             or not isinstance(ref.get('locator'), str) or not ref['locator'].strip()
             for ref, page in origins):
-        raise ValueError('对象须有本件所选物理页 source.physical_page 和 source.locator')
+        raise ValueError(FormFeedback.OBJECT_LOCATOR)
     if slope_kind(obj['type']) and re.match(r'^(?:纯)?拟(?:建|开挖|设)(?:左侧|右侧)?(?:边坡|路堑|坡)', _text(obj['name'])):
-        raise ValueError('纯拟建坡用 proposed_slope，不建现实档案。有现状依据请准确标出实际工点')
+        raise ValueError(FormFeedback.PROPOSED_SLOPE)

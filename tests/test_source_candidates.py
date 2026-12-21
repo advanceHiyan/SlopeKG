@@ -3,9 +3,7 @@ import unittest
 
 from slopekg.engineering.engineering import extract_factor_cells
 from slopekg.basic_scan.extractors import extract_structural_planes, infer_material_nature
-from slopekg.graph.graph_builder import stable_id
 from slopekg.basic_scan.source_candidates import (
-    build_processing_audit,
     material_mentions,
     orientation_candidates,
 )
@@ -72,23 +70,6 @@ class SourceCandidateTests(unittest.TestCase):
         infer_material_nature(row)
         self.assertEqual(row['material_nature'],'土质')
 
-    def test_audit_distinguishes_unparsed_unsupported_and_lost_after_merge(self):
-        station='K9+000-K9+080'; slope_id=stable_id('slope',f'G999:{station}')
-        plane={'name':'岩层面','dip_direction':27,'dip_angle':19}
-        extracted={'slopes':[{'route_code':'G999','station':station,'structural_planes':[plane],
-                             'section_text_samples':[{'document_id':'d','page':2,'station_context':station,
-                                                      'text':'岩层产状27°∠19°。节理215°∠31°。产状12°∠15°。'}]}]}
-        parsed={'documents':[{'id':'d','kind':'勘察报告'}], 'tables':[
-            {'id':'t1','document_id':'d','page':3,'rows':[['稳定系数','未知表头']]},
-            {'id':'t2','document_id':'d','page':4,'rows':[['稳定系数']], 'review_status':'failed'}]}
-        graph={'nodes':[{'id':slope_id,'type':'Slope','props':{}}], 'edges':[]}
-        result=build_processing_audit(parsed,extracted,graph)
-        self.assertFalse(result['is_accuracy_measurement'])
-        for state in ['lost_after_extraction','not_extracted','needs_object_review','table_not_extracted','table_parse_failed']:
-            self.assertEqual(result['summary'][state],1)
-        graph['nodes'].append({'id':'p','type':'StructuralPlane','props':plane})
-        graph['edges'].append({'source':slope_id,'target':'p','relation':'DEVELOPS_STRUCTURAL_PLANE'})
-        self.assertEqual(build_processing_audit(parsed,extracted,graph)['summary']['represented'],1)
 
 
 if __name__ == '__main__':

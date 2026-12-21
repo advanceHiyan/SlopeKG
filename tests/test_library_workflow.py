@@ -62,7 +62,7 @@ class LibraryWorkflowTests(unittest.TestCase):
         self.assertTrue(self.pdf.exists())
 
     def test_source_deletes_independently_and_preserves_its_origin_task(self):
-        for route in ('agent','document','knowledge','visual'):
+        for route in ('agent','document'):
             with self.subTest(route=route):
                 run=self.run_data('test-'+route,route=route)
                 if route!='agent':

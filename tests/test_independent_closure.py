@@ -79,10 +79,7 @@ class IndependentClosureTests(unittest.TestCase):
             p.write_text('value=2\n');self.assertNotEqual(source_revision(root),first)
             paths=workspace_paths(root);write_json(paths.state_json,{'updated_at':'historical'})
             self.assertEqual(DemoPipeline(paths).status()['version_status'],'unversioned')
-            write_json(paths.basic_graph_json, {'nodes':[]})
             write_json(paths.basic_state_json, {'producer':runtime_identity()})
-            write_json(paths.web_data_dir / 'deep_graph.json', {'nodes':[]})
-            self.assertEqual(DemoPipeline(paths).status()['layer_versions'], {'basic':'current','deep':'removed'})
 
     def test_competing_values_keep_both_sources_without_rewriting_selected_value(self):
         a=dict(route_code='G777',station='K1+000-K1+100',method='inventory',page=1,confidence=.9,

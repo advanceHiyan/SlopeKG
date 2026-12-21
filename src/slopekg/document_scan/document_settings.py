@@ -1,4 +1,4 @@
-"""Whole-document reconstruction and overlapping dossiers: experimental fourth route."""
+"""Whole-document reconstruction and overlapping dossiers."""
 from dataclasses import dataclass
 
 VERSION = 'document-v0.4'

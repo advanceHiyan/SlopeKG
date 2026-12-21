@@ -18,6 +18,7 @@ import shutil
 import sqlite3
 import uuid
 
+from ..recognition.recognition_routes import RECOGNIZER_CHOICES, recognition_route
 from .basic_documents import basic_documents
 from .source_groups import group_counts, object_roots, slope_groups
 
@@ -198,7 +199,7 @@ def normalize_objects(doc, compiled=None):
     from .attribute_contract import contract, recognition_metadata
     compiled = compiled or contract()
     groups = {}
-    for obj in doc.get('objects', doc.get('entities', [])):
+    for obj in doc.get('objects', []):
         label = str(obj.get('name') or obj.get('label') or obj.get('id') or '').strip()
         key = str(obj.get('id') or label)
         if obj.get('document_id', doc['id']) != doc['id']:
@@ -209,7 +210,7 @@ def normalize_objects(doc, compiled=None):
             groups[key] = {'key': key, 'label': label, 'kind': obj.get('type', obj.get('kind', '')),
                            'parent': str(obj.get('parent_object') or ''), 'object': obj, 'facts': [], 'issues': []}
     for fact in doc.get('facts', []):
-        key = str(fact.get('entity_id') or fact.get('object') or fact.get('subject') or '未明确对象')
+        key = str(fact.get('object') or fact.get('subject') or '未明确对象')
         group = groups.setdefault(key, {'key': key, 'label': str(fact.get('object') or fact.get('subject') or key),
             'kind': '', 'parent': str(fact.get('parent_subject') or fact.get('parent_object') or ''),
             'object': {}, 'facts': [], 'issues': []})
@@ -353,9 +354,9 @@ def _intake_transaction(paths):
 def ingest(paths, run, *, route=None, run_id=None, explicit=False):
     """Save all valid source snapshots and the corresponding receipt together."""
     route = route or run.get('recognizer', 'basic')
-    route = 'visual' if route == 'multimodal' else route
-    if route not in {'agent', 'basic', 'knowledge', 'visual', 'document'}:
-        raise ValueError('无效识别路线')
+    route = recognition_route(route).id
+    if run.get('recognizer') and recognition_route(run['recognizer']).id != route:
+        raise ValueError('任务和所选识别路线不一致')
     if run.get('prepare_only') or run.get('processing_status') in {'prepared', 'preparing', 'running', 'ready'}:
         return {'status': 'waiting', 'message': '等待识别结果保存', 'snapshots': []}
     if route == 'agent' or run.get('recognizer') == 'agent':
@@ -563,8 +564,9 @@ def _ingest_document(paths, run, doc, route, run_id, *, db, source, snapshot_id,
 
 
 def ingest_saved(paths, body):
+    from ..recognition.recognition_routes import normalize_recognizer
     from ..debug.recognition_debug import _store
-    route, run_id = body.get('route', ''), body.get('run', 'live')
+    route, run_id = normalize_recognizer(body.get('route', '')), body.get('run', 'live')
     if route == 'agent':
         from ..DSHscan.service import select_run
         from ..DSHscan.delivery import verified_run
@@ -676,7 +678,7 @@ def detail(paths, *, slope_id='', binding_id='', snapshot_id='', db=None, compac
             if not state: raise KeyError('找不到这份识别资料')
             stored = inputs.snapshot(db, snapshot_id, compact)
             document = {'id': snapshot_id, **state, 'source_summary': stored['source_summary'],
-                        'can_review': can_use_snapshot(stored),
+                        'can_review': stored['route'] in RECOGNIZER_CHOICES and can_use_snapshot(stored),
                         'document_id': stored['document_id'], 'selection': stored['selection'],
                         'selected_pages': stored['selected_pages'], 'coverage': stored['coverage']}
             if state.get('route') == 'agent':

@@ -89,23 +89,6 @@ test('summary distinguishes current OCR evidence from excluded render caches', a
   assert.match(summary, /5 项历史渲染缓存未纳入目录/);
 });
 
-test('slope candidates show their OCR basis without appearing approved', async t => {
-  const { page, state } = await gallery(t);
-  state.assets[0].slope_candidates = [{
-    slope_id: 'slope-1', slope_label: 'G209 K2402+780-K2402+826 左侧边坡',
-    basis: 'station_within_slope_range',
-    evidence: [{ source_id: 'ocr-1', text: 'K2402+780 左侧危岩体' }],
-  }];
-  await refresh(page);
-  assert.match(await page.textContent('#assetSummary'), /1 项有待核对的边坡候选/);
-  const card = page.locator('.asset-card').first();
-  assert.match(await card.textContent(), /候选边坡（未审核，需核对原页）/);
-  assert.match(await card.textContent(), /K2402\+780 左侧危岩体/);
-  assert.match(await card.textContent(), /边坡归属待核对/);
-  await page.fill('#assetSearch', 'K2402+780');
-  assert.match(await page.textContent('#assetCount'), /1 项符合条件/);
-});
-
 test('refresh keeps the current page', async t => {
   const { page } = await gallery(t);
   await page.click('#assetNext');

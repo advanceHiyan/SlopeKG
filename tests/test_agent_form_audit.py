@@ -303,10 +303,11 @@ class AgentReviewTests(unittest.TestCase):
             self.assertIn('单体', self.verify(wrong)['errors'][0])
 
     def test_both_reading_modes_describe_optional_axes(self):
-        from slopekg.DSHscan import prompts, text_prompts
+        from slopekg.models.prompts import Agent
         for key in ('mode', 'calculation_unit', 'related_subjects'):
             self.assertNotIn(key, form_audit.DELIVERY_SHAPE['facts'])
-            for task in (prompts.TASK, text_prompts.TASK):
+            for mode in (False, True):
+                task = Agent.task(form_audit.DELIVERY_SHAPE, text_only=mode)
                 self.assertIn(key, task)
                 self.assertIn('body.failure_mode', task)
                 self.assertIn('slope_aspect_deg', task)

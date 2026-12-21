@@ -9,7 +9,7 @@ import fitz
 
 from slopekg.document_scan.document_pipeline import DocumentPipeline, DocumentSettings
 from slopekg.recognition.recognition_scope import figure
-from slopekg.visual_scan.visual_document import VisualDocument
+from slopekg.recognition.page_evidence import PageDocument
 
 
 class OfflineReader:
@@ -77,7 +77,7 @@ class DocumentSheetTests(unittest.TestCase):
         return result, doc
 
     def test_drawing_only_preserves_physical_pages_without_render_or_request(self):
-        with patch.object(VisualDocument, 'render', side_effect=AssertionError('unexpected rendering')):
+        with patch.object(PageDocument, 'render', side_effect=AssertionError('unexpected rendering')):
             for prepare in (True, False):
                 result, doc = self.process([7, 2, 2], [2, 7], prepare=prepare, allow_model_calls=False)
                 self.assertEqual(result['processing_status'], 'prepared' if prepare else 'completed')
@@ -92,8 +92,10 @@ class DocumentSheetTests(unittest.TestCase):
 
     def test_windows_stop_at_sheets_and_unselected_pages_and_replay_preserves_ids(self):
         selection = [1, 2, 3, 4, 5, 7]
-        with patch.object(VisualDocument, 'geometric_evidence', side_effect=AssertionError('unexpected crops')):
+        with patch.object(PageDocument, 'render', autospec=True, side_effect=PageDocument.render) as render:
             result, doc = self.process(selection, [2], window_pages=4)
+        self.assertEqual([c.args[1] for c in render.call_args_list], [1, 3, 4, 5, 7])
+        self.assertTrue(all(len(c.args) == 2 and 'region' not in c.kwargs for c in render.call_args_list))
         self.assertEqual(result['processing_status'], 'completed')
         self.assertEqual(self.model.windows, [[1], [3, 4, 5], [7]])
         self.assertEqual([i.split(';')[0] for i in self.model.review_images], ['page=1', 'page=4', 'page=5', 'page=7'])

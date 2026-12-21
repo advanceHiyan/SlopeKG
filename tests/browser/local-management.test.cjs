@@ -307,11 +307,65 @@ for (const kind of ['source','slope']) test(kind+' deletion confirms only the se
   assert.equal(calls[1].body.target.id,'selected');
 });
 
-test('every recognition route exposes its task list directly', () => {
-  for(const route of ['basic','document','knowledge','visual']){
+test('basic and document keep their own task list', () => {
+  for(const route of ['basic','document']){
     const dom=new JSDOM(readFileSync(path.join(web,route+'-recognition.html'),'utf8'));
     const list=dom.window.document.querySelector('[data-record-route="'+route+'"]');
     assert.ok(list.open,route+' task list must be visible');dom.window.close();
+  }
+});
+
+test('retired tasks keep exact evidence links and route-scoped deletion even with matching IDs',async t=>{
+  const rows=['knowledge','visual','agent'].map(route=>({
+    target:{kind:'task',id:'job-same',route},label:route,status:route==='visual'?'failed':'completed',
+    source_names:route==='visual'?[]:['资料.pdf'],url:'./pdf-ingestion.html'
+  }));
+  const calls=[];
+  const p=page(t,'pdf-ingestion.html',{getJson:async()=>({items:rows}), requestJson:async (url,{body})=>{
+    calls.push({url,body});
+    return url.endsWith('/preview')?{label:'旧记录',paths:[],effects:['保留原件'],blockers:[],allowed:true,revision:'v'}:{status:'complete'};
+  }},'?record_kind=task&record_route=knowledge&record_id=job-same');
+  p.load('navigation.js');p.load('deletion.js');p.load('record-actions.js');await tick();
+  const archived=p.doc.querySelector('[data-archived]');
+  assert.ok(archived.open&&!archived.hidden);
+  assert.ok(archived.closest('.workspace').classList.contains('show-tasks'));
+  assert.equal(archived.querySelectorAll('.record-row').length,2);
+  assert.equal(archived.querySelectorAll('a').length,1);
+  const link=new URL(archived.querySelector('.record-selected a').href);
+  assert.equal(link.pathname,'/web/recognition-debug.html');
+  assert.equal(link.searchParams.get('route'),'knowledge');
+  assert.equal(link.searchParams.get('run'),'job-same');
+  assert.equal(link.searchParams.get('stage'),'facts');
+  assert.equal(link.searchParams.get('return_to'),p.w.location.pathname+p.w.location.search);
+  assert.match(archived.querySelector('.record-row:not(.record-selected)').textContent,/未生成识别资料/);
+  assert.equal(p.doc.querySelectorAll('[data-record-route=agent] .record-selected').length,0);
+  archived.querySelector('.record-selected [data-delete-index]').click();await tick();
+  assert.equal(calls[0].url,'/api/deletions/preview');
+  assert.equal(calls[0].body.target.route,'knowledge');
+  assert.match(p.doc.querySelector('dialog[open]').textContent,/保留原件/);
+  p.doc.querySelector('[data-confirm]').click();await tick();
+  assert.equal(calls[1].url,'/api/deletions');assert.equal(calls[1].body.target.route,'knowledge');
+  assert.equal(p.w.location.search,'');
+  assert.equal(archived.querySelectorAll('.record-row').length,1);
+  assert.equal(p.doc.querySelectorAll('[data-record-route=agent] .record-row').length,1);
+});
+
+test('retired intake bookmarks open their exact archived document, never submit a form preview',async t=>{
+  for(const [file,script] of [['slope-library.html','slope-library.js'],['slope-review.html','slope-review.js']]){
+    const posts=[];
+    const p=page(t,file,{getJson:async()=>({slopes:[],snapshots:[]}),requestJson:async(url,opts)=>{posts.push({url,opts});}},
+      '?route=visual&run=job-archived&document_id=doc-old');
+    p.load('navigation.js');p.load(script);await tick();
+    const a=p.doc.querySelector('#documents a,#fromRun a');
+    assert.equal(a.textContent,'查看历史记录 →');
+    const target=new URL(a.href);
+    assert.equal(target.pathname,'/web/recognition-debug.html');
+    assert.equal(target.searchParams.get('route'),'visual');
+    assert.equal(target.searchParams.get('run'),'job-archived');
+    assert.equal(target.searchParams.get('document'),'doc-old');
+    assert.match((p.doc.querySelector('#detail')||p.doc.querySelector('#status')).textContent,/该识别方法已停用/);
+    assert.equal(p.doc.querySelector('a[href*="slope-review.html?"]'),null);
+    assert.deepEqual(posts,[]);
   }
 });
 

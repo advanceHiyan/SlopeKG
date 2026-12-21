@@ -9,6 +9,7 @@ import re
 import fitz
 
 from ..library import attribute_journal, slope_attributes as attrs, slope_library as library
+from ..models.prompts import Analysis
 from ..monitoring import inspection_history, monitoring
 from ..recognition.recognition_scope import normalized_box
 from .professional_archive import _reader
@@ -94,11 +95,11 @@ class SourceBook:
         if path is None:
             raise KeyError('本次资料中没有可用的该原件')
         if library.file_hash(path) != doc_id:
-            raise ValueError('原件已改变，请重新读取')
+            raise ValueError(Analysis.CHANGED_SOURCE)
         doc = fitz.open(path)
         if type(page) is not int or not 1 <= page <= len(doc):
             doc.close()
-            raise ValueError('请使用从 1 开始的原件物理页码')
+            raise ValueError(Analysis.PHYSICAL_PAGE)
         return doc
 
     def text(self, doc_id, page):
@@ -111,7 +112,7 @@ class SourceBook:
             rect = p.rect
             if box is not None:
                 if not normalized_box(box):
-                    raise ValueError('请用归一化坐标 [左,上,右,下] 指定局部范围')
+                    raise ValueError(Analysis.NORMALIZED_CROP)
                 rect = fitz.Rect(box[0]*rect.width, box[1]*rect.height, box[2]*rect.width, box[3]*rect.height)
             scale = min(8, 2200 / max(rect.width, rect.height))
             pix = p.get_pixmap(matrix=fitz.Matrix(scale, scale), clip=rect, alpha=False)
@@ -141,7 +142,7 @@ class SourceBook:
             raise KeyError('该监测序列未关联到本坡')
         catalog = monitoring.monitoring_catalog(self._paths)
         if series not in _series(catalog, self._data['slope']['id']):
-            raise ValueError('监测批次或关联已变化，请重新读取')
+            raise ValueError(Analysis.CHANGED_MONITORING)
         with closing(monitoring._connection(catalog, self._paths)) as db:
             return [json.loads(row[0]) for row in db.execute(
                 'SELECT payload FROM observations WHERE series_id=? ORDER BY stamp,source_row', (series_id,))]
@@ -200,10 +201,10 @@ def _report(data, paths, key, snap):
                     continue
                 lines = []
                 for p in doc.get('pages', []):
-                    lines.append(f"物理页 {p['page']} {p.get('caption') or ''}")
+                    lines.append(Analysis.TRANSCRIPT_PAGE.format(page=p['page'], caption=p.get('caption') or ''))
                     lines.extend(block['text'] for block in p.get('blocks', []))
                     if p.get('unread_regions'):
-                        lines.append('未读范围 ' + json.dumps(p['unread_regions'], ensure_ascii=False))
+                        lines.append(Analysis.UNREAD_REGIONS + json.dumps(p['unread_regions'], ensure_ascii=False))
                 if lines:
                     data['reports'].append(dict(document_id=sha, run_id=rid, text='\n'.join(lines), scope='整读转录'))
                 return
@@ -227,9 +228,9 @@ def _report(data, paths, key, snap):
             raise ValueError('识别任务与档案原件不匹配')
         if not any(r['run_id'] == rid for r in data['reports']):
             text = report.read_text('utf-8-sig')
-            for name, label in [('unassigned_objects', '未归属对象'), ('unassigned_facts', '未归属摘录')]:
+            for name, label in Analysis.UNASSIGNED.items():
                 if run.get(name):
-                    text += '\n' + label + '（需核实归属）' + json.dumps(run[name], ensure_ascii=False)
+                    text += '\n' + label + Analysis.CHECK_OWNERSHIP + json.dumps(run[name], ensure_ascii=False)
             data['reports'].append(dict(document_id=sha, run_id=rid, text=text, scope='全任务识别报告，可能包含其他工点'))
     except (KeyError, OSError, ValueError, TypeError):
-        data['issues'].append(f"{snap['name']}：关联识别报告不可用或原件不匹配，仍可查归档记录。")
+        data['issues'].append(Analysis.REPORT_UNAVAILABLE.format(name=snap['name']))

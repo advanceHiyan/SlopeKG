@@ -204,11 +204,26 @@
     }
     const rows = [];
     const identity = view.identity_values || {};
+    function emptyLabel(spec) {
+      // 仅凭整坡明确的前提判断适用性，不把缺记录、局部或不同工况的值外推到全坡。
+      const noDetails = spec.repeat_path && !groups.has(spec.repeat_path);
+      if (!spec.repeat_path || noDetails) {
+        for (const condition of spec.conditions || []) {
+          const parents=single.get(condition.field) || [];
+          if (parents.length!==1) continue;
+          const [parent]=parents, scope=parent.fact_scope || {};
+          if (parent.subject_id || parent.item_key || scope.scope_kind!=='whole' ||
+              scope.scenario?.status==='known' || scope.calculation_unit || scope.observation_time?.start) continue;
+          if (present(parent.normalized_value) && !condition.in.includes(parent.normalized_value)) return '当前不适用';
+        }
+      }
+      return noDetails?'暂无明细':'未填';
+    }
     function add(spec,{key='',seed,subjectId,values=single}={}) {
       const readOnly = spec.identity || Object.hasOwn(identity,spec.code);
       const records = values.get(spec.code) || [];
       const value = identity[spec.code];
-      if (readOnly || !records.length) rows.push({spec,key,seed,subjectId,readOnly,value,filled:present(value)});
+      if (readOnly || !records.length) rows.push({spec,key,seed,subjectId,readOnly,value,filled:present(value),empty:emptyLabel(spec)});
       else records.forEach((record,i)=>rows.push({spec,key:record.item_key,record,filled:true,last:i===records.length-1}));
     }
     for (const spec of fields) {
@@ -485,7 +500,7 @@
       let matched=0,shown=0;
       const onlyDesign=rows.some(r=>r.filled && r.spec.code==='design_note') &&
         !rows.some(r=>r.filled && r.spec.code==='slope_height_m');
-      const filters = {filled:'已有',all:'全部字段',blank:'空白'};
+      const filters = {filled:'已有值',all:'全部字段',blank:'空白'};
       select('[data-attribute-filters]').innerHTML=Object.entries(filters).map(([key,title])=>
         `<button type="button" data-view-mode="${key}" aria-pressed="${mode===key}">${title}</button>`).join('');
       const sections=new Map();
@@ -502,7 +517,7 @@
         const name=esc(label(spec));
         const rendered = record ? currentHTML(record,view) :
           `<div class="attribute-current">${position?`<small>${esc(position)}</small>`:''}
-          <span class="${filled?'attribute-value':'attribute-empty'}">${filled?esc(asText(value)):'未填'}</span></div>`;
+          <span class="${filled?'attribute-value':'attribute-empty'}">${filled?esc(asText(value)):item.empty}</span></div>`;
         const action = record?.source?.verification==='uploaded_image' ? '<a class="attr-action" href="#slopePhotos" data-open-photos>查看图片</a>' : readOnly ? '<a class="attr-action" href="#identity">身份信息</a>' :
           `<button type="button" class="attr-action" data-entry="${i}" ${record ? `data-edit-record="${esc(record.record_id)}"` : `data-fill-field="${esc(spec.code)}"`}>${record?'修改':'填写'}</button>`+
           (last ? `<button type="button" class="attr-action" data-add-row="${i}" title="另填其他部位、对象或工况">另填一项</button>`:'');
@@ -512,7 +527,7 @@
               <div class="attribute-help" id="fieldHelp${i}" role="region" aria-label="${name}的说明" popover="manual" hidden></div>
               ${owner?`<small class="attribute-object">${esc(owner)}</small>`:''}
               ${onlyDesign && spec.code==='slope_height_m'?'<small>未见现状坡高。设计资料另列，不能替代实况。</small>':''}
-              ${!filled && spec.condition_label?`<small>${esc(spec.condition_label)}</small>`:''}
+              ${!filled && spec.condition_label?`<small>适用条件　${esc(spec.condition_label)}</small>`:''}
             </div>
             ${rendered}
             <div class="attribute-controls">${action}</div>
@@ -658,7 +673,7 @@
       const draft=select('[data-attribute-form]');
       if (draft && submitted===draft) {
         closeEditor();
-        if (mode==='blank') message+='可切换到“已有”查看。';
+        if (mode==='blank') message+='可切换到“已有值”查看。';
       } else if (draft) {
         const previous=editing.record;
         const changed=previous && !view.adopted_records.some(r=>r.record_id===previous.record_id && r.revision===previous.revision);

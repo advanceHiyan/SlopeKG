@@ -116,18 +116,12 @@ def body_material_claims(text: str) -> list[dict[str, Any]]:
     return output
 
 
-def build_processing_audit(parsed: dict[str, Any], extracted: dict[str, Any], graph: dict[str, Any]) -> dict[str, Any]:
+def build_processing_audit(parsed: dict[str, Any], extracted: dict[str, Any]) -> dict[str, Any]:
     """Locate candidate losses, without treating candidate counts as recall.
 
     Coverage is limited to retained section samples and engineering table
     sidecars. It cannot detect facts absent from PDF parsing/OCR or samples.
     """
-    nodes = {n["id"]: n for n in graph["nodes"]}
-    children: dict[str, list[dict[str, Any]]] = {}
-    for edge in graph["edges"]:
-        if edge["target"] in nodes:
-            children.setdefault(edge["source"], []).append(nodes[edge["target"]])
-    from ..core.identity import stable_id
     rows = []
     for heading in extracted.get("section_catalog", []):
         if not heading.get("stations"):
@@ -143,9 +137,6 @@ def build_processing_audit(parsed: dict[str, Any], extracted: dict[str, Any], gr
             rows.append(dict(kind="root_source_coverage", disposition="no_retained_section_source",
                              route_code=slope.get("route_code"), station=slope["station"],
                              document_id=slope.get("document_id"), page=slope.get("page")))
-        target = nodes.get(stable_id("slope", f"{slope.get('route_code')}:{slope['station']}"))
-        planes = [n["props"] for n in children.get(target["id"], []) if n["type"] == "StructuralPlane"] if target else []
-        known = {(plane_role(str(p.get("name", ""))), p.get("dip_direction"), p.get("dip_angle")) for p in planes}
         basic = {(plane_role(str(p.get("name", ""))), p.get("dip_direction"), p.get("dip_angle")) for p in slope.get("structural_planes", [])}
         for sample in slope.get("section_text_samples", []):
             if sample.get("station_context") not in (None, slope["station"]):
@@ -154,8 +145,7 @@ def build_processing_audit(parsed: dict[str, Any], extracted: dict[str, Any], gr
             for item in [*orientation_candidates(text), *material_mentions(text)]:
                 if item["kind"] == "orientation":
                     key = (item["role"], item["dip_direction"], item["dip_angle"])
-                    disposition = ("needs_object_review" if not item["role"] else "represented" if key in known
-                                   else "lost_after_extraction" if key in basic else "not_extracted")
+                    disposition = ("needs_object_review" if not item["role"] else "extracted" if key in basic else "not_extracted")
                     if item['station_hint'] and item['station_hint'] != slope['station']:
                         disposition = 'needs_station_review'
                 else:

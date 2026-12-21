@@ -4,11 +4,14 @@ from copy import deepcopy
 import json
 import sqlite3
 import unittest
+from unittest.mock import patch
 
 import fitz
 
+from slopekg.assessment.analysis_references import Materials
 from slopekg.assessment.analysis_sources import SourceBook
 from slopekg.assessment.analysis_stability import compare
+from slopekg.models.prompts import Analysis
 from slopekg.library import slope_attributes as attrs, slope_library as lib
 from tests import test_slope_form as forms, test_dossier_storage as storage
 from tests.support import bind_fixture
@@ -167,6 +170,19 @@ class AgentSourceTests(unittest.TestCase):
     run_data = storage.DossierStorageTests.run_data
     save = storage.DossierStorageTests.save
     bind_request = storage.DossierStorageTests.bind_request
+
+    def test_unassigned_report_guidance_reaches_analysis_handout(self):
+        stored = self.save(self.current)
+        sid = bind_fixture(self.paths, self.bind_request(stored))['slope']['id']
+        run = self.paths.output_dir / 'agent-recognition/runs/agent-current/run.json'
+        self.current['unassigned_facts'] = [{'quote': '原文 {name}'}]
+        run.write_text(json.dumps(self.current), encoding='utf8')
+        with patch.object(Analysis, 'CHECK_OWNERSHIP', '核实归属测试'), \
+                patch('slopekg.assessment.analysis_references.rule_files', return_value=[]):
+            handout = Materials(self.paths, SourceBook(self.paths, sid)).handout()
+        self.assertIn(Analysis.UNASSIGNED['unassigned_facts'] + '核实归属测试', handout)
+        self.assertEqual(handout.count('核实归属测试'), 1)
+        self.assertIn('原文 {name}', handout)
 
     def test_agent_report_is_bound_to_recognition_delivery(self):
         stored = self.save(self.current)

@@ -44,7 +44,7 @@ def probe(port, *, fetch=None):
             status = fetch('/api/status')
         except (urllib.error.URLError, OSError, ValueError):
             return result
-        if not isinstance(status, dict) or 'graph_available' not in status or not isinstance(status.get('runtime'), dict):
+        if not isinstance(status, dict) or not isinstance(status.get('runtime'), dict):
             return {**result, 'state': 'unknown', 'reason': '该端口不是可识别的SlopeKG服务'}
         result.update(pid=status['runtime'].get('pid'), loaded_revision=status['runtime'].get('code_revision'))
     # A stale service is only replaceable when its work is idle. Missing newer

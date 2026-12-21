@@ -1,7 +1,7 @@
 """Read-only, paged debug views over explicit recognition stores.
 
 No model client, OCR inference, arbitrary file paths or evaluation-tree browsing.
-Only the current production run and named, already open examples are supported.
+Retired tasks are readable only by exact stored identity, never as a live route.
 """
 from __future__ import annotations
 
@@ -17,19 +17,13 @@ DENIED_HASHES = {
     'c325fc949c6ed19e380321693b8f2d7f109948a893fbfef6f3f7ae869cb227d4',
     'b10a9b843c1c02975009a7c48404fc60b073bc4985cb359896d9f3933c8ba9c7',
 }
-OPEN_RUNS = {
-    'open-g359': ('开放施工图 · v3.8缓存回归', 'outputs/20261101_知联目录容量修复/after/G359/knowledge/run.json'),
-    'open-report': ('开放勘察报告 · 历史实发', 'outputs/20261031_固定回归与隐藏盲验/baseline/pdf_48c5da9cf568db6a/knowledge/run.json'),
-    'open-paper': ('开放论文 · 历史实发', 'outputs/20261031_固定回归与隐藏盲验/baseline/pdf_01015fc12c9f8a74/knowledge/run.json'),
-    'open-guide': ('开放指南 · 历史实发', 'outputs/20261031_固定回归与隐藏盲验/baseline/pdf_113cb4d072120fd7/knowledge_environment_recovery/run.json'),
-}
 DOCUMENT_OPEN_RUNS = {
     'open-document-survey': ('开放勘察报告 · 整读 v0.2 · 物理页22–27 · 缓存回放',
         'outputs/20261103_整读流程精简/run_final_ui/run.json'),
 }
 
 STAGES = {
-    'agent': [('input', '输入与参数', '第五路自主 Agent 的冻结输入。'),
+    'agent': [('input', '输入与参数', '智能识别任务的冻结输入。'),
         ('pages', '逐页覆盖', '所选原页及覆盖。'), ('units', '原生辅助文字', '原生文字不是独立验真。'),
         ('facts', '识别候选', '完整 Agent 原始提交。')],
     'document': [
@@ -44,25 +38,6 @@ STAGES = {
         ('calls', '大模型完整输入输出', '完整提示词、图像、请求参数、供应商响应、解析和校验对象。'),
         ('facts', '最终候选与追查', '选择一条候选，贯通原页、解析、恢复、分区、提取、复核和最终结果。'),
         ('errors', '失败与未完成项', '执行错误、容量阻塞及仍待修复项，不能用流程跑完代替质量通过。')],
-    'knowledge': [('input', '输入与参数', '查看本次文件、代码版本、设置和处理范围。'),
-        ('pages', '逐页覆盖', '区分原生文字、扫描图、未读图形和待OCR页面。'),
-        ('ocr', 'OCR识别原文', 'OCR就是从图片读文字；保留识别内容、坐标和置信度。'),
-        ('units', '原文与表格', '查看实际进入知联的文字、表格行、表头和来源标识。'),
-        ('chunks', '分块与归属', '查看每块包含哪些原文，以及关联给了哪些对象。'),
-        ('entities', '对象目录', '查看发现的对象、别名、提及位置及参考概念。'),
-        ('discovery', '发现与关联', '查看对象发现、分块归属的执行记录及失败。'),
-        ('synthesis', '知识重组', '查看每个对象拿到的证据、重组任务和未完成项。'),
-        ('calls', '大模型输入输出', '逐次查看完整提示词、实际请求参数、响应原文和解析结果。'),
-        ('gates', '校验与拒绝', '查看证据、对象归属、单位等检查及保留待审的原因。'),
-        ('facts', '最终候选', '查看完整事实和关系；自动通过不代表人工确认。'),
-        ('errors', '错误与缺口', '集中查看失败、未覆盖页和容量阻塞。')],
-    'visual': [('input', '输入与参数', '查看模型、图像设置和处理范围。'),
-        ('pages', '逐页与版面', '查看页面卡片、区域、几何锚点与覆盖。'),
-        ('ocr', '已有OCR证据', '查看基础解析中已有的OCR；视读直接读取图片。'),
-        ('regions', '区域读取与复核', '查看区域中间状态、重读和审核。'),
-        ('calls', '大模型输入输出', '逐次查看完整文字与图像请求、原始响应和解析结果。'),
-        ('gates', '校验与拒绝', '查看事实的校验状态及原因。'),
-        ('facts', '最终候选', '查看完整事实记录。'), ('errors', '错误与缺口', '集中查看失败和未读区域。')],
     'basic': [('input', '输入与参数', '查看基础解析状态及文件。'),
         ('pages', '逐页清单', '查看页面类型、文字量和图像数量。'),
         ('ocr', 'OCR识别原文', '查看OCR任务与全部识别文字，包括失败和待处理任务。'),
@@ -71,6 +46,19 @@ STAGES = {
         ('facts', '字段提取候选', '查看基础解析产生的字段断言。'),
         ('errors', '错误与缺口', '查看OCR失败、空页与待处理记录。')],
 }
+
+
+# Historical identifiers are for reading previously published evidence only.
+# They are deliberately absent from STAGES, the set of active routes.
+ARCHIVED_ROUTES = frozenset({'knowledge', 'visual'})
+ARCHIVE_STAGES = [
+    ('facts', '历史候选与引文', '展示当时保存的候选与关系。'),
+    ('pages', '历史页面', '查看原页、区域和当时保存的覆盖信息。'),
+    ('units', '文字与表格', '查看归档记录中的原文单元。'),
+    ('ocr', '识字证据', '仅查阅已有识字记录。'),
+    ('calls', '历史调用', '缺失的模型输入输出不重新生成。'),
+    ('input', '归档信息', '只读已保存的参数和资料信息。'),
+]
 
 
 def _safe_location(path, root):
@@ -90,23 +78,27 @@ def _read(path, root, default=None):
     return read_json(path, {} if default is None else default)
 
 
-def _jsonl(paths, name):
+def _jsonl(paths, name, *, directory=None):
     from .debug_history import checked_artifact
-    path = _safe_location(paths.parsed_dir / (name + '.jsonl'), paths.root)
+    path = _safe_location((directory or paths.parsed_dir) / (name + '.jsonl'), paths.root)
     checked_artifact(path)
     return read_jsonl(path)
 
 
 def _store(paths, route, run_id):
-    if route not in STAGES:
+    if route not in STAGES and route not in ARCHIVED_ROUTES:
         raise ValueError('无效识别路线')
-    if not isinstance(run_id, str):
+    if not isinstance(run_id, str) or not run_id:
         raise ValueError('无效识别记录')
+    if route in ARCHIVED_ROUTES and (run_id == 'live' or run_id.startswith('open-')):
+        raise ValueError('此识别路线已退役，请从历史记录选择具体任务查看证据')
     if run_id.startswith('history-'):
         from .debug_history import history_store
         return history_store(paths, route, run_id)
     if route == 'agent':
         from ..DSHscan.service import recognition_store
+        if run_id == 'live' and not (paths.output_dir / 'agent-recognition/run.json').is_file():
+            return {}, paths.output_dir / 'agent-recognition'
         return recognition_store(paths, run_id)
     if run_id != 'live':
         from ..library.deletion import _task_rows
@@ -118,7 +110,7 @@ def _store(paths, route, run_id):
             file = Path(saved['files'][0])
             folder = file.parent.parent if file.parent.name == 'history' else file.parent
             return saved['run'], folder
-        choices = OPEN_RUNS if route == 'knowledge' else DOCUMENT_OPEN_RUNS if route == 'document' else {}
+        choices = DOCUMENT_OPEN_RUNS if route == 'document' else {}
         if run_id not in choices:
             raise ValueError('无效开放记录')
         run_path = paths.root / choices[run_id][1]
@@ -126,7 +118,7 @@ def _store(paths, route, run_id):
     if route == 'basic':
         state = _read(paths.basic_state_json, paths.root)
         return {**state, 'documents': _jsonl(paths, 'documents')}, paths.output_dir
-    folder = paths.output_dir / {'knowledge': 'knowledge-recognition', 'document': 'document-recognition'}.get(route, 'recognition')
+    folder = paths.output_dir / 'document-recognition'
     return _read(folder / 'run.json', paths.root), folder
 
 
@@ -165,28 +157,41 @@ def _clean(value):
     return value
 
 
-def debug_catalog(paths, route='knowledge', run_id='live'):
+def _source_page_count(doc):
+    # Selected-page runs still refer to the physical pages of the original PDF.
+    count = doc.get('source_page_count') or (doc.get('selection') or {}).get('source_pages') or doc.get('pages', 0)
+    return len(count) if isinstance(count, list) else count
+
+
+def debug_catalog(paths, route='document', run_id='live'):
     run, _ = _store(paths, route, run_id)
     from .debug_history import list_records
-    history = list_records(paths, limit=100)['records']
-    if run_id.startswith('history-') and not any('history-' + r['id'] == run_id for r in history):
-        from .debug_history import get_record
-        history.insert(0, get_record(paths, run_id.removeprefix('history-')))
-    choices = OPEN_RUNS if route == 'knowledge' else DOCUMENT_OPEN_RUNS if route == 'document' else {}
+    if route in ARCHIVED_ROUTES:
+        runs = [{'id': run_id, 'label': '历史任务 · ' + run_id}]
+        stages = ARCHIVE_STAGES
+    else:
+        history = list_records(paths, route=route, limit=100)['records']
+        if run_id.startswith('history-') and not any('history-' + r['id'] == run_id for r in history):
+            from .debug_history import get_record
+            history.insert(0, get_record(paths, run_id.removeprefix('history-')))
+        runs = [{'id': 'live', 'label': '当前生产记录'}]
+        if route == 'document':
+            runs.extend({'id': k, 'label': v[0]} for k, v in DOCUMENT_OPEN_RUNS.items()
+                        if (paths.root / v[1]).is_file())
+        runs.extend({'id': 'history-' + r['id'], 'label': '历史 · ' + r['label']}
+                    for r in history if r.get('snapshot_ready'))
+        if not any(r['id'] == run_id for r in runs):
+            runs.append({'id': run_id, 'label': '已保存任务 · ' + run_id})
+        stages = STAGES[route]
     return {'route': route, 'run_id': run_id, 'schema_version': run.get('schema_version'),
-        'summary': run.get('summary', {}),
-        'runs': [{'id': 'live', 'label': '当前生产记录'}] + ([{'id': k, 'label': v[0]}
-            for k, v in choices.items() if (paths.root / v[1]).is_file()])
-            + [{'id': 'history-' + r['id'], 'label': '历史 · ' + r['label']}
-               for r in history if r['route'] == route and r.get('snapshot_ready')],
+        'summary': run.get('summary', {}), 'runs': runs,
         'documents': [{'id': d['id'], 'name': Path(d.get('original_source_path', d['path'])).name,
             'status': d.get('status'), 'selection': d.get('selection'), 'workflow_complete': d.get('workflow_complete'),
-            'pages': d.get('source_page_count', d.get('pages', 0))
-                if not isinstance(d.get('pages'), list) else d.get('source_page_count', len(d['pages']))}
+            'pages': _source_page_count(d)}
             for d in _documents(paths, run, run_id)],
         'status': run.get('processing_status', run.get('status', 'not_generated')),
         'implementation_status': version_status(run.get('producer')),
-        'stages': [{'id': k, 'label': label, 'help': help_text} for k, label, help_text in STAGES[route]],
+        'stages': [{'id': k, 'label': label, 'help': help_text} for k, label, help_text in stages],
         'note': '仅展示已保存证据；缺失记录不能重建为历史实发。调试页读取不调用模型。'}
 
 
@@ -195,7 +200,7 @@ def _basic_rows(paths, name, doc):
 
 
 def _ocr_rows(paths, folder, doc):
-    """Keep raw OCR, including duplicate text excluded from knowledge units."""
+    """Preserve archived OCR evidence. Never run OCR or infer missing rows."""
     digest = doc.get('source_sha256')
     local = _read(folder / 'source-cache' / (str(digest) + '.json'), paths.root)
     rows = [{'record_type': 'raw_ocr_result', **r} for r in local.get('rows', [])
@@ -245,8 +250,9 @@ def _call_refs(paths, run, folder, doc):
 def _page_numbers(value):
     pages = set()
     if isinstance(value, dict):
-        if type(value.get('page')) is int:
-            pages.add(value['page'])
+        for key in ('page', 'physical_page'):
+            if type(value.get(key)) is int:
+                pages.add(value[key])
         if isinstance(value.get('pages'), list):
             pages.update(n for n in value['pages'] if type(n) is int)
         for key, child in value.items():
@@ -272,14 +278,14 @@ def _records(paths, run, folder, doc, route, stage):
     if stage == 'input':
         return [{'id': 'run', **{k: v for k, v in run.items() if k not in {'documents', 'receipts'}},
                  'document': {k: v for k, v in doc.items() if k not in {
-                     'units', 'chunks', 'entities', 'references', 'facts', 'relations', 'pages'}},
+                     'units', 'facts', 'relations', 'pages'}},
                  'source_path': doc.get('path')}]
     if stage == 'calls':
         return _call_refs(paths, run, folder, doc)
     if route == 'basic':
         if stage == 'facts':
-            name = 'property_assertions.jsonl' if run.get('debug_archive_id') else 'property_assertions.basic.jsonl'
-            return [r for r in read_jsonl(_safe_location(paths.extracted_dir / name, paths.root))
+            name = 'property_assertions' if run.get('debug_archive_id') else 'property_assertions.basic'
+            return [r for r in _jsonl(paths, name, directory=paths.extracted_dir)
                     if r.get('document_id') == doc['id'] or
                     (not r.get('document_id') and r.get('source_document_id')
                      and r['source_document_id']==doc.get('source_document_id'))]
@@ -289,44 +295,19 @@ def _records(paths, run, folder, doc, route, stage):
             return [*({'record_type': 'ocr_result', **r} for r in _basic_rows(paths, 'ocr_results', doc)),
                     *({'record_type': 'ocr_task', **r} for r in _basic_rows(paths, 'ocr_tasks', doc))]
         return _basic_rows(paths, {'units': 'text_blocks'}.get(stage, stage), doc)
-    if stage == 'pages':
-        return doc.get('pages', [])
-    if stage == 'ocr':
-        if route == 'knowledge':
-            return [*_ocr_rows(paths, folder, doc),
-                    *({'record_type': 'ocr_unit', **r} for r in doc.get('units', []) if r.get('source') == 'ocr'),
-                    *({'record_type': 'ocr_task', **r} for r in doc.get('ocr_receipts', [])),
-                    *({'record_type': 'page_ocr_state', **r} for r in doc.get('pages', [])
-                      if r.get('ocr_pending') or r.get('ocr_regions_processed'))]
-        return _basic_rows(paths, 'ocr_results', doc)
-    if stage == 'units':
-        return doc.get('units', [])
-    if stage == 'chunks':
-        units = {r['id']: r for r in doc.get('units', [])}
-        return [{**r, 'source_units': [units[k] for k in r.get('unit_ids', []) if k in units]}
-                for r in doc.get('chunks', [])]
-    if stage == 'entities':
-        return [*doc.get('entities', []), *({'record_type': 'reference', **r} for r in doc.get('references', []))]
-    if stage in {'discovery', 'synthesis'}:
-        names = ['discovery_batches', 'attribution_batches'] if stage == 'discovery' else ['synthesis_jobs', 'review_jobs', 'recovery_jobs']
-        return [{'record_type': name, **r} for name in names for r in doc.get(name, [])]
-    if stage == 'regions':
-        return [{'page': p['page'], **r} for p in doc.get('pages', []) for r in p.get('regions', [])]
-    if stage in {'gates', 'facts'}:
+    # Archived documents use the same read-only evidence projection.
+    if stage == 'facts':
         return [*doc.get('facts', []), *({'record_type': 'relation', **r} for r in doc.get('relations', []))]
-    if stage == 'errors':
-        rows = [{'record_type': 'document_error', 'error': error} for error in doc.get('errors', [])]
-        rows += [{'record_type': 'page_gap', **p} for p in doc.get('pages', []) if p.get('errors') or p.get('graphics_unread') or p.get('ocr_pending') or p.get('unread_regions') or p.get('status') == 'failed']
-        for key in ['capacity_failure', 'coverage', 'source_inventory']:
-            if doc.get(key):
-                rows.append({'record_type': key, **doc[key]})
-        rows += [r for r in _call_refs(paths, run, folder, doc) if r.get('status') in {'failed', 'started', 'running'}]
-        return rows
-    return []
+    if stage == 'ocr':
+        return [*_ocr_rows(paths, folder, doc),
+                *({'record_type': 'ocr_unit', **r} for r in doc.get('units', []) if r.get('source') == 'ocr'),
+                *({'record_type': 'ocr_task', **r} for r in doc.get('ocr_receipts', []))]
+    return doc.get(stage, [])
 
 
-def debug_records(paths, *, route='knowledge', run_id='live', document='', stage='input', page=0, q='', offset=0, limit=25, failures=False):
-    if (stage not in {s[0] for s in STAGES.get(route, [])} or type(page) is not int or page < 0
+def debug_records(paths, *, route='document', run_id='live', document='', stage='input', page=0, q='', offset=0, limit=25, failures=False):
+    stages = ARCHIVE_STAGES if route in ARCHIVED_ROUTES else STAGES.get(route, [])
+    if (stage not in {s[0] for s in stages} or type(page) is not int or page < 0
             or offset < 0 or not 1 <= limit <= 100 or len(q) > 300):
         raise ValueError('无效调试筛选参数')
     run, folder, doc = _document(paths, route, run_id, document)
@@ -341,12 +322,11 @@ def debug_records(paths, *, route='knowledge', run_id='live', document='', stage
                       if stage == 'calls' else None)
     # Show raw coordinates unchanged; add a separate display-only normalized
     # box for Basic OCR/native rows where page geometry is available.
-    if stage in {'ocr', 'units', 'tables'}:
-        from ..knowledge_scan.knowledge_document import normalized_box
+    if route == 'basic' and stage in {'ocr', 'units', 'tables'}:
+        from ..recognition.page_evidence import normalized_box
         pages = {p.get('page'): p for p in (doc.get('pages', []) if isinstance(doc.get('pages'), list)
                                           else _basic_rows(paths, 'pages', doc))}
-        if route == 'basic':
-            rows = [{**r, 'debug_bbox': normalized_box(r, pages.get(r.get('page'), {}))} for r in rows]
+        rows = [{**r, 'debug_bbox': normalized_box(r, pages.get(r.get('page'), {}))} for r in rows]
     if page:
         # Rows without a page are document-wide; preserve them explicitly.
         rows = [r for r in rows if not _page_numbers(r) or page in _page_numbers(r)]
@@ -356,11 +336,11 @@ def debug_records(paths, *, route='knowledge', run_id='live', document='', stage
         rows = [r for r in rows if r.get('status') in {'failed', 'pending', 'rejected', 'started', 'running'}
                 or r.get('error') or r.get('errors') or r.get('quality_issues') or r.get('ocr_pending') or r.get('graphics_unread')]
     return _clean({'route': route, 'run_id': run_id, 'document': document, 'stage': stage,
-        'source_sha256': doc.get('source_sha256'), 'source_page_count': doc.get('source_page_count', doc.get('pages')),
+        'source_sha256': doc.get('source_sha256'), 'source_page_count': _source_page_count(doc),
         'implementation_status': version_status(run.get('producer')),
         'snapshot': snapshot, 'trace_coverage': trace_coverage, 'offset': offset, 'limit': limit, 'count': len(rows), 'rows': rows[offset:offset + limit],
         'note': '完整字段按记录分页；正文不截断。无页码记录属于整份资料。空列表表示当前未保存该类记录。'
-                + (' 原始OCR缓存可能包含后来补识别的结果；本次实际入链文字以ocr_unit为准。' if stage == 'ocr' and route == 'knowledge' else '')})
+                + (' 原始OCR缓存可能包含后来补识别的结果；本次实际入链文字以ocr_unit为准。' if stage == 'ocr' and route in ARCHIVED_ROUTES else '')})
 
 
 def debug_call(paths, *, route, run_id, document, key):
@@ -421,9 +401,15 @@ def debug_image(paths, *, route, run_id, document, key, index):
 
 
 def debug_source(paths, *, route, run_id, document):
-    _, _, doc = _document(paths, route, run_id, document)
-    from ..library.source_catalog import resolve
-    source = resolve(paths.root, doc, must_exist=False)
+    _, folder, doc = _document(paths, route, run_id, document)
+    if run_id.startswith('history-'):
+        # A sealed snapshot has its own PDF. Original aliases may now be gone or point elsewhere.
+        source = folder / 'source.pdf'
+        if source.resolve() != source:
+            raise ValueError('历史原件路径越界')
+    else:
+        from ..library.source_catalog import resolve
+        source = resolve(paths.root, doc, must_exist=False)
     from .debug_history import checked_artifact
     checked_artifact(source)
     expected = doc.get('source_sha256')
@@ -443,10 +429,12 @@ def get_debug_route(handler, parsed, paths):
         return True
     from http import HTTPStatus
     from urllib.parse import parse_qs
-    query = parse_qs(parsed.query)
+    query = parse_qs(parsed.query, keep_blank_values=True)
     value = lambda name, default='': query.get(name, [default])[0]
-    common = {'route': value('route', 'knowledge'), 'run_id': value('run', 'live'), 'document': value('document')}
+    common = {'route': value('route', 'document'), 'run_id': value('run', 'live'), 'document': value('document')}
     try:
+        if any(len(query.get(k, [])) > 1 for k in ('route', 'run', 'document')):
+            raise ValueError('请指定唯一的识别路线、任务和资料')
         if parsed.path == '/api/recognition-debug/catalog':
             result = debug_catalog(paths, common['route'], common['run_id'])
         elif parsed.path == '/api/recognition-debug/call':

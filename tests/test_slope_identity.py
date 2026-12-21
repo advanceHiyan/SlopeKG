@@ -122,16 +122,6 @@ class SlopeIdentityTests(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=2) as pool:results=list(pool.map(confirm,range(2)))
         self.assertEqual(results.count('stale'),1);self.assertEqual(len(lib.catalog(self.paths)['slopes']),1)
 
-    def test_materialized_graph_never_registers_a_dossier(self):
-        dump(self.paths.graph_json, {'nodes': [{'id': 'ghost', 'type': 'Slope', 'label': '图谱测试边坡',
-                                               'props': {'slope_length_m': 102}}]})
-        self.assertEqual(lib.catalog(self.paths)['slopes'], [])
-        with self.assertRaises(KeyError):
-            lib.detail(self.paths, slope_id='ghost')
-        with self.assertRaises(KeyError):
-            identity.update(self.paths, {'slope_id': 'ghost', 'revision': 0, 'attributes': {},
-                'actor': 'reviewer', 'reason': 'no graph import', 'confirmed': True})
-        self.assertFalse(lib.catalog(self.paths)['slopes'])
 
     def test_validation_rejects_partial_key_and_nonfinite_station(self):
         for attrs in ({'external_id':'A01'},{'start_station_m':float('nan'),'end_station_m':20},

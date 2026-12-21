@@ -2,6 +2,8 @@
 from datetime import date
 import re
 
+from ..models.prompts import FormFeedback
+
 
 SCENARIOS = {"natural", "normal", "rainfall", "saturated", "storm", "seismic", "unknown", "other", "not_applicable"}
 STAGES = {"current", "design", "as_built", "historical", "unknown"}
@@ -68,11 +70,11 @@ def normalize_fact_scope(value=None, *, object_id=None):
     raw = _string(scenario.get("raw", ""), "工况原文")
     code = _string(scenario.get("code", ""), "工况编码")
     if status == "known" and not raw:
-        raise ValueError("已知工况须保留原文")
+        raise ValueError(FormFeedback.KNOWN_SCENARIO)
     if status == "unknown" and code:
-        raise ValueError("未知工况不能填写推测编码")
+        raise ValueError(FormFeedback.UNKNOWN_SCENARIO)
     if status == "not_applicable" and (raw or code):
-        raise ValueError("工况不适用时不能填写工况原文或编码")
+        raise ValueError(FormFeedback.NOT_APPLICABLE)
     result = {
         "subject": {"canonical_object_id": identifier,
                     "part_raw": _string(subject.get("part_raw", ""), "部位原文")},
@@ -86,17 +88,17 @@ def normalize_fact_scope(value=None, *, object_id=None):
     if "calculation_unit" in value:
         unit = _string(value["calculation_unit"], "计算单元")
         if len(unit) > 200 or "\n" in unit or "\r" in unit:
-            raise ValueError("计算单元须为原文中的简短剖面或计算范围")
+            raise ValueError(FormFeedback.CALCULATION_UNIT)
         if unit:
             result["calculation_unit"] = unit
     if "related_subjects" in value:
         members = value["related_subjects"]
         if not isinstance(members, list):
-            raise ValueError("组合成员必须是对象编号数组")
+            raise ValueError(FormFeedback.MEMBER_LIST)
         ids = [_string(s, "组合成员编号", required=True) for s in members]
         if ids:
             if len(ids) < 2 or len(set(ids)) != len(ids):
-                raise ValueError("组合须包含至少两个不同的对象，不能重复")
+                raise ValueError(FormFeedback.DISTINCT_MEMBERS)
             result["related_subjects"] = sorted(ids)
     if "measurement" in value:
         measurement = value["measurement"]

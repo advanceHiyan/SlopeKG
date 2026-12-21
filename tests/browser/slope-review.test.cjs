@@ -76,6 +76,7 @@ test('预览、确认、回执逐项对清未选、差异和未填原因，不�
   click('[data-row="1"]');
   assert.match($('#excluded').textContent,/未勾选 1 项 · 2 项差异不采用 · 2 项未填成/);
   click('#review');
+  assert.match($('#summary').textContent,/本次采用 1 项、跳过 3 项/);
   assert.match($('#summary').textContent,/北部剖面 · 组合：L1、L2/);
   const skipped=$('#omissions').textContent;
   assert.match(skipped,/未补依据 · 坡度/);
@@ -86,8 +87,20 @@ test('预览、确认、回执逐项对清未选、差异和未填原因，不�
   click('#review');$('#actor').value='测试';click('#save');await tick();
   assert.deepEqual(requests[1].groups,[{id:'g1',accept:['a']}]);
   assert.equal($('#receipt .skipped-items').textContent,skipped);
-  assert.match($('#receipt').textContent,/本次采用 1 项/);
+  assert.match($('#receipt').textContent,/本次采用 1 项、跳过 3 项/);
   assert.match($('#receipt a').href,/slope_id=s1#attributes/);
+});
+
+test('重开部分已采用的档案，只把尚可补充的行算入选择',async t=>{
+  const rows=[{id:'f',state:'attached',label:'岩性',value:'灰岩',old:'灰岩'},...group().rows.slice(0,3)];
+  const {$,click,requests}=await setup(t,{initial:snapshot([group('a',{rows})])});
+  assert.match($('.group-body > summary').textContent,/已采用 1 · 尚可补充 2 项/);
+  assert.match($('.group-head a').href,/slope_id=s1#attributes/);
+  click('#review');
+  assert.match($('#summary').textContent,/本次采用 2 项、跳过 0 项/);
+  $('#actor').value='测试';click('#save');await tick();
+  assert.deepEqual(requests[1].groups,[{id:'a',accept:['a','b']}]);
+  assert.match($('#receipt').textContent,/本次采用 2 项、跳过 0 项/);
 });
 
 test('再次打开已采用的档案无重复提交，仍可直达对应档案',async t=>{

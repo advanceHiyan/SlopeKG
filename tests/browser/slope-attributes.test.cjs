@@ -401,12 +401,21 @@ test('default view keeps zero, false and identity, and holes are detected per re
 test('the ordered project dictionary is visible on an empty and a populated dossier with field-specific help',async t=>{
   const dictionary=JSON.parse(readFileSync(path.join(__dirname,'../../config/slope-fields.json'),'utf8'));
   const fields=dictionary.sections.flatMap(section=>section.fields.map(f=>({...f,label_path:f.label_zh,section_label:section.label_zh})));
+  assert.equal(fields.length,140);
+  for(const code of ['slide_direction_deg','cracks.items.strike_deg','stability.residual_thrust_kn_m']){
+    assert.ok(fields.some(f=>f.code===code),code);
+  }
   for (const adopted_records of [[],[record({field_code:'slope_height_m',status:'adopted'})]]) {
     const ui=await setup(t,{adopted_records},{fields});
     assert.equal(ui.host.querySelector('[aria-pressed=true]').dataset.viewMode,adopted_records.length?'filled':'all');
+    assert.equal(ui.host.querySelector('[data-view-mode=filled]').textContent,'已有值');
+    ui.click('[data-view-mode=filled]');
+    assert.deepEqual([...ui.host.querySelectorAll('[data-field]')].map(r=>r.dataset.field),adopted_records.map(r=>r.field_code));
     ui.click('[data-view-mode=all]');
     const rows=[...ui.host.querySelectorAll('article[data-field]')];
     assert.deepEqual(rows.map(r=>r.dataset.field),fields.map(f=>f.code));
+    assert.equal(ui.host.querySelector('[data-field="cracks.items.strike_deg"] .attribute-empty').textContent,'暂无明细');
+    assert.equal(ui.host.querySelector('[data-field="slide_direction_deg"] .attribute-empty').textContent,'未填');
     for (const [i,row] of rows.entries()) {
       row.querySelector('[data-show-help]').click();
       const help=row.querySelector('.attribute-help');
@@ -415,6 +424,24 @@ test('the ordered project dictionary is visible on an empty and a populated doss
       assert.equal(new URL(help.querySelector('a').href).searchParams.get('field'),fields[i].code);
     }
     assert.deepEqual(ui.state.requests,[]);
+  }
+});
+
+test('明确的整坡前提可显示不适用，未填、局部否定和明细缺项不外推',async t=>{
+  const fields=[
+    {code:'has',label:'存在部件',data_type:'boolean'},
+    {code:'items.width',label:'宽度',repeat_path:'items',conditions:[{field:'has',in:[true]}],condition_label:'存在部件为是'}
+  ];
+  const parent=record({field_code:'has',raw_value:false,normalized_value:false,unit:'',fact_scope:{scope_kind:'whole'}});
+  for(const [adopted_records,expected] of [
+    [[], '暂无明细'], [[parent],'当前不适用'],
+    [[{...parent,fact_scope:{scope_kind:'local'}}],'暂无明细'],
+    [[{...parent,raw_value:true,normalized_value:true}],'暂无明细']
+  ]){
+    const ui=await setup(t,{adopted_records},{fields});
+    ui.click('[data-view-mode=all]');
+    assert.equal(ui.host.querySelector('[data-field="items.width"] .attribute-empty').textContent,expected);
+    assert.match(ui.host.textContent,/适用条件.*存在部件为是/);
   }
 });
 

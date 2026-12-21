@@ -9,16 +9,14 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from slopekg.graph.exporter import export_standalone_html
 from slopekg.pipeline import (
     DemoPipeline,
-    graph_matches_documents,
     mark_cached_ocr_tasks,
     source_file_matches_record,
 )
 from slopekg.core.storage import write_json, write_jsonl
 from slopekg.basic_scan.parsers import GEOMETRY_VERSION
-from tests.support import workspace_paths, sample_graph
+from tests.support import workspace_paths
 from scripts import run_pipeline
 
 
@@ -28,37 +26,9 @@ class ResultConsistencyTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.paths = workspace_paths(Path(directory.name))
 
-    def payload(self, file):
-        match = re.search(r'<script id="slopekg-data" type="application/json">([\s\S]*?)</script>', file.read_text(encoding="utf-8"))
-        return json.loads(match.group(1))
 
-    def test_removed_deep_export_is_rejected(self):
-        write_json(self.paths.graph_json, sample_graph())
-        with self.assertRaises(ValueError):
-            export_standalone_html(self.paths.output_dir / "deep.html", paths=self.paths, graph_mode="deep")
 
-    def test_basic_export_uses_basic_metadata_and_generated_values(self):
-        graph = sample_graph()
-        graph['nodes'][0]['props']['slope_height_m'] = 42
-        write_json(self.paths.basic_graph_json, graph)
-        write_json(self.paths.basic_state_json, {"parse_mode": "basic"})
-        write_json(self.paths.state_json, {"parse_mode": "deep"})
-        write_json(self.paths.output_dir / "evaluation.basic.json", {"mode": "basic"})
-        write_json(self.paths.evaluation_json, {"mode": "deep"})
-        file = self.paths.output_dir / "basic.html"
-        export_standalone_html(file, paths=self.paths, graph_mode="basic")
-        payload = self.payload(file)
-        self.assertEqual(payload["state"]["parse_mode"], "basic")
-        self.assertEqual(payload["evaluation"]["mode"], "basic")
-        self.assertEqual(payload["graph"]["nodes"][0]["props"]["slope_height_m"], 42)
-        self.assertTrue(payload["completeness"].get("reports"))
 
-    def test_same_size_and_mtime_do_not_hide_changed_source_hash(self):
-        graph = {"meta": {"pipeline": {"source_documents": [{
-            "file_name": "sample.pdf", "size_bytes": 20, "mtime_ns": 10, "sha256": "old",
-        }]}}}
-        documents = [{"file_name": "sample.pdf", "source_size_bytes": 20, "source_mtime_ns": 10, "source_sha256": "new"}]
-        self.assertFalse(graph_matches_documents(graph, documents))
 
     def test_unchanged_stat_with_wrong_hash_does_not_reuse_old_parse(self):
         file = self.paths.root / "sample.pdf"

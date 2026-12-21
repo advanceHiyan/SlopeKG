@@ -4,8 +4,6 @@ import unittest
 from slopekg.config import PATHS
 from slopekg.core.storage import read_json, read_jsonl
 from slopekg.basic_scan.extractors import extract_domain_candidates
-from slopekg.graph.graph_builder import build_automatic_graph
-from slopekg.graph.schema import build_completeness
 from scripts.evaluate_engineering_extraction import evaluate
 from scripts.evaluate_page_extraction import evaluate as evaluate_pages
 
@@ -62,27 +60,6 @@ class EngineeringCorpusTests(unittest.TestCase):
         report = evaluate(self.extracted["engineering_records"], gold["cases"])
         self.assertEqual(report["cases_passed"], report["cases_total"], report)
 
-    def test_provenance_and_conservative_graph_integration(self):
-        graph = build_automatic_graph(self.parsed, self.extracted, [])
-        self.assertEqual(sum(n["type"] == "Slope" for n in graph["nodes"]), len(self.extracted["registry"]))
-        supplemental = [r for r in self.extracted["registry"] if r.get("method") == "corroborated_numbered_section"]
-        self.assertTrue(supplemental)
-        self.assertTrue(all(r.get("supporting_evidence") and r.get("section_catalog_id") for r in supplemental))
-        self.assertTrue(any(n["type"] == "MaterialParameterSet" for n in graph["nodes"]))
-        records = [n for n in graph["nodes"] if n["type"] == "StabilityAnalysis" and n["props"].get("quality_issues")]
-        self.assertTrue(records)
-        recorded_issues = {item["id"]: item["quality_issues"] for item in self.extracted["engineering_records"]}
-        for node in records:
-            props = node["props"]
-            self.assertEqual(props["quality_issues"], recorded_issues[props["table_evidence_id"]])
-        self.assertTrue(all(r.get("source_file") and r.get("page") and r.get("bbox") for r in self.extracted["engineering_records"]))
-        document_parameters = [n for n in graph["nodes"] if n["type"] == "MaterialParameterSet"
-                               and n["props"].get("association_scope") == "document"]
-        self.assertEqual(len(document_parameters), 1)
-        owners = {e["source"] for e in graph["edges"] if e["target"] == document_parameters[0]["id"]
-                  and e["relation"] == "HAS_MATERIAL_PARAMETERS"}
-        self.assertTrue(owners)
-        self.assertLessEqual(owners, {n["id"] for n in graph["nodes"] if n["type"] == "Document"})
 
     def test_control_points_are_not_slope_endpoints(self):
         self.assertEqual(len(self.extracted["coordinates"]), 13)
@@ -90,41 +67,6 @@ class EngineeringCorpusTests(unittest.TestCase):
             self.assertTrue(row["control_points"])
             self.assertIsNone(row["start_coordinate"])
             self.assertIsNone(row["end_coordinate"])
-
-
-class GraphCorpusTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls) -> None:
-        parsed = {
-            "documents": read_jsonl(PATHS.parsed_dir / "documents.jsonl"),
-            "pages": read_jsonl(PATHS.parsed_dir / "pages.jsonl"),
-            "text_blocks": read_jsonl(PATHS.parsed_dir / "text_blocks.jsonl"),
-            "tables": read_jsonl(PATHS.parsed_dir / "tables.jsonl"),
-            "ocr_results": read_jsonl(PATHS.parsed_dir / "ocr_results.jsonl"),
-        }
-        extracted = extract_domain_candidates(parsed)
-        cls.graph = build_automatic_graph(parsed, extracted, [])
-
-    def test_graph_is_slope_centered(self) -> None:
-        counts = self.graph["meta"]["stats"]["node_type_counts"]
-        self.assertGreaterEqual(counts.get("Slope", 0), 62)
-        self.assertGreaterEqual(counts.get("RouteSegment", 0), 5)
-        self.assertNotIn("HazardPoint", counts)
-        self.assertFalse(self.graph["meta"]["automatic_extraction"]["manual_seed_used"])
-        self.assertEqual(self.graph["meta"]["generation_basis"], "parsed_documents_only_no_manual_seed")
-
-    def test_slope_relations_are_explicit(self) -> None:
-        relations = {edge["relation"] for edge in self.graph["edges"]}
-        self.assertIn("HAS_SLOPE", relations)
-        self.assertIn("CONTAINS_HAZARD_BODY", relations)
-        self.assertIn("HAS_PROTECTION_DESIGN", relations)
-        self.assertNotIn("HAS_ATTRIBUTE", relations)
-
-    def test_completeness_never_treats_missing_as_ready(self) -> None:
-        report = build_completeness(self.graph)
-        self.assertEqual(report["summary"]["slopes"], self.graph["meta"]["stats"]["node_type_counts"]["Slope"])
-        self.assertEqual(report["summary"]["ready"], 0)
-        self.assertTrue(all(row["blocking_count"] > 0 for row in report["reports"]))
 
 
 class PageCorpusTests(unittest.TestCase):

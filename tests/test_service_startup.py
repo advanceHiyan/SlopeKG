@@ -22,7 +22,7 @@ class ServiceStartupTests(unittest.TestCase):
         for p in self.patches:p.start();self.addCleanup(p.stop)
         self.responses = {
             '/api/health': {'app':'SlopeKG','root':str(self.root),'status':'ready','runtime':{'pid':1234,'code_revision':'current'}},
-            '/api/status': {'graph_available':True,'runtime':{'pid':1234,'code_revision':'old'}},
+            '/api/status': {'runtime':{'pid':1234,'code_revision':'old'}},
             '/api/recognition-debug/catalog': {'stages':[]}, '/api/recognition-debug/datasets': {'datasets':[]},
             '/api/recognition-debug/history': {'records':[]}, '/api/recognition-debug/history?limit=100': {'records':[]},
             '/api/pipeline/jobs/latest': {'status':'none'}, '/api/rules/jobs/latest': {'status':'none'},

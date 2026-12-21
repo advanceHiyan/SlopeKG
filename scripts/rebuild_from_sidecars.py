@@ -36,9 +36,9 @@ def main():
         parsed["ocr_results"] = ocr
         parsed["text_blocks"] = [*parsed["text_blocks"], *ocr]
         extracted = extract_domain_candidates(parsed)
-        graph, evaluation = pipeline.build_graph(parsed, parsed["ocr_tasks"], ocr, extracted,
+        evaluation = pipeline.publish_extraction(parsed, parsed["ocr_tasks"], ocr, extracted,
                                                  parse_mode="basic", activate=True)
-        published = pipeline.publish_state(parsed, parsed["ocr_tasks"], ocr, graph, extracted, evaluation,
+        published = pipeline.publish_state(parsed, parsed["ocr_tasks"], ocr, extracted, evaluation,
                                             parse_mode="basic", publication_stage="completed")
         print(json.dumps({"parse_mode": "basic", "api_calls": 0,
                           "extraction": extracted["stats"], "outputs": published["outputs"]}, ensure_ascii=False, indent=2))

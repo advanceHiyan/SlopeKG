@@ -12,6 +12,7 @@ import json
 import mimetypes
 import math
 import re
+import sqlite3
 import tempfile
 import threading
 from contextlib import contextmanager
@@ -29,7 +30,6 @@ from .amap import route as amap_route
 from .jobs import PipelineJobManager, PdfDirectoryWatcher, automatic_basic_options
 from .config import PATHS
 from .models.llm import DEFAULT_DEEPSEEK_MODEL
-from .graph.exporter import export_standalone_html
 from .library.manual import (
     delete_manual_rule,
     manual_schema,
@@ -55,13 +55,7 @@ from .monitoring.inspection_history import (
 from .monitoring.monitoring_baseline import baseline_payload, baseline_interfaces
 from .pipeline import DemoPipeline
 from .recognition.recognition_routes import normalize_recognizer
-from .recognition.recognition import (
-    visual_job_options,
-    profile_catalog,
-    recognition_documents,
-    recognition_payload,
-)
-from .knowledge_scan.knowledge_service import knowledge_job_options, knowledge_payload
+from .recognition.recognition import profile_catalog, recognition_documents
 from .document_scan.document_service import document_job_options, document_payload
 from .DSHscan.service import agent_job_options, agent_payload, agent_artifact
 from .assessment.rule_extraction import RuleExtractionPipeline
@@ -80,10 +74,8 @@ PUBLIC_STATIC_PREFIXES = (
     "/web/",
     "/data/rawPDF/",
     "/output/demo/assets/ocr_pages/",
-    "/output/demo/graph/",
     "/output/demo/rules/pages/",
     "/output/demo/share/",
-    "/output/demo/web/data/",
 )
 DENIED_STATIC_PATH = "__slopekg_access_denied__"
 _UPLOAD_LOCK = threading.Lock()
@@ -147,10 +139,10 @@ def safe_export_name(value: str) -> str:
     name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name)
     name = re.sub(r"\s+", " ", name).strip(" .")
     if not name:
-        name = "SlopeKG_成果展示_离线版"
+        name = "会昌监测历史回放"
     if not name.lower().endswith(".html"):
         name += ".html"
-    stem = Path(name).stem[:120].strip(" .") or "SlopeKG_成果展示_离线版"
+    stem = Path(name).stem[:120].strip(" .") or "会昌监测历史回放"
     if stem.upper() in {"CON", "PRN", "AUX", "NUL", *{f"COM{i}" for i in range(1, 10)}, *{f"LPT{i}" for i in range(1, 10)}}:
         stem = f"_{stem}"
     return f"{stem}.html"
@@ -317,11 +309,10 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
             self.end_headers()
             return
         for handler in (
+            self._knowledge_graph,
             self._professional,
             self._get_pipeline,
             self._get_rules,
-            self._get_completeness,
-            self._get_graph,
             self._slope_library,
             self._get_manual,
             self._get_schema,
@@ -396,6 +387,23 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
             return
         self.write_json(state)
 
+    def _knowledge_graph(self, parsed: Any) -> bool:
+        match = re.fullmatch(r'/api/library/slopes/([^/]+)/graph', parsed.path)
+        if not match and parsed.path != '/api/library/graph':
+            return False
+        from .graph.knowledge_graph import project
+        query = parse_qs(parsed.query)
+        try:
+            data = project(PATHS, slope_id=unquote(match[1]) if match else None,
+                           route=query.get('route', [''])[0], query=query.get('q', [''])[0])
+        except KeyError:
+            self.write_json({'error':'未找到边坡档案'}, status=HTTPStatus.NOT_FOUND)
+        except (sqlite3.Error, ValueError):
+            self.write_json({'error':'读取档案或分析报告失败，请检查业务库后重试。'}, status=HTTPStatus.SERVICE_UNAVAILABLE)
+        else:
+            self.write_json(data)
+        return True
+
     def _professional(self, parsed: Any) -> bool:
         if not parsed.path.startswith("/api/professional/"):
             return False
@@ -456,15 +464,6 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
             except (ValueError,TypeError) as exc:
                 self.write_json({'error':str(exc)},status=HTTPStatus.BAD_REQUEST)
             return True
-        if parsed.path == '/api/knowledge-recognition':
-            try:
-                query = parse_qs(parsed.query)
-                self.write_json(knowledge_payload(PATHS, entity_id=query.get('entity_id', [''])[0],
-                    status=query.get('status', [''])[0], offset=int(query.get('offset', ['0'])[0]),
-                    limit=int(query.get('limit', ['50'])[0])))
-            except (ValueError, TypeError) as exc:
-                self.write_json({'error': str(exc)}, status=HTTPStatus.BAD_REQUEST)
-            return True
         if parsed.path == '/api/recognition/documents/preview':
             from .library.source_catalog import safe_path
             from .library.slope_library import render_pdf_page
@@ -485,13 +484,9 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
             except (ValueError, TypeError, OSError) as exc:
                 self.write_json({'error': str(exc)}, status=400)
             return True
-        if parsed.path in {'/api/recognition','/api/recognition/profiles','/api/recognition/documents'}:
+        if parsed.path in {'/api/recognition/profiles', '/api/recognition/documents'}:
             try:
-                query=parse_qs(parsed.query)
-                payload=(profile_catalog(PATHS) if parsed.path.endswith('/profiles') else
-                         recognition_documents(PATHS) if parsed.path.endswith('/documents') else
-                         recognition_payload(PATHS,status=query.get('status',[''])[0],
-                             offset=int(query.get('offset',['0'])[0]),limit=int(query.get('limit',['50'])[0])))
+                payload = profile_catalog(PATHS) if parsed.path.endswith('/profiles') else recognition_documents(PATHS)
                 self.write_json(payload)
             except (ValueError,TypeError) as exc:
                 self.write_json({'error':str(exc)},status=HTTPStatus.BAD_REQUEST)
@@ -558,38 +553,6 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
         if parsed.path == "/api/rules/formulas":
             library = current_rule_library()
             self.write_json({"rows": library.get("formulas", []), "count": len(library.get("formulas", [])), "stats": library.get("stats", {})})
-            return True
-        return False
-
-
-    def _get_completeness(self, parsed: Any) -> bool:
-        if parsed.path == "/api/completeness":
-            self.write_json(current_completeness())
-            return True
-        if parsed.path.startswith("/api/completeness/"):
-            slope_id = parsed.path.rsplit("/", 1)[-1]
-            payload = current_completeness()
-            report = next((row for row in payload.get("reports", []) if row.get("slope_id") == slope_id), None)
-            if report is None:
-                self.write_json({"error": f"unknown slope: {slope_id}"}, status=HTTPStatus.NOT_FOUND)
-            else:
-                self.write_json(report)
-            return True
-        return False
-
-
-    def _get_graph(self, parsed: Any) -> bool:
-        if parsed.path == "/api/graph":
-            self.write_json(current_graph())
-            return True
-        if parsed.path == "/api/slopes":
-            graph = current_graph()
-            slopes = [node for node in graph.get("nodes", []) if node.get("type") == "Slope"]
-            self.write_json({"count": len(slopes), "rows": slopes})
-            return True
-        if parsed.path.startswith("/api/slopes/"):
-            slope_id = parsed.path.rsplit("/", 1)[-1]
-            self.write_slope_detail(slope_id)
             return True
         return False
 
@@ -792,29 +755,6 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
                 return True
             self.write_json({**result, "file_name": destination.name, "download_url": f"/output/demo/share/{quote(destination.name)}"}, status=HTTPStatus.CREATED)
             return True
-        if parsed.path == "/api/export/standalone":
-            try:
-                body = self.read_json_body()
-                file_name = safe_export_name(str(body.get("file_name", "")))
-                graph_mode = str(body.get("graph_mode", "active")).strip().lower()
-                destination = PATHS.output_dir / "share" / file_name
-                result = export_standalone_html(
-                    destination,
-                    graph_mode=graph_mode,
-                    graph_override=current_graph() if graph_mode == "active" else None,
-                )
-            except (TypeError, ValueError, FileNotFoundError) as exc:
-                self.write_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
-                return True
-            self.write_json(
-                {
-                    **result,
-                    "file_name": file_name,
-                    "download_url": f"/output/demo/share/{quote(file_name)}",
-                },
-                status=HTTPStatus.CREATED,
-            )
-            return True
         return False
 
     def do_DELETE(self) -> None:  # noqa: N802
@@ -830,23 +770,22 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
         self.write_json({"error": "not found"}, status=HTTPStatus.NOT_FOUND)
 
     def pipeline_options(self, body: dict[str, Any]) -> dict[str, Any]:
-        recognizer=normalize_recognizer(body.get('recognizer','basic'))
+        # route 用于查询历史记录。旧书签参数误传到启动入口时，不能按默认基读执行。
+        if 'route' in body:
+            raise ValueError('启动任务请用 recognizer 指定识别方法')
+        recognizer = normalize_recognizer(body.get('recognizer','basic'))
+        if any(k.endswith('_settings') and k not in ('document_settings', 'agent_settings') for k in body):
+            raise ValueError('包含不支持的识别路线设置')
         if recognizer=='agent':return agent_job_options(PATHS,body)
         if 'agent_settings' in body or 'resume_run' in body:raise ValueError('自主设置需要选择自主 Agent')
         if recognizer=='document':return document_job_options(PATHS,body)
         if 'document_settings' in body:raise ValueError('整读设置需要选择整读 Document')
-        if recognizer=='knowledge':
-            return knowledge_job_options(PATHS,body)
-        if recognizer=='visual':
-            if 'knowledge_settings' in body:
-                raise ValueError('知识设置需要选择知联 Knowledge')
-            return visual_job_options(PATHS,body)
-        if any(k in body for k in ('input_pdfs','model_profile','review_profile','visual_settings','knowledge_settings','prepare_only','allow_external')):
-            raise ValueError('模型设置需要选择知联 Knowledge 或视读 Visual')
+        if any(k in body for k in ('input_pdfs','model_profile','review_profile','prepare_only','allow_external')):
+            raise ValueError('模型设置需要选择智能识别或整读')
         ocr_pages = max(0, min(1000, int(body.get("ocr_pages", 1000))))
         parse_mode = str(body.get("parse_mode", "basic")).strip().lower()
         if parse_mode != "basic" or any(k in body for k in ("use_llm", "llm_model")):
-            raise ValueError("旧文字deep已移除；请选择基础解析或多模态识别")
+            raise ValueError("旧文字deep已移除，请选择基读、整读或智能识别")
         ocr_scope = str(body.get("ocr_scope", "all")).strip().lower()
         if ocr_scope not in {"all", "changed"}:
             raise ValueError("ocr_scope 只能为 all 或 changed")
@@ -881,9 +820,11 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
         raw = self.rfile.read(length)
         try:
             pending = parse_pdf_uploads(content_type, raw)
+            upload = parse_upload_options(content_type, raw)
+            if normalize_recognizer(upload.get('recognizer','basic')) != 'basic':
+                raise ValueError('上传后自动处理只支持基读')
             options = self.pipeline_options({
-                **automatic_basic_options(), **parse_upload_options(content_type, raw),
-                "recognizer": "basic",
+                **automatic_basic_options(), **upload,
                 "parse_mode": "basic", "reuse_parsed": False, "ocr_scope": "changed",
             })
         except (ValueError, TypeError, OverflowError) as exc:
@@ -917,20 +858,6 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
             status=HTTPStatus.CREATED,
         )
 
-    def write_slope_detail(self, slope_id: str) -> None:
-        graph = current_graph()
-        node = next((item for item in graph.get("nodes", []) if item.get("id") == slope_id and item.get("type") == "Slope"), None)
-        if node is None:
-            self.write_json({"error": f"unknown slope: {slope_id}"}, status=HTTPStatus.NOT_FOUND)
-            return
-        edges = [edge for edge in graph.get("edges", []) if slope_id in {edge.get("source"), edge.get("target")}]
-        related_ids = {edge["target"] if edge["source"] == slope_id else edge["source"] for edge in edges}
-        related_nodes = [item for item in graph.get("nodes", []) if item.get("id") in related_ids]
-        evidence_ids = {edge.get("props", {}).get("evidence") for edge in edges if edge.get("props", {}).get("evidence")}
-        evidence = [item for item in graph.get("evidence", []) if item.get("id") in evidence_ids]
-        completeness = current_completeness()
-        report = next((row for row in completeness.get("reports", []) if row.get("slope_id") == slope_id), None)
-        self.write_json({"slope": node, "edges": edges, "related_nodes": related_nodes, "evidence": evidence, "completeness": report})
 
     def write_reserved_interface(self, path: str, query: dict[str, list[str]]) -> None:
         descriptor = next((item for item in INTERFACES if item["path"] == path and item["method"] == "GET"), None)
@@ -999,7 +926,7 @@ class SlopeKGHandler(SimpleHTTPRequestHandler):
             super().log_request(code, size)
 
     def end_headers(self) -> None:
-        if self.path.startswith(("/web/", "/api/", "/output/demo/web/data/")):
+        if self.path.startswith(("/web/", "/api/")):
             self.send_header("Cache-Control", "no-store, max-age=0")
         super().end_headers()
 
@@ -1041,16 +968,8 @@ def empty_rule_library() -> dict[str, Any]:
     return queries.empty_rule_library()
 
 
-def current_graph() -> dict[str, Any]:
-    return queries.current_graph(PATHS)
-
-
 def current_rule_library() -> dict[str, Any]:
     return queries.current_rule_library(PATHS)
-
-
-def current_completeness() -> dict[str, Any]:
-    return queries.current_completeness(PATHS)
 
 
 def main() -> None:

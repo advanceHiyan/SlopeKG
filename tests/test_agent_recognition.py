@@ -184,6 +184,18 @@ class AgentContracts(unittest.TestCase):
                 self.assertFalse((root/'control/events.jsonl').exists())
             self.assertEqual(trace_snapshot(root)['rows'], [])
 
+    def test_history_counts_audited_sites_before_library_intake(self):
+        with TemporaryDirectory() as td:
+            paths = workspace_paths(Path(td))
+            root = paths.output_dir/'agent-recognition/runs/agent-new'
+            run = dict(run_id=root.name, run_directory=str(root), processing_status='completed',
+                       documents=[dict(name='new.pdf')], summary={'objects':9}, site_review=[{'object':'s1'}])
+            dump(root/'run.json', run)
+            row, = agent_runs(paths)['runs']
+            self.assertIsNone(row['library_counts'])
+            self.assertEqual(row['summary'], {'objects':9, 'recognized_slopes':1})
+            self.assertEqual(json.loads((root/'run.json').read_text(encoding='utf8')), run)
+
     def test_history_selection_artifacts_and_stop_are_bound_to_run(self):
         with TemporaryDirectory() as td:
             paths=workspace_paths(Path(td))

@@ -45,7 +45,7 @@ def llm_status() -> dict[str, Any]:
         "key_available": bool(key),
         "key_source": source,
         "max_output_tokens": DEEPSEEK_MAX_OUTPUT_TOKENS,
-        "note": "此文字接口用于规范规则抽取；PDF旧文字deep已移除，多模态识别使用独立模型配置。",
+        "note": "此文字接口用于规范规则抽取；PDF旧文字deep已移除，整读和智能识别使用独立模型配置。",
     }
 
 

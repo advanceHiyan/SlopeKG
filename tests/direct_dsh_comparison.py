@@ -28,12 +28,10 @@ import fitz
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
 from slopekg.DSHscan.gateway import AgentGateway, utc_now
+from slopekg.models.prompts import DirectComparison
 from slopekg.models.model_client import CompatibleVisionClient, ModelProfile
 
 OUT = ROOT / '.tmp' / 'professional-check'
-TITLE = 'G541 K366+000～K368+000 报告所涉边坡（按工点分列）'
-QUESTION = ('请依据所给工程原件与专家规则，针对【{}】出具逐方法专业分析。按原资料时期区分对象、工况和事实，'
-            '优先指出最重要的发现、依据页码、应算结果与原报告矛盾，给出你能做出的专业判断。不要跨体系强行折算整坡总等级。')
 SLOPES = {'salt': 'slope-1a490ed7a9f54cf28cdadcfd2240f40e', 's08': 'slope-ad25fffabb0b4ea68ca598e4f49965c7'}
 
 
@@ -46,7 +44,7 @@ def engineering(case):
     if case == 'blind':
         pdf, = (ROOT/'data/rawPDF/01_工程原件/202611新的PDF样例').rglob(
             'G541-366.000-368.000-其他文件-重庆-2022年08月18日-110950.pdf')
-        return TITLE, pdf.name, pdf
+        return DirectComparison.BLIND_TITLE, pdf.name, pdf
     root = ROOT/'output/demo/slope-library'
     db = sqlite3.connect((root/'dossiers.sqlite3').as_uri() + '?mode=ro', uri=True)
     try:
@@ -107,8 +105,8 @@ def prepare(case, work):
             with fitz.open(dest) as pdf:
                 for i, page in enumerate(pdf, 1):
                     body = page.get_text().strip()
-                    lines.append(f'【物理页 {i}】\n{body}' + ('\n[文字很少，可查看原图]' if len(body)<50 else ''))
-                desc = f'{len(pdf)} 页，view_pdf_page({key}, 页码) 可按需看原图'
+                    lines.append(f'【物理页 {i}】\n{body}' + (DirectComparison.SCANNED if len(body)<50 else ''))
+                desc = DirectComparison.PDF.format(pages=len(pdf), key=key)
         elif dest.suffix in ('.docx', '.pptx'):
             lines = list(office(dest, work, key))
             desc = '正文、表格和内嵌图'
@@ -124,7 +122,7 @@ def prepare(case, work):
         (work/(key+'.txt')).write_text('\n'.join(lines), encoding='utf-8')
         index.append(f'{key}.txt  {name}  {desc}')
     (work/'目录.txt').write_text('\n'.join(index), encoding='utf-8')
-    return QUESTION.format(title), docs, hashes
+    return DirectComparison.QUESTION.format(title), docs, hashes
 
 
 def render(docs, args):
@@ -171,8 +169,9 @@ def cli(runtime, transport, tmp, question):
         (tmp/subdir).mkdir(exist_ok=True)
         env[name] = str(tmp/subdir)
     env.update(DSH_TELEMETRY_DISABLED='1',DSH_MAX_TOKENS_AS_SUCCESS='false',DSH_PERMISSION_MODE='read-only',
+               SLOPEKG_PAGE_PROMPTS=json.dumps(DirectComparison.PAGE_TOOL),
                SLOPEKG_RELAY=transport.url,SLOPEKG_LOCAL_TOKEN=transport.secret,SLOPEKG_MODULES=str(modules))
-    prompt = question + '\n附件目录见当前工作区的目录.txt。提供工程和规则原文件，另附按物理页或原表整理的文本，公式和图表可按需查看原件。'
+    prompt = question + DirectComparison.ATTACHMENTS
     return subprocess.run([runtime['node'],str(entry),'--profile','headless','--patch',str(patch),prompt],
                           cwd=tmp/'sources',env=env,stdin=subprocess.DEVNULL,capture_output=True,
                           encoding='utf-8',errors='replace',timeout=3600)

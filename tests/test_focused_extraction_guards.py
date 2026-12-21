@@ -2,7 +2,6 @@ import unittest
 
 from slopekg.engineering.engineering import extract_factor_cells, stitch_factor_tables, condition
 from slopekg.basic_scan.extractors import extract_section_values, extract_structural_planes
-from slopekg.graph.graph_builder import slope_props, range_text
 
 
 class FocusedExtractionGuards(unittest.TestCase):
@@ -13,12 +12,7 @@ class FocusedExtractionGuards(unittest.TestCase):
         self.assertEqual(v['slope_height_max_m'],29)
         self.assertEqual(v['slope_gradient_min_deg'],86)
         v['station']='K1+000-K1+100'
-        p=slope_props(v,{'slope_height_min_m':29},'G555',1,1000,1100)
-        self.assertIsNone(p['slope_height_min_m'])
         v['slope_height_min_m']=20
-        self.assertEqual(slope_props(v,{},'G555',1,1000,1100)['slope_height_min_m'],20)
-        self.assertEqual(range_text(None,29),'≤29m')
-        self.assertEqual(range_text(0,29),'0-29m')
 
     def test_general_range_beats_single_face_and_two_faces_are_not_averaged(self):
         v=extract_section_values('坡度45～65°。 P 坡面 240 65')

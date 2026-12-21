@@ -7,6 +7,7 @@ from zipfile import ZipFile
 
 import fitz
 
+from ..models.prompts import Analysis
 from .analysis_api import compact
 from .analysis_stability import object_label
 from . import professional_rules
@@ -117,7 +118,7 @@ class Materials:
 
     def read(self, key, page, image=False, box=None):
         if key not in self.sources or not 1 <= page <= self.sources[key]['pages']:
-            raise ValueError('请使用目录中的材料代号和有效物理页码')
+            raise ValueError(Analysis.INVALID_PAGE)
         if key in self.originals:
             doc = self.originals[key]
             return self.book.page(doc['id'], page, box) if image else self.book.text(doc['id'], page)
@@ -133,7 +134,7 @@ class Materials:
             if box is not None:
                 x, y, r, b = box
                 if not (0 <= x < r <= 1 and 0 <= y < b <= 1):
-                    raise ValueError('局部范围请用0到1的小数')
+                    raise ValueError(Analysis.INVALID_CROP)
                 rect = fitz.Rect(x*rect.width, y*rect.height, r*rect.width, b*rect.height)
             k = min(8, 2100 / max(rect.width, rect.height))
             return p.get_pixmap(matrix=fitz.Matrix(k,k), clip=rect, alpha=False).tobytes('jpeg',jpg_quality=90)
@@ -142,39 +143,40 @@ class Materials:
         """Pass whole documents where possible. Large volumes remain individually addressable."""
         data = self.data
         docs = {k: _fields(s, 'label pages') for k, s in self.sources.items()}
-        parts = [f"目标边坡 {data['slope']['name']}",'工程原件D，专家材料N（页码均为物理页）\n'+compact(docs),
-                 '专业方法及分项\n'+compact(self.catalog)]
+        parts = [Analysis.TARGET.format(name=data['slope']['name']),
+                 Analysis.DOCUMENTS+compact(docs),
+                 Analysis.METHODS+compact(self.catalog)]
         for key,(path, contents) in self.rules.items():
             if contents:
                 for page,(value,_) in enumerate(contents,1):
                     parts.append(f'{key}:{page} {path.name}\n{value}')
-        parts.append('对象层次\n'+compact([dict(kind=s['kind'], name=self.subjects[s['id']],
+        parts.append(Analysis.SUBJECTS+compact([dict(kind=s['kind'], name=self.subjects[s['id']],
                                               parent=self.subjects.get(s['parent_id'])) for s in data['subjects']]))
         for code,row in self.records.items():
             v = self.index[code]
             if code.startswith('F'):
                 if row.get('adopted_record_id') in self.record_ids:
                     continue  # the same fact and quote are already in the adopted list
-                parts.append(code+' 识别线索，查原件核实归属 '+compact(_fields(row,
+                parts.append(code+Analysis.CLUE+compact(_fields(row,
                     'object_label identity_ready admission attribute_code attribute_mapping_status raw evidence')))
             else:
-                parts.append(code+' '+('已采用' if code.startswith('A') else '补充/未采用')+' '+
+                parts.append(code+' '+(Analysis.ADOPTED if code.startswith('A') else Analysis.PENDING)+' '+
                     compact({**_fields(v,'subject document page label quote status'), **_fields(row,
                     'field_code item_key raw_value normalized_value unit fact_scope issues')}))
-        parts.extend('识别报告（覆盖范围可能跨坡）\n'+r['text'] for r in data['reports'])
-        parts.append('关联监测、历史巡查与取证问题\n'+compact(_fields(data,'monitoring inspections issues')))
+        parts.extend(Analysis.REPORT+r['text'] for r in data['reports'])
+        parts.append(Analysis.MONITORING+compact(_fields(data,'monitoring inspections issues')))
         for code,origin in self.originals.items():
             figures = [_fields(f,'page caption kind bbox') for snap in origin['snapshots'] for f in snap['figures']]
-            parts.append(code+' 图件索引，归属需结合原文\n'+compact(figures))
+            parts.append(code+Analysis.FIGURES+compact(figures))
         self.sections = parts
         self.pages = {f'{code}:{page}': self.read(code, page) for code, doc in self.originals.items()
                       for page in range(1, doc['pages']+1)}
         sections = [f'{key}\n{value}' for key,value in self.pages.items()]
         # Whole-page boundaries. Nothing is silently shortened: the rest can be requested.
         if sum(map(len, parts + sections)) > 490000:
-            parts = parts[:3]+[f'大卷资料分段提供。取证目录含 {len(self.sections)} 段，可用资料工具按段查阅。',
-                '资料段索引\n'+compact({i:s.split('\n')[0][:80] for i,s in enumerate(self.sections,1)}),
-                '原件目录，按页调阅\n'+compact({k:len(t) for k,t in self.pages.items()})]
+            parts = parts[:3]+[Analysis.LARGE_VOLUME.format(count=len(self.sections)),
+                Analysis.SECTION_INDEX+compact({i:s.split('\n')[0][:80] for i,s in enumerate(self.sections,1)}),
+                Analysis.PAGE_INDEX+compact({k:len(t) for k,t in self.pages.items()})]
         else:
             parts.extend(sections)
         return '\n'.join(parts)

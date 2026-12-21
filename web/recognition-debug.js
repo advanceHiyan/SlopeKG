@@ -12,12 +12,30 @@
   let recordsContext=null;
   const routeLabels=window.SlopeKGNav?.methodLabels
     ?? Object.fromEntries(Array.from(el('route').options, option => [option.value, option.text]));
-  const methodModels={knowledge:'deepseek-knowledge',visual:'deepseek',document:'deepseek-knowledge'};
+  const supported=route=>Object.hasOwn(routeLabels,route);
+  // Retired methods are never launch options. A saved record can name its own disabled option.
+  const archives=window.SlopeKGNav?.archivedMethods||{};
+  const routeLabel=route=>supported(route)?routeLabels[route]:Object.hasOwn(archives,route)?archives[route]+'（历史）':'旧方法';
+  function selectRoute(route,run){
+    el('route').querySelector('[data-history]')?.remove();
+    el('archiveNotice').hidden=supported(route);
+    if(!supported(route)){
+      const readable=Object.hasOwn(archives,route)&&run&&run!=='live'&&!run.startsWith('open-');
+      const option=new Option(routeLabel(route),readable?route:'',true,true);
+      option.dataset.history='1';option.disabled=true;el('route').add(option);
+      el('archiveNotice').textContent=readable?'此记录仅供查阅。新建任务请另选现行方法。':'此链接的识别方法已停用，请在历史记录中打开保存的结果。';
+      return !!readable;
+    }
+    el('route').value=route;
+    return true;
+  }
+  let defaultModel='';
   const query = new URLSearchParams(location.search);
   // Plain navigation links restore the last workspace in this tab. Explicit links win.
   if(!query.size){try{const saved=JSON.parse(sessionStorage.getItem('slopekg-debug-context')||'{}');for(const [k,v] of Object.entries(saved))query.set(k,v);}catch(_){}}
-  if (['knowledge','visual','basic','document'].includes(query.get('route'))) el('route').value = query.get('route');
-  if(query.get('run')&&query.get('run')!=='live')el('run').add(new Option(query.get('run'),query.get('run'),true,true));
+  const initialRecord=selectRoute(query.get('route')??el('route').value,query.get('run'));
+  if(!initialRecord)query.set('tab','history');
+  if(initialRecord&&query.get('run')&&query.get('run')!=='live')el('run').add(new Option(query.get('run'),query.get('run'),true,true));
   stage=query.get('stage')||'input';
   if(query.has('q'))el('search').value=query.get('q');
   if(/^\d+$/.test(query.get('page')||''))el('page').value=query.get('page');
@@ -31,18 +49,21 @@
     history.replaceState(null,'',`?${new URLSearchParams(value)}`);
   }
   function methodUI({chooseModel=false}={}){
-    const route=el('route').value,basic=route==='basic';
+    const route=el('route').value,basic=route==='basic',documentRoute=route==='document';
     for(const b of document.querySelectorAll('[data-route]')){b.setAttribute('aria-pressed',String(b.dataset.route===route));b.disabled=busy;}
-    el('modelLaunch').hidden=basic;el('basicLaunch').hidden=!basic;el('ocrLabel').hidden=route!=='knowledge';
-    el('prepare').hidden=basic;el('start').textContent=basic?'运行基读 · 更新基础图谱':'运行并记录';
-    el('launchPanel').querySelector('summary').textContent=`新建${routeLabels[route]}任务 · ${basic?'本地解析与规则抽取':'保存完整模型输入输出'}`;
-    el('allowText').textContent=['visual','document'].includes(route)?'允许把上述资料原文和页面图像发送到所选模型接口':'允许把上述资料原文发送到所选模型接口（不发送原页图像）';
-    el('recordInputs').checked=route==='document'||el('recordInputs').checked;
-    el('launchHelp').textContent=route==='document'?'新任务处理所选PDF整份文件，页面筛选只影响查看，不限制运行范围。默认保存完整模型交互；开放历史样例只读，不会重新发送。':'选择方法与资料后运行。新模型任务保存提示词、请求正文、图像和供应商响应原文；历史缺失保持缺失。';
-    if(chooseModel&&profiles.some(p=>p.id===methodModels[route]))el('model').value=methodModels[route];
+    el('launchPanel').hidden=!basic&&!documentRoute;
+    el('agentLaunch').hidden=route!=='agent';
+    el('snapshotLabel').closest('.snapshot-controls').hidden=!supported(route);
+    el('modelLaunch').hidden=!documentRoute;el('basicLaunch').hidden=!basic;
+    el('prepare').hidden=basic;el('start').textContent=basic?'运行基读 · 更新基读结果':'运行并记录';
+    if(basic||documentRoute)el('launchPanel').querySelector('summary').textContent=`新建${routeLabels[route]}任务 · ${basic?'本地解析与规则抽取':'保存完整模型输入输出'}`;
+    el('launchHelp').hidden=!documentRoute;
+    el('launchHelp').textContent='新任务处理所选 PDF 整份文件，页面筛选只影响查看。默认保存完整模型交互，开放历史样例只读。';
+    if(chooseModel&&profiles.some(p=>p.id===defaultModel))el('model').value=defaultModel;
     endpoint();
   }
   function changeRoute(){
+    selectRoute(el('route').value);
     el('run').innerHTML='<option value="live">当前生产记录</option>';el('allow').checked=false;offset=0;stage='input';
     methodUI({chooseModel:true});loadCatalog({reset:true});
   }
@@ -125,38 +146,54 @@
     const selected=catalog?.stages.find(s=>s.id===stage);el('stageTitle').textContent=selected?.label||'处理步骤';el('stageHelp').textContent=selected?.help||'';
   }
   async function loadCatalog({reset=false}={}) {
+    el('documentOverview').hidden=true;
+    el('routeSummary').textContent='';
+    if(!el('route').value){
+      el('document').disabled=el('showPage').disabled=el('run').disabled=true;
+      el('document').innerHTML='<option value="">请选择识别方法</option>';
+      el('runStatus').textContent='暂无记录';
+      clearRecords('请选择识别方法或打开历史记录。');
+      return;
+    }
+    el('run').disabled=false;
     const current=++generation;catalogBusy=true;el('document').disabled=el('showPage').disabled=true;error();clearRecords('正在读取记录…');clearSource();
+    window.dispatchEvent(new Event('debugrecordstatechange'));
     try {
       const requestedRun=el('run').value||'live',requestedDoc=reset?'':el('document').value||query.get('document');
       const data=await getJson(api('/catalog'));
       if(current!==generation)return;
+      if(!data.runs.some(r=>r.id===requestedRun)||data.route!==el('route').value)
+        throw Error('所选历史任务不可用，请返回历史记录重新选择。');
+      if(!supported(data.route)&&requestedDoc&&!data.documents.some(d=>d.id===requestedDoc))
+        throw Error('此历史任务没有保存指定的资料，请返回历史记录重新选择。');
       catalogBusy=false;el('document').disabled=false;catalog=data;el('run').innerHTML=data.runs.map(r=>`<option value="${esc(r.id)}">${esc(r.label)}</option>`).join('');
-      el('run').value=data.runs.some(r=>r.id===requestedRun)?requestedRun:'live';
+      el('run').value=requestedRun;
       el('document').innerHTML=data.documents.map(d=>`<option value="${esc(d.id)}">${esc(d.name)}</option>`).join('')||'<option value="">当前路线没有保存的识别记录</option>';
       if(data.documents.some(d=>d.id===requestedDoc))el('document').value=requestedDoc;
-      if(!data.stages.some(s=>s.id===stage))stage='input';renderStages();
+      if(!data.stages.some(s=>s.id===stage))stage=data.stages[0]?.id||'input';renderStages();
       el('runStatus').textContent=labels[data.status]||data.status;
       el('version').textContent={current:'代码版本与保存记录一致',different_implementation:'历史记录 · 代码已变化',unversioned:'历史记录未保存代码版本'}[data.implementation_status]||'';
       el('showPage').disabled=!el('document').value;
       updateSourcePager();
-      el('routeSummary').textContent=`当前：${routeLabels[el('route').value]} · 本次记录${data.documents.length}份资料 · ${data.stages.length}个处理步骤 · 可打开${data.runs.filter(r=>r.id.startsWith('history-')).length}条独立历史。${el('route').value==='basic'?'本方法没有大模型调用。':'模型输入输出请进入左侧对应步骤；旧记录未保存的请求不会补造。'}`;
+      el('routeSummary').textContent=`当前：${routeLabel(el('route').value)} · 本次记录${data.documents.length}份资料 · ${data.stages.length}个处理步骤 · 可打开${data.runs.filter(r=>r.id.startsWith('history-')).length}条独立历史。${el('route').value==='basic'?'本方法没有大模型调用。':'模型输入输出请进入左侧对应步骤；旧记录未保存的请求不会补造。'}`;
       rememberContext();
       window.dispatchEvent(new Event('debugcontextchange'));
       window.dispatchEvent(new CustomEvent('debugcatalogloaded',{detail:data}));
       if(el('document').value){el('openPdf').href=sourceLink();el('openPdf').hidden=false;await loadRecords();}
-      else clearRecords('当前没有记录。可新建调试任务，或从“记录来源”选择已开放样例。');
+      else clearRecords(supported(el('route').value)?'当前没有记录，请选择其他任务或新建识别任务。':'当前历史任务没有保存可供查看的资料。');
     }catch(e){if(current!==generation)return;catalogBusy=false;catalog=null;el('document').innerHTML='<option value="">记录读取失败</option>';el('runStatus').textContent='暂不可读';el('version').textContent='';el('showPage').disabled=true;renderStages();clearRecords('记录读取失败，请刷新。');error(describeError(e));}
   }
+  function evidenceRows(row){return Array.isArray(row.evidence)?row.evidence:row.evidence?[row.evidence]:[];}
   function firstPage(row) {
     if(Number.isInteger(row.page))return row.page;
     if(Array.isArray(row.pages)&&Number.isInteger(row.pages[0]))return row.pages[0];
-    const evidence=(row.evidence||[]).find(e=>Number.isInteger(e.page));
-    return evidence?.page||0;
+    const evidence=evidenceRows(row).find(e=>Number.isInteger(e.page??e.physical_page));
+    return evidence?.page??evidence?.physical_page??0;
   }
   function boxOf(row) {
     if(Array.isArray(row.debug_bbox))return row.debug_bbox;
     if(Array.isArray(row.bbox)&&row.bbox.length===4&&row.bbox.every(x=>Number.isFinite(x)&&x>=0&&x<=1))return row.bbox;
-    return (row.evidence||[]).find(e=>e.page===firstPage(row)&&Array.isArray(e.bbox))?.bbox;
+    return evidenceRows(row).find(e=>(e.page??e.physical_page)===firstPage(row)&&Array.isArray(e.bbox))?.bbox;
   }
   function titleOf(row,index) {return row.object&&row.field?`${row.object} · ${row.field} = ${row.value??''} ${row.unit||''}`:row.name||row.stage||row.id||row.record_type||`记录 ${offset+index+1}`;}
   function previewOf(row) {return row.text??row.quote??row.error??row.reason??(row.cells?row.cells.join(' | '):'');}
@@ -286,11 +323,23 @@
     for(const [id,r] of before)if(!after.has(id))changes.push({id,change:'当前页未出现',before:r});
     el('comparison').hidden=false;el('comparison').innerHTML=`固定：${esc(pinned.label)}<br>当前：${esc(el('route').value+' / '+el('run').value+' / '+stage)}<br>仅比较所显示这一页记录：${changes.length}项差异。不同筛选或翻页会影响此对照。${panel('查看完整差异',changes)}`;
   }
-  function launchActions() {const basic=el('route').value==='basic',valid=!busy&&(basic||!!el('inputFile').value&&!!el('model').value);el('prepare').disabled=!valid;el('start').disabled=!valid||!basic&&!el('allow').checked;for(const id of ['route','inputFile','model','maxCalls','concurrency','ocrPages','recordInputs','allow','basicOcr','basicDevice','basicReuse'])el(id).disabled=busy;for(const b of document.querySelectorAll('[data-route]'))b.disabled=busy;el('basicOcr').disabled=busy||el('basicReuse').checked;el('basicDevice').disabled=busy||el('basicReuse').checked;el('recordInputs').disabled=busy||el('route').value==='document';}
+  function launchActions() {
+    const basic=el('route').value==='basic';
+    const ready=el('route').value==='document'&&!!el('inputFile').value&&!!el('model').value;
+    el('prepare').disabled=busy||!ready;
+    el('start').disabled=busy||!(basic||ready&&el('allow').checked);
+    for(const id of ['route','inputFile','model','maxCalls','concurrency','allow','basicReuse'])el(id).disabled=busy;
+    for(const b of document.querySelectorAll('[data-route]'))b.disabled=busy;
+    el('basicOcr').disabled=el('basicDevice').disabled=busy||el('basicReuse').checked;
+    el('recordInputs').disabled=true;
+  }
   function endpoint() {const p=profiles.find(p=>p.id===el('model').value);el('endpoint').textContent=p?`${p.model} · ${p.endpoint}`:'暂无可用模型';launchActions();}
   async function loadLaunch() {
     const results=await Promise.allSettled([getJson('/api/recognition/profiles'),getJson('/api/recognition/documents')]);
-    profiles=results[0].status==='fulfilled'?results[0].value.profiles||[]:[];files=results[1].status==='fulfilled'?results[1].value.documents||[]:[];
+    const catalog=results[0].status==='fulfilled'?results[0].value:{};
+    profiles=(catalog.profiles||[]).filter(p=>!p.tasks||p.tasks.includes('document'));
+    defaultModel=catalog.defaults?.document||profiles[0]?.id;
+    files=results[1].status==='fulfilled'?results[1].value.documents||[]:[];
     el('model').innerHTML=profiles.map(p=>`<option value="${esc(p.id)}">${esc(p.name)} · ${esc(p.model)}</option>`).join('');
     el('inputFile').innerHTML=files.map(f=>`<option value="${esc(f.path)}">${esc(f.path)}</option>`).join('');methodUI({chooseModel:true});
   }
@@ -299,15 +348,17 @@
     catch(e){busy=false;launchActions();error(`任务状态读取失败：${e.message}`);}
   }
   async function start(prepared) {
-    if(busy)return;error();busy=true;launchActions();
+    if(busy||(prepared?el('prepare'):el('start')).disabled)return;
+    error();busy=true;launchActions();
     try{
       const integer=(id,min,max)=>{const n=Number(el(id).value);if(!Number.isInteger(n)||n<min||n>max)throw Error('调用上限、并发或OCR页数超出允许范围');return n;};
       const route=el('route').value;let body;
       if(route==='basic')body={recognizer:route,ocr_pages:integer('basicOcr',0,1000),ocr_device:el('basicDevice').value,reuse_parsed:el('basicReuse').checked};
-      else{const settings={max_calls:integer('maxCalls',1,10000),model_concurrency:integer('concurrency',1,16),record_model_inputs:el('recordInputs').checked};
-        if(route==='knowledge')settings.ocr_pages=integer('ocrPages',0,1000);
-        if(route==='document')settings.record_model_inputs=true;
-        body={recognizer:route,input_pdfs:[el('inputFile').value],model_profile:el('model').value,prepare_only:prepared,allow_external:!prepared&&el('allow').checked,[{knowledge:'knowledge_settings',document:'document_settings'}[route]||'visual_settings']:settings};}
+      else if(route==='document'){
+        const settings={max_calls:integer('maxCalls',1,10000),model_concurrency:integer('concurrency',1,16),record_model_inputs:true};
+        body={recognizer:route,input_pdfs:[el('inputFile').value],model_profile:el('model').value,
+          prepare_only:prepared,allow_external:!prepared&&el('allow').checked,document_settings:settings};
+      }else throw Error('请从识别任务页选择当前可用的识别方法。');
       await requestJson('/api/pipeline/jobs',{method:'POST',body});
       el('run').value='live';clearTimeout(pollTimer);await pollJob();
     }catch(e){busy=false;launchActions();if(e.status===409){toast('已有任务运行中，正在跟踪该任务');await pollJob();}else error(e.message);}
@@ -340,13 +391,17 @@
   el('pin').onclick=()=>{pinned={rows:structuredClone(rows),label:`${el('route').value} / ${el('run').value} / ${stage} / 第${offset+1}项起`};el('compare').disabled=false;toast('已固定当前页记录；刷新或换记录后可比较');};el('compare').onclick=compare;
   el('autoRefresh').onchange=()=>{clearInterval(refreshTimer);if(el('autoRefresh').checked)refreshTimer=setInterval(()=>{if(!el('callDialog').open&&!el('pageDialog').open&&!document.querySelector('#documentTrace[open]')&&!recordsBusy)loadRecords();},3000);};
   el('closeCall').onclick=()=>el('callDialog').close();el('callDialog').addEventListener('close',()=>{callGeneration++;});el('downloadCall').onclick=()=>activeCall&&download(`model-exchange-${activeCall.cache_key}.json`,activeCall);el('copyCall').onclick=()=>activeCall&&copy(activeCall);
-  el('prepare').onclick=()=>start(true);el('start').onclick=()=>start(false);el('model').onchange=()=>{el('allow').checked=false;endpoint();};el('allow').onchange=launchActions;
+  el('prepare').onclick=()=>start(true);el('start').onclick=()=>start(false);el('inputFile').onchange=el('model').onchange=()=>{el('allow').checked=false;endpoint();};el('allow').onchange=launchActions;
   el('basicReuse').onchange=launchActions;
   window.addEventListener('beforeunload',()=>{clearTimeout(pollTimer);clearInterval(refreshTimer);pageController?.abort();if(pageBlobUrl)URL.revokeObjectURL(pageBlobUrl);});
-  window.SlopeKGDebug={context:()=>({route:el('route').value,run_id:el('run').value||'live',document:recordsReady()?el('document').value:''}),profiles:()=>profiles,
-    toast,error,panel,describeError,refresh:loadCatalog,rememberContext,showCall,showPage,download,routeLabel:r=>routeLabels[r]||r,initialView:query.get('tab'),
+  window.SlopeKGDebug={context:()=>({route:el('route').value,run_id:el('run').value||'live',document:recordsReady()?el('document').value:''}),supported,
+    toast,error,panel,describeError,refresh:loadCatalog,rememberContext,showCall,showPage,download,routeLabel,initialView:query.get('tab'),
     openSource:async(source,{targetStage='input',q='',page=0}={})=>{
-      el('route').value=source.route;el('allow').checked=false;methodUI({chooseModel:true});el('run').innerHTML='';el('run').add(new Option(source.run_id,source.run_id,true,true));stage=targetStage;offset=0;el('search').value=q;el('page').value=String(page);el('failures').checked=false;
+      if(!selectRoute(source.route,source.run_id)){
+        methodUI();clearRecords('无法打开此历史任务。');clearSource();
+        window.dispatchEvent(new Event('debugrecordstatechange'));return;
+      }
+      el('allow').checked=false;methodUI({chooseModel:true});el('run').innerHTML='';el('run').add(new Option(source.run_id,source.run_id,true,true));stage=targetStage;offset=0;el('search').value=q;el('page').value=String(page);el('failures').checked=false;
       await loadCatalog({reset:true});if(source.document&&catalog?.documents.some(d=>d.id===source.document)){el('document').value=source.document;await loadRecords();}
       rememberContext();
     }};

@@ -84,11 +84,10 @@ def extend(paths, target, plan, tasks, lib, block, library_row, index):
                 if other['target']==target:continue
                 if any(d.get('source_adapter')=='basic_cache' or d.get('ocr_evidence') for d in other['run'].get('documents',[])):
                     block('先删除使用基读解析的任务：'+other['label'],other['target'])
-            for folder in (paths.parsed_dir,paths.extracted_dir,paths.graph_dir):
+            for folder in (paths.parsed_dir,paths.extracted_dir):
                 remove(folder)
-            for file in (paths.state_json,paths.basic_state_json,paths.graph_json,paths.basic_graph_json,paths.completeness_json,paths.evaluation_json,
+            for file in (paths.state_json,paths.basic_state_json,paths.evaluation_json,
                          paths.multimodal_catalog_json,paths.multimodal_quality_json):remove(file)
-            remove(paths.output_dir/'share/SlopeKG_成果展示_离线版.html')
             from .source_catalog import basic_files
             from .deletion import digest
             fingerprints=tuple((p.name,p.stat().st_size,p.stat().st_mtime_ns) for p in basic_files(paths.raw_dir))

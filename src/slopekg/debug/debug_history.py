@@ -41,6 +41,8 @@ def record_dir(paths, record_id):
 
 def create_record(paths, *, label, route, mode, definition=None):
     from .recognition_debug import STAGES
+    if mode not in {'saved', 'snapshot'}:
+        raise ValueError('只支持保存或检查已有的识别记录')
     if route not in STAGES or not isinstance(label, str) or not label.strip() or len(label) > 160:
         raise ValueError('请填写160字以内的记录名称和有效识别路线')
     record_id = 'h_' + uuid.uuid4().hex[:24]
@@ -72,14 +74,15 @@ def get_record(paths, record_id):
     if not isinstance(meta, dict):
         raise ValueError('历史记录不存在')
     if meta.get('status') in {'queued', 'running'} and not process_is_running(meta.get('owner_pid', 0)):
-        meta = {**meta, 'status': 'interrupted', 'message': '原服务已退出；已有文件保留，可另建记录重测，不自动重发模型请求'}
+        meta = {**meta, 'status': 'interrupted', 'message': '原服务已退出，已有文件保留，本记录不会自动接续'}
     return meta
 
 
 def list_records(paths, *, q='', route='', offset=0, limit=30):
     if offset < 0 or not 1 <= limit <= 100 or len(q) > 300:
         raise ValueError('历史分页或筛选参数无效')
-    if route not in ('', 'basic', 'knowledge', 'visual', 'document', 'agent'):
+    from .recognition_debug import STAGES, ARCHIVED_ROUTES
+    if route and route not in STAGES and route not in ARCHIVED_ROUTES:
         raise ValueError('无效识别方法')
     root = paths.output_dir / 'debug-history'
     rows = []
@@ -125,7 +128,10 @@ def history_store(paths, route, run_id):
         raise ValueError('历史记录路线不一致或快照尚未完成')
     folder = record_dir(paths, record_id) / 'prediction'
     checked_artifact(folder / 'run.json')
-    return read_json(folder / 'run.json'), folder
+    run = read_json(folder / 'run.json')
+    for doc in run.get('documents', []):
+        doc['path'] = str(folder / 'source.pdf')
+    return run, folder
 
 
 def artifact_paths(paths, run, folder):
@@ -154,7 +160,7 @@ def capture_snapshot(paths, record_id, *, route, run_id, document):
     source_digest = digest(source_copy)
     if source_digest != expected_source_digest or source_digest != digest(source):
         raise ValueError('保存时原件发生变化，快照未发布')
-    refs = _call_refs(paths, run, origin, doc) if route not in {'basic', 'agent'} else []
+    refs = _call_refs(paths, run, origin, doc) if route == 'document' else []
     keys = {r['id'] for r in refs}
     copied = []
     for key in keys:
@@ -190,14 +196,8 @@ def capture_snapshot(paths, record_id, *, route, run_id, document):
             copied.append((candidate, digest(target)))
             image_map[f'{key}:{index}'] = {'path': target.relative_to(destination).as_posix(), 'sha256': image['sha256']}
     write_json(destination / 'image-map.json', image_map)
-    cache = _safe_location(origin / 'source-cache' / (source_digest + '.json'), paths.root)
-    if cache.exists():
-        checked_artifact(cache)
-        (destination / 'source-cache').mkdir(exist_ok=True)
-        shutil.copy2(cache, destination / 'source-cache' / cache.name)
-        copied.append((cache, digest(destination / 'source-cache' / cache.name)))
     trace_file = origin / 'debug-trace.json'
-    if trace_file.exists():
+    if route == 'document' and trace_file.exists():
         checked_artifact(trace_file)
         write_json(destination / 'debug-trace.json', [r for r in read_json(trace_file, [])
             if r.get('cache_key') in keys and (not r.get('document_id') or r['document_id'] == doc['id'])])

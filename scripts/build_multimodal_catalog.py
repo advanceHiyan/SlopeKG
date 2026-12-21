@@ -24,7 +24,6 @@ def main() -> None:
     roots = [path if path.is_absolute() else PATHS.root / path for path in roots]
     output_dir = args.output_dir if args.output_dir.is_absolute() else PATHS.root / args.output_dir
     documents = read_jsonl(PATHS.parsed_dir / "documents.jsonl")
-    slope_nodes = [row for row in read_jsonl(PATHS.graph_dir / "nodes.jsonl") if row.get("type") == "Slope"]
     ocr_results = read_jsonl(PATHS.parsed_dir / "ocr_results.jsonl")
     active_pdf_asset_hrefs = None
     if not args.paths:
@@ -49,11 +48,7 @@ def main() -> None:
         PATHS.root,
         output_dir,
         documents=documents,
-        slope_ids={row["id"] for row in slope_nodes},
         active_pdf_asset_hrefs=active_pdf_asset_hrefs,
-        slopes=slope_nodes,
-        text_blocks=read_jsonl(PATHS.parsed_dir / "text_blocks.jsonl"),
-        ocr_results=ocr_results,
     )
     write_json(PATHS.schema_json, schema_payload())
     write_json(PATHS.interfaces_json, interface_payload())

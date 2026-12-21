@@ -18,9 +18,10 @@ class RecordNavigationTests(unittest.TestCase):
             url=deletion.target_url(deletion.ref(kind,'含空格 / & id'))
             self.assertEqual(urlsplit(url).path,'/web/'+page+'.html')
             self.assertEqual(parse_qs(urlsplit(url).query)['record_id'],['含空格 / & id'])
-        for route,page in {'agent':'pdf-ingestion','document':'document-recognition','knowledge':'knowledge-recognition','visual':'visual-recognition','basic':'basic-recognition'}.items():
+        for route,page in {'agent':'pdf-ingestion','document':'document-recognition','knowledge':'pdf-ingestion','visual':'pdf-ingestion','basic':'basic-recognition'}.items():
             url=deletion.target_url(deletion.ref('task','t',route))
             self.assertEqual(urlsplit(url).path,'/web/'+page+'.html')
+            self.assertEqual(parse_qs(urlsplit(url).query)['record_route'], [route])
             self.assertTrue((Path(__file__).resolve().parents[1]/'web'/(page+'.html')).is_file())
 
     def test_saved_task_id_reads_that_task_instead_of_latest(self):

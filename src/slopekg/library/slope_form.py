@@ -194,7 +194,7 @@ def _families(db, paths, body, inputs):
     for sid in ids:
         detail = lib.detail(paths,snapshot_id=sid,compact=True,db=db,inputs=inputs)
         snap = inputs.snapshot(db,sid,True)
-        if not lib.can_use_snapshot(snap):
+        if not detail['document']['can_review']:
             raise ValueError('旧识别结果只供查阅，请从原 PDF 重新识别后核对入库')
         documents.append({'id':sid,'name':snap['name']})
         families = defaultdict(dict)

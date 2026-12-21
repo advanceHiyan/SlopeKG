@@ -59,6 +59,7 @@ Object.assign(childEnv,{DSH_HOME:spec.dsh_home,HOME:spec.user_home,USERPROFILE:s
   DSH_MAX_TOKENS_AS_SUCCESS:'false',SLOPEKG_DSH_MODULES:spec.modules,
   SLOPEKG_AGENT_WORKSPACE:spec.workspace,SLOPEKG_AGENT_TOOL_AUDIT:path.join(spec.control_dir,'tool_calls.jsonl'),
   SLOPEKG_DELIVERY_SHAPE:JSON.stringify(spec.delivery_shape??null),
+  SLOPEKG_TOOL_PROMPTS:JSON.stringify(spec.tool_prompts),
   SLOPEKG_RECOGNITION_PYTHON:spec.recognition_python,SLOPEKG_READING_MODE:spec.reading_mode??'image',
   SLOPEKG_DELIVERY_CHECK_SCRIPT:spec.delivery_check_script});
 for(const dir of [childEnv.APPDATA,childEnv.LOCALAPPDATA,childEnv.TEMP,childEnv.XDG_CONFIG_HOME,childEnv.XDG_CACHE_HOME])

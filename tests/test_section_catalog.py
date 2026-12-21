@@ -130,7 +130,7 @@ class SectionCatalogTests(unittest.TestCase):
         parsed = self.parsed(False)
         result = extract_domain_candidates(parsed)
         result["slopes"].append(dict(station="K99+001-K99+101", route_code="G777", document_id="anonymous"))
-        audit = build_processing_audit(parsed, result, {"nodes": [], "edges": []})
+        audit = build_processing_audit(parsed, result)
         self.assertFalse(audit["is_accuracy_measurement"])
         self.assertEqual(audit["summary"]["unconfirmed_heading"], 1)
         self.assertGreaterEqual(audit["summary"]["no_retained_section_source"], 1)

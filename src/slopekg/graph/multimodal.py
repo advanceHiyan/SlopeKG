@@ -10,7 +10,6 @@ import re
 from typing import Any, Iterable
 
 from ..core.storage import ensure_dir, write_json
-from .slope_attribution import suggest_slope_attributions
 
 
 MULTIMODAL_SCHEMA_VERSION = "1.0.0"
@@ -375,9 +374,6 @@ def build_multimodal_outputs(
     documents: Iterable[dict[str, Any]] = (),
     slope_ids: set[str] | None = None,
     active_pdf_asset_hrefs: Iterable[str] | None = None,
-    slopes: Iterable[dict[str, Any]] = (),
-    text_blocks: Iterable[dict[str, Any]] = (),
-    ocr_results: Iterable[dict[str, Any]] = (),
 ) -> dict[str, Any]:
     issues: list[dict[str, str]] = []
     discovered_assets = discover_assets(roots, project_root, issues=issues)
@@ -406,16 +402,6 @@ def build_multimodal_outputs(
     invalid_ids = {row["asset_id"] for row in issues if row["severity"] == "error"}
     for asset in assets:
         asset["validation_status"] = "invalid" if asset["id"] in invalid_ids else "valid"
-    attribution = suggest_slope_attributions(
-        assets, documents=document_rows, slopes=slopes,
-        text_blocks=text_blocks, ocr_results=ocr_results,
-    )
-    attribution_by_id = {row["asset_id"]: row for row in attribution["assets"]}
-    for asset in assets:
-        suggestion = attribution_by_id.get(asset["id"])
-        if suggestion:
-            asset["slope_candidate_status"] = suggestion["status"]
-            asset["slope_candidates"] = suggestion["candidates"]
     catalog = {
         "type": "Catalog",
         "stac_version": "1.1.0",
@@ -447,20 +433,17 @@ def build_multimodal_outputs(
             "assets_linked_to_slope": sum(1 for asset in assets if asset.get("slope_id")),
             "invalid_assets": sum(asset["validation_status"] == "invalid" for asset in assets),
             "assets_with_reviewed_slope": sum(bool(asset.get("slope_id")) and asset.get("slope_review_status") == "approved" and asset["validation_status"] == "valid" for asset in assets),
-            "slope_attribution_candidates": attribution["summary"],
         },
         "issues": issues,
         "limitations": [
-            "OCR页面证据仅统计当前解析结果引用的文件；历史渲染缓存保留在磁盘但不进入目录和图谱",
+            "OCR页面证据仅统计当前解析结果引用的文件；历史渲染缓存保留在磁盘但不进入目录",
             "当前盘点仅验证文件级资产目录和元数据完整性，不执行遥感变化检测或点云配准",
             "缺少原始空间样例时，坐标系、覆盖范围和采集时间保持未知",
             "PDF渲染图只能作为视觉证据，不能替代GeoTIFF、LAS/LAZ或原始三维模型",
-            "边坡归属候选仅由当前页面识别出的桩号生成，须对照原页人工核验；不会自动形成已审核归属或图谱边",
         ],
     }
     ensure_dir(output_dir)
     write_json(output_dir / "data_contract.json", multimodal_contract())
     write_json(output_dir / "asset_catalog.json", catalog)
     write_json(output_dir / "quality_report.json", quality)
-    write_json(output_dir / "slope_attribution_candidates.json", attribution)
-    return {"catalog": catalog, "quality": quality, "contract": multimodal_contract(), "attribution": attribution}
+    return {"catalog": catalog, "quality": quality, "contract": multimodal_contract()}

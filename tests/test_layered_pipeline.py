@@ -3,7 +3,7 @@ from __future__ import annotations
 import unittest
 import tempfile
 from pathlib import Path
-from tests.support import workspace_paths, sample_graph
+from tests.support import workspace_paths
 
 from slopekg.basic_scan.extractors import extract_section_facts, extract_stability_scenarios
 from slopekg.models.llm import DEEPSEEK_MAX_OUTPUT_TOKENS

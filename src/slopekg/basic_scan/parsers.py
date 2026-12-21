@@ -68,7 +68,6 @@ class PdfParser:
         text_sample_pages: int | None = None,
         page_callback: Callable[[int], None] | None = None,
         *,
-        generic: bool = False,
         selected_pages: list[int] | None = None,
     ) -> PdfParseResult:
         reader = PdfReader(str(file))
@@ -84,7 +83,7 @@ class PdfParser:
         source_ref = register(self.root, file)
         doc_id = basic_id(self.root, source_ref, doc_id)
         rel_path = source_ref['relative_path']
-        kind = "通用资料" if generic else infer_doc_kind(file.name)
+        kind = infer_doc_kind(file.name)
         page_limit = len(reader.pages) if text_sample_pages is None else min(len(reader.pages), text_sample_pages)
         documents = [
             {
@@ -112,10 +111,8 @@ class PdfParser:
         fitz_doc = open_fitz(file)
         plumber_doc = open_pdfplumber(file)
         try:
-            # Only Basic uses the shared sheet planner. Knowledge's generic
-            # text/table adapter must not silently gain an exclusion pass.
             sheets = {}
-            if not generic and fitz_doc is not None and page_limit > 0:
+            if fitz_doc is not None and page_limit > 0:
                 requested = sorted(selected) if selected is not None else list(range(1, page_limit + 1))
                 sheets = plan_sheets(fitz_doc, requested)
             for index, pypdf_page in enumerate(reader.pages):
@@ -199,7 +196,7 @@ class PdfParser:
                         }
                     )
 
-                if generic or classification["page_type"] == "table":
+                if classification["page_type"] == "table":
                     tables.extend(extract_tables(plumber_doc, index, doc_id, page_id, page_no))
 
                 if classification["needs_ocr"]:
@@ -354,9 +351,8 @@ def classify_page(
     table_candidate = looks_like_table(text)
     # Vector paths can be grid lines or outlined text. Page statistics alone
     # never establish that it is safe to suppress text extraction or OCR.
-    generic = kind == "通用资料"
-    scanned_signal = text_chars < 20 and image_count > 0 and (not generic or drawing_count < 10)
-    unresolved_graphics = not generic and text_chars < 120 and (drawing_count > 0 or geometry_unavailable)
+    scanned_signal = text_chars < 20 and image_count > 0
+    unresolved_graphics = text_chars < 120 and (drawing_count > 0 or geometry_unavailable)
 
     if table_candidate:
         page_type = "table"
@@ -366,7 +362,7 @@ def classify_page(
         page_type = "scanned"
     elif unresolved_graphics or (image_count > 0 and text_chars < 300):
         page_type = "mixed"
-    elif text_chars < (20 if generic else 1) and image_count == 0 and drawing_count == 0:
+    elif text_chars < 1 and image_count == 0 and drawing_count == 0:
         page_type = "blank"
     else:
         page_type = "native_text"
@@ -392,7 +388,7 @@ def classify_page(
 
     # A native table heading does not make its scanned rows readable.
     if (page_type == "mixed" and text_chars < 120) or (
-        page_type == "table" and not generic and text_chars < 120 and (image_count or unresolved_graphics)
+        page_type == "table" and text_chars < 120 and (image_count or unresolved_graphics)
     ):
         needs_ocr = True
         ocr_region = "full_page"

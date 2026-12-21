@@ -9,14 +9,12 @@ from typing import Any, Callable
 from ..config import PATHS, DemoPaths
 from ..core.deps import dependency_report
 from .extractors import extract_domain_candidates
-from ..graph.exporter import export_standalone_html
-from ..graph.graph_builder import attach_visual_assets, build_automatic_graph, write_graphml
 from ..graph.multimodal import build_multimodal_outputs
 from .ocr import OcrRunner, with_layout_groups
 from .geometry import project_ocr_boxes
 from .parsers import PdfParser, file_sha256, GEOMETRY_VERSION
 from ..evaluation.quality import evaluate_automatic_pipeline
-from ..graph.schema import build_completeness, interface_payload, schema_payload
+from ..graph.schema import interface_payload, schema_payload
 from ..core.provenance import runtime_identity, version_status
 from ..core.storage import (
     discover_pdf_files,
@@ -47,7 +45,7 @@ class LegacyPipeline:
         progress_callback: Callable[[int, str, str], None] | None = None,
     ) -> dict[str, Any]:
         if parse_mode != "basic":
-            raise ValueError("旧文字deep已移除；请选择basic或multimodal识别路线")
+            raise ValueError("旧文字deep已移除，请选择基读、整读或智能识别")
         if ocr_scope not in {"all", "changed"}:
             raise ValueError("ocr_scope must be 'all' or 'changed'")
         if ocr_device not in {"auto", "cpu", "gpu"}:
@@ -73,8 +71,6 @@ class LegacyPipeline:
                 )
             )
 
-        # Publish the native-text result before OCR. A slow or failed OCR pass must
-        # never leave the website pointing at a graph from an older PDF set.
         current_tasks = {row.get("id"): row for row in parsed["ocr_tasks"]}
         existing_ocr_results = [
             row for row in read_jsonl(self.paths.parsed_dir / "ocr_results.jsonl")
@@ -85,9 +81,9 @@ class LegacyPipeline:
         checkpoint_parsed = {**parsed, "ocr_results": existing_ocr_results}
         if existing_ocr_results:
             checkpoint_parsed["text_blocks"] = [*parsed["text_blocks"], *existing_ocr_results]
-        progress(52, "graph", "正在先发布原生文本基础图谱，避免OCR阻塞更新")
+        progress(52, "extracting", "正在先发布原生文本基读结果，避免OCR阻塞更新")
         checkpoint_extracted = extract_domain_candidates(checkpoint_parsed)
-        checkpoint_graph, checkpoint_evaluation = self.build_graph(
+        checkpoint_evaluation = self.publish_extraction(
             checkpoint_parsed,
             checkpoint_tasks,
             existing_ocr_results,
@@ -99,7 +95,6 @@ class LegacyPipeline:
             checkpoint_parsed,
             checkpoint_tasks,
             existing_ocr_results,
-            checkpoint_graph,
             checkpoint_extracted,
             checkpoint_evaluation,
             parse_mode="basic",
@@ -113,7 +108,7 @@ class LegacyPipeline:
             if ocr_scope == "changed"
             else all_ocr_tasks
         )
-        progress(55, "ocr", f"基础图谱已更新；正在处理 {len(selected_ocr_tasks)} 个按页识别任务")
+        progress(55, "ocr", f"基读结果已更新；正在处理 {len(selected_ocr_tasks)} 个按页识别任务")
         ocr_tasks, ocr_results = self.run_ocr(
             selected_ocr_tasks,
             max_pages=ocr_pages,
@@ -125,7 +120,7 @@ class LegacyPipeline:
             progress_callback=lambda current, total: progress(
                 55 + round(7 * current / max(total, 1)),
                 "ocr",
-                f"基础图谱已发布；按页识别 {current}/{total}",
+                f"基读结果已发布；按页识别 {current}/{total}",
             ),
         )
         parsed["ocr_results"] = ocr_results
@@ -134,25 +129,24 @@ class LegacyPipeline:
         progress(63, "extracting", "正在抽取边坡、工程属性与证据")
         same_text = ocr_results == existing_ocr_results
         extracted = checkpoint_extracted if same_text else extract_domain_candidates(parsed)
-        progress(68, "graph", "正在构建可独立使用的基础图谱")
+        progress(68, "extracting", "正在整理基读结果")
         if same_text and ocr_tasks == checkpoint_tasks:
-            graph, evaluation = checkpoint_graph, checkpoint_evaluation
+            evaluation = checkpoint_evaluation
         else:
-            graph, evaluation = self.build_graph(
+            evaluation = self.publish_extraction(
                 parsed, ocr_tasks, ocr_results, extracted, parse_mode="basic", activate=True
             )
-        progress(97, "writing", "正在写入图谱、评测和接口数据")
+        progress(97, "writing", "正在写入提取结果、评测和接口数据")
         state = self.publish_state(
             parsed,
             ocr_tasks,
             ocr_results,
-            graph,
             extracted,
             evaluation,
             parse_mode=parse_mode,
             publication_stage="completed",
         )
-        progress(100, "completed", "基础解析和图谱生成已完成")
+        progress(100, "completed", "基础解析和提取已完成")
         return state
 
     def load_parsed_documents(self) -> dict[str, list[dict[str, Any]]]:
@@ -270,7 +264,7 @@ class LegacyPipeline:
         write_jsonl(self.paths.parsed_dir / "ocr_results.jsonl", results)
         return updated_tasks, results
 
-    def build_graph(
+    def publish_extraction(
         self,
         parsed: dict[str, list[dict[str, Any]]],
         ocr_tasks: list[dict[str, Any]],
@@ -278,99 +272,39 @@ class LegacyPipeline:
         extracted: dict[str, Any],
         parse_mode: str,
         activate: bool,
-    ) -> tuple[dict[str, Any], dict[str, Any]]:
+    ) -> dict[str, Any]:
         if parse_mode != "basic":
-            raise ValueError("旧文字deep已移除，基础构图不接受模型候选")
-        graph = build_automatic_graph(parsed, extracted, [])
+            raise ValueError("旧文字deep已移除，基读不接受模型候选")
         multimodal = build_multimodal_outputs(
             [self.paths.assets_dir, self.paths.root / "data" / "multimodal"],
             self.paths.root, self.paths.output_dir / "multimodal",
             documents=parsed["documents"],
-            slope_ids={n["id"] for n in graph["nodes"] if n["type"] == "Slope"},
             active_pdf_asset_hrefs={
                 str(row.get("image_path"))
                 for row in [*ocr_tasks, *ocr_results]
                 if row.get("image_path")
             },
-            slopes=[n for n in graph["nodes"] if n["type"] == "Slope"],
-            text_blocks=parsed["text_blocks"],
-            ocr_results=ocr_results,
         )
-        attach_visual_assets(graph, multimodal["catalog"])
-        evaluation = evaluate_automatic_pipeline(extracted, graph)
+        evaluation = evaluate_automatic_pipeline(extracted)
         evaluation["multimodal"] = multimodal["quality"]["summary"]
-        graph["meta"]["pipeline"] = {
-            "producer": runtime_identity(),
-            "mode": "basic",
-            "layers": ["adaptive_pdf_parse", "deterministic_extraction"],
-            "documents": len(parsed["documents"]),
-            "pages": len(parsed["pages"]),
-            "text_blocks": len(parsed["text_blocks"]),
-            "tables": len(parsed["tables"]),
-            "ocr_tasks": len(ocr_tasks),
-            "ocr_done": sum(1 for item in ocr_tasks if item.get("status") == "done"),
-            "ocr_engine_missing": sum(1 for item in ocr_tasks if item.get("status") == "engine_missing"),
-            "ocr_results": len(ocr_results),
-            "generated_at": datetime.now().isoformat(timespec="seconds"),
-            "manual_seed_used": False,
-            "source_documents": [
-                {
-                    "file_name": row.get("file_name"),
-                    "size_bytes": row.get("source_size_bytes"),
-                    "mtime_ns": row.get("source_mtime_ns"),
-                    "sha256": row.get("source_sha256"),
-                }
-                for row in parsed["documents"]
-            ],
-            "note": "图谱仅依据提交文档自动发现、抽取和校验生成；人工复核不是运行前置条件。",
-        }
-        graph["meta"]["dependencies"] = dependency_report()
-        completeness = build_completeness(graph)
-        graph["meta"]["completeness"] = completeness["summary"]
-        self.write_graph_outputs(graph, parse_mode=parse_mode, activate=activate)
         write_json(self.paths.schema_json, schema_payload())
-        write_json(self.paths.output_dir / f"completeness.{parse_mode}.json", completeness)
         write_json(self.paths.interfaces_json, interface_payload())
         ensure_dir(self.paths.extracted_dir)
-        # Keep source-specific assertions in one sidecar only. The graph can still
-        # publish its merged view for standalone exploration and export.
         summary = {k:v for k,v in extracted.items() if k!='document_assertions'}
         write_json(self.paths.extracted_dir / "extraction_summary.json", summary)
         write_jsonl(self.paths.extracted_dir / "slopes.jsonl", extracted.get("slopes", []))
         write_jsonl(self.paths.extracted_dir / f"property_assertions.{parse_mode}.jsonl", extracted.get("document_assertions", []))
-        write_json(self.paths.extracted_dir / f"processing_audit.{parse_mode}.json", graph["processing_audit"])
         write_json(self.paths.output_dir / f"evaluation.{parse_mode}.json", evaluation)
         if activate:
-            write_json(self.paths.completeness_json, completeness)
             write_json(self.paths.evaluation_json, evaluation)
-        return graph, evaluation
+        return evaluation
 
-    def write_graph_outputs(self, graph: dict[str, Any], *, parse_mode: str, activate: bool) -> None:
-        ensure_dir(self.paths.graph_dir)
-        ensure_dir(self.paths.web_data_dir)
-        if parse_mode != "basic":
-            raise ValueError("旧文字deep已移除，只能发布basic图谱")
-        mode_graph = self.paths.basic_graph_json
-        write_json(mode_graph, graph)
-        write_json(self.paths.graph_dir / f"{parse_mode}_graph.json", graph)
-        write_graphml(self.paths.graph_dir / f"{parse_mode}.graphml", graph)
-        if not activate:
-            return
-        write_json(self.paths.graph_json, graph)
-        write_json(self.paths.graph_dir / "nodes.json", graph["nodes"])
-        write_json(self.paths.graph_dir / "edges.json", graph["edges"])
-        write_json(self.paths.graph_dir / "evidence.json", graph["evidence"])
-        write_jsonl(self.paths.graph_dir / "nodes.jsonl", graph["nodes"])
-        write_jsonl(self.paths.graph_dir / "edges.jsonl", graph["edges"])
-        write_jsonl(self.paths.graph_dir / "evidence.jsonl", graph["evidence"])
-        write_graphml(self.paths.graph_dir / "demo.graphml", graph)
 
     def make_state(
         self,
         parsed: dict[str, list[dict[str, Any]]],
         ocr_tasks: list[dict[str, Any]],
         ocr_results: list[dict[str, Any]],
-        graph: dict[str, Any],
         extracted: dict[str, Any],
         evaluation: dict[str, Any],
         parse_mode: str,
@@ -386,12 +320,11 @@ class LegacyPipeline:
                 ocr_device_counts[str(device)] = ocr_device_counts.get(str(device), 0) + 1
         return {
             "updated_at": datetime.now().isoformat(timespec="seconds"),
-            "producer": graph.get("meta", {}).get("pipeline", {}).get("producer"),
+            "producer": runtime_identity(),
             "parse_mode": parse_mode,
             "publication_stage": publication_stage,
             "requested_parse_mode": parse_mode,
             "processing_status": "completed",
-            "base_layer_available": self.paths.basic_graph_json.exists(),
             "dependencies": dependency_report(),
             "parsed": {
                 "documents": len(parsed["documents"]),
@@ -404,18 +337,12 @@ class LegacyPipeline:
                 "ocr_device_counts": ocr_device_counts,
                 "ocr_geometry_issues": sum(bool(row.get("geometry_issue")) for row in ocr_results),
             },
-            "graph": graph["meta"]["stats"],
-            "completeness": graph["meta"].get("completeness", {}),
             "extracted": extracted.get("stats", {}),
             "evaluation": evaluation,
             "outputs": {
-                "graph_json": str((self.paths.web_data_dir / "demo_graph.json").relative_to(self.paths.root)),
-                "basic_graph_json": str(self.paths.basic_graph_json.relative_to(self.paths.root)),
-                "graphml": str((self.paths.graph_dir / "demo.graphml").relative_to(self.paths.root)),
                 "parsed_dir": str(self.paths.parsed_dir.relative_to(self.paths.root)),
                 "assets_dir": str(self.paths.assets_dir.relative_to(self.paths.root)),
                 "schema_json": str(self.paths.schema_json.relative_to(self.paths.root)),
-                "completeness_json": str(self.paths.completeness_json.relative_to(self.paths.root)),
                 "interfaces_json": str(self.paths.interfaces_json.relative_to(self.paths.root)),
                 "extracted_dir": str(self.paths.extracted_dir.relative_to(self.paths.root)),
                 "evaluation_json": str(self.paths.evaluation_json.relative_to(self.paths.root)),
@@ -427,7 +354,6 @@ class LegacyPipeline:
         parsed: dict[str, list[dict[str, Any]]],
         ocr_tasks: list[dict[str, Any]],
         ocr_results: list[dict[str, Any]],
-        graph: dict[str, Any],
         extracted: dict[str, Any],
         evaluation: dict[str, Any],
         *,
@@ -438,7 +364,6 @@ class LegacyPipeline:
             parsed,
             ocr_tasks,
             ocr_results,
-            graph,
             extracted,
             evaluation,
             parse_mode,
@@ -447,20 +372,6 @@ class LegacyPipeline:
         recognition_only = getattr(self, 'recognition_only', False)
         if recognition_only:
             state['workflow'] = 'recognition_to_library'
-        write_json(self.paths.state_json, state)
-        write_json(self.paths.basic_state_json, state)
-        if recognition_only:
-            return state
-        standalone_path = self.paths.output_dir / "share" / "SlopeKG_成果展示_离线版.html"
-        export_result = export_standalone_html(
-            standalone_path,
-            paths=self.paths,
-            graph_mode="active",
-            graph_override=graph,
-            completeness_override=build_completeness(graph),
-        )
-        state["standalone_export"] = export_result
-        state["outputs"]["standalone_html"] = str(standalone_path.relative_to(self.paths.root))
         write_json(self.paths.state_json, state)
         write_json(self.paths.basic_state_json, state)
         return state
@@ -481,16 +392,8 @@ class LegacyPipeline:
                     "ocr_status_counts": {},
                 },
             }
-        state["graph_available"] = self.paths.graph_json.exists()
         state["runtime"] = runtime_identity()
         state["version_status"] = version_status(state.get("producer"))
-        state["layer_versions"] = {
-            name: version_status(read_json(path, {}).get("producer")) if graph_path.exists() else "absent"
-            for name, path, graph_path in (
-                ("basic", self.paths.basic_state_json, self.paths.basic_graph_json),
-            )
-        }
-        state["layer_versions"]["deep"] = "removed"
         return state
 
     def parsed_table(self, name: str) -> list[dict[str, Any]]:
@@ -514,18 +417,6 @@ class LegacyPipeline:
         if name not in allowed:
             raise KeyError(name)
         return read_jsonl(self.paths.extracted_dir / allowed[name])
-
-
-def graph_matches_documents(graph: dict[str, Any], documents: list[dict[str, Any]]) -> bool:
-    expected = {
-        (row.get("file_name"), row.get("source_size_bytes"), row.get("source_mtime_ns"), row.get("source_sha256"))
-        for row in documents
-    }
-    actual = {
-        (row.get("file_name"), row.get("size_bytes"), row.get("mtime_ns"), row.get("sha256"))
-        for row in graph.get("meta", {}).get("pipeline", {}).get("source_documents", [])
-    }
-    return bool(expected) and expected == actual
 
 
 def ocr_result_is_current(result: dict[str, Any], task: dict[str, Any] | None) -> bool:

@@ -1,7 +1,6 @@
 """Explicitly open development checkpoints; never imported into model prompts."""
 from __future__ import annotations
 
-import copy
 import hashlib
 import json
 import re
@@ -10,12 +9,6 @@ from pathlib import Path
 
 from ..core.storage import read_json, write_json
 
-OPEN_CASES = {
-    'G359': ('open-g359', 'add4ffe1054112eafdb441e490767b9214f1dead8a9af0229f99dc578c59f659'),
-    'G209-report': ('open-report', '48c5da9cf568db6af93fee6ce5df0b579f8c511a762b6c5167505a3403c05c0e'),
-    'paper': ('open-paper', '01015fc12c9f8a74b7275a5c6d89685fa258ae73d4d184454944157c520c28b1'),
-    'guide': ('open-guide', '113cb4d072120fd77e61c5a9b973be4d62df1af0a56c56701bc64c7a1360a928'),
-}
 FIELDS = {'object', 'field', 'value', 'unit', 'unit_basis', 'scope', 'role', 'condition', 'time', 'qualifier', 'status'}
 
 
@@ -23,58 +16,8 @@ def dataset_hash(dataset):
     return hashlib.sha256(json.dumps(dataset, ensure_ascii=False, sort_keys=True).encode('utf-8')).hexdigest()
 
 
-def _builtins(paths):
-    from .recognition_debug import _store, _documents, _safe_location
-    export = read_json(_safe_location(paths.root / 'outputs/知联调试/debug_data.json', paths.root), {})
-    result = []
-    for case in export.get('cases', []):
-        if case.get('id') not in OPEN_CASES:
-            continue
-        run_id, expected_hash = OPEN_CASES[case['id']]
-        if case.get('original_sha256') != expected_hash:
-            raise ValueError('开放样例身份与冻结来源不一致')
-        run, _ = _store(paths, 'knowledge', run_id)
-        docs = _documents(paths, run, run_id)
-        if len(docs) != 1:
-            continue
-        doc = docs[0]
-        relative = _store_path(paths, run_id).relative_to(paths.root).as_posix()
-        variant = next((v for v in case['variants'] if v['doc']['source_sha256'] == doc['source_sha256']
-                       and v['path'].replace('\\', '/') == relative), None)
-        if not variant:
-            raise ValueError('开放样例预测版本无法对应')
-        descriptor = {'route': 'knowledge', 'run_id': run_id, 'document': doc['id'],
-            'source_sha256': doc['source_sha256'], 'original_sha256': expected_hash,
-            'source_name': case['source_name'], 'page_map': variant.get('page_map', {}),
-            'input_pages': doc.get('source_page_count'), 'tested_original_pages': case.get('tested_original_pages', [])}
-        points = []
-        by_id = {p['id']: p for p in case.get('points', [])}
-        latest = {r['point_id']: r.get('after', {}) for r in case.get('latest_review', {}).get('rows', [])}
-        for row in case.get('judgments', []):
-            point_id = row['point_id']
-            expected = copy.deepcopy(by_id.get(point_id, {}).get('expected', {}))
-            review = latest.get(point_id, row.get('knowledge', {})) if case['id'] == 'G359' else row.get('knowledge', {})
-            # Historical review is bound to the exact saved prediction hash.
-            # New predictions only get the generic rule check / review queue.
-            points.append({'id': point_id, 'label': ' · '.join(str(expected[k]) for k in ['field', 'value'] if expected.get(k)) or point_id,
-                'pages': row.get('pages', []), 'carrier': row.get('carrier', ''), 'expected': expected,
-                'description': review.get('reason_zh', review.get('reason', '')), 'checks': [],
-                'historical_review': review, 'historical_run_sha256': variant['run_sha256'],
-                'expert_validated': False})
-        dataset = {'id': 'builtin-' + case['id'].lower(), 'name': case['title'], 'kind': 'open_development',
-            'source': descriptor, 'points': points, 'built_in': True,
-            'note': '仅限已开放开发检查点。历史结论原样保留且绑定原预测；不作为新模型评分或独立验收。部分旧检查点元数据仍待核。'}
-        result.append(dataset)
-    return result
-
-
-def _store_path(paths, run_id):
-    from .recognition_debug import OPEN_RUNS
-    return paths.root / OPEN_RUNS[run_id][1]
-
-
 def list_datasets(paths):
-    rows = _builtins(paths)
+    rows = []
     for file in (paths.output_dir / 'debug-datasets').glob('ds_*.json'):
         if re.fullmatch(r'ds_[a-f0-9]{24}\.json', file.name):
             rows.append(read_json(file))
@@ -85,9 +28,7 @@ def list_datasets(paths):
 def get_dataset(paths, identifier):
     if not isinstance(identifier, str):
         raise ValueError('无效数据集ID')
-    if identifier.startswith('builtin-'):
-        dataset = next((d for d in _builtins(paths) if d['id'] == identifier), None)
-    elif re.fullmatch(r'ds_[a-f0-9]{24}', identifier):
+    if re.fullmatch(r'ds_[a-f0-9]{24}', identifier):
         dataset = read_json(paths.output_dir / 'debug-datasets' / (identifier + '.json'))
     else:
         dataset = None
@@ -97,7 +38,7 @@ def get_dataset(paths, identifier):
 
 
 def save_dataset(paths, body):
-    from .recognition_debug import _document, debug_source
+    from .recognition_debug import STAGES, _document, _source_page_count, debug_source
     if body.get('open_development') is not True:
         raise ValueError('只能登记已开放开发资料，不能导入隐藏或曾作为隐藏集的原件')
     name, points, source = body.get('name'), body.get('points'), body.get('source')
@@ -106,12 +47,12 @@ def save_dataset(paths, body):
     if not isinstance(points, list) or not 1 <= len(points) <= 1000:
         raise ValueError('请提供1～1000个测试点')
     common = {k: source.get(k) for k in ['route', 'run_id', 'document']}
-    run, _, doc = _document(paths, **common)
+    if common['route'] not in STAGES:
+        raise ValueError('请选择现行识别路线的已保存记录')
+    _, _, doc = _document(paths, **common)
     debug_source(paths, **common)
     validated, seen = [], set()
-    count = doc.get('source_page_count', doc.get('pages', 0))
-    if isinstance(count, list):
-        count = len(count)
+    count = _source_page_count(doc)
     for index, point in enumerate(points):
         if not isinstance(point, dict):
             raise ValueError('测试点必须是对象')

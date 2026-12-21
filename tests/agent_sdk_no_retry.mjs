@@ -8,6 +8,7 @@ import path from 'node:path';
 import test from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
+import {toolPrompts} from './agent_sdk_prompts.mjs';
 
 const modules=process.argv[2]??JSON.parse(await fs.readFile(
   new URL('../.private/agent-runtime/runtime.json',import.meta.url),'utf8')).modules;
@@ -18,10 +19,12 @@ const temp=await fs.realpath(os.tmpdir());
 test('run.mjs stops on an ambiguous gateway failure without a retry or a delivery repair',async t=>{
   const root=await fs.mkdtemp(path.join(temp,'slopekg-sdk-no-retry-'));
   const calls=[];
+  let sentTools;
   const server=http.createServer(async(req,res)=>{
     let raw='';
     for await(const chunk of req)raw+=chunk;
     const body=JSON.parse(raw);
+    sentTools=body.tools;
     calls.push({method:req.method,path:req.url,synthetic:req.headers.authorization==='Bearer '+token,
       model:body.model,max_tokens:body.max_tokens});
     // Any retry gets a non-retryable error, so even a regression terminates promptly.
@@ -44,6 +47,7 @@ test('run.mjs stops on an ambiguous gateway failure without a retry or a deliver
     dsh_home:path.join(root,'dsh'),user_home:path.join(root,'user'),
     model:'deepseek-flash',max_tokens:maxTokens,reasoning_effort:'max',
     system_prompt:'Synthetic offline test.',task_prompt:'Return a single word.',
+    tool_prompts:toolPrompts(),
     session_id:'synthetic-no-retry',timeout_seconds:45,
   };
   const launch=path.join(control,'launch.json');
@@ -64,6 +68,9 @@ test('run.mjs stops on an ambiguous gateway failure without a retry or a deliver
   assert.ok(files.includes('compatibility.json'),result.stderr);
   assert.deepEqual(calls,[{method:'POST',path:'/chat/completions',synthetic:true,
     model:'deepseek-flash',max_tokens:maxTokens}]);
+  const view=sentTools.find(t=>t.function.name==='view_image').function;
+  assert.equal(view.description,spec.tool_prompts.view_image);
+  assert.equal(view.parameters.properties.scale.description,spec.tool_prompts.scale);
   assert.deepEqual(repairs,[]);
   const completion=JSON.parse(await fs.readFile(path.join(control,'sdk-completion.json'),'utf8'));
   assert.equal(completion.status,'failed');

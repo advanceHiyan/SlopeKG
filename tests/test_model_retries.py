@@ -1,4 +1,4 @@
-"""Focused offline checks for bounded transient retries and partial-page scope."""
+"""Focused offline checks for bounded transient retries and concurrency."""
 import asyncio
 import json
 from pathlib import Path
@@ -7,20 +7,12 @@ import threading
 import time
 import unittest
 
-from slopekg.knowledge_scan.knowledge_settings import KnowledgeSettings
-from slopekg.visual_scan.visual_runtime import VisualRuntime
-from slopekg.visual_scan.visual_contract import ContractError
+from slopekg.document_scan.document_settings import DocumentSettings, VERSION
+from slopekg.recognition.model_runtime import ModelRuntime
+from slopekg.recognition.page_evidence import ContractError
 from slopekg.models.model_client import ModelError
+from slopekg.models.prompts import Document
 from slopekg.core.storage import read_json
-from slopekg.knowledge_scan.knowledge_pipeline import KnowledgePipeline
-from tests.test_knowledge_pipeline import document
-from tests.test_knowledge_v3 import BatchModel
-from tests.test_knowledge_ownership import fixture
-from slopekg.knowledge_scan.knowledge_ownership import (
-    explicit_section_owners,
-    ambiguous_entity_labels,
-)
-from slopekg.knowledge_scan.knowledge_composition import composition_jobs
 
 
 class Responses:
@@ -40,8 +32,10 @@ def http_error(status, **kwargs):
 
 class BoundedRetryTests(unittest.TestCase):
     def runtime(self, model, root, **settings):
-        return VisualRuntime(model, model, Path(root),
-            KnowledgeSettings(retry_backoff_seconds=0, **settings))
+        options = {'retry_backoff_seconds':0, 'max_transient_retries':2, 'transient_retry_budget':3, **settings}
+        return ModelRuntime(model, model, Path(root), DocumentSettings(**options),
+                            version=VERSION, system=Document.SYSTEM)
+
     def ask(self, runtime, name='one', validate=lambda a: a):
         return runtime.ask('fixture', 'read', {'name': name}, [], validate)
 
@@ -115,33 +109,3 @@ class BoundedRetryTests(unittest.TestCase):
             asyncio.run(run())
             self.assertLessEqual(runtime.peak_concurrency, 6)
             self.assertGreater(model.peak, 1)
-
-
-class SelectedPageTests(unittest.TestCase):
-    def test_shared_class_label_cannot_steal_a_named_object_subsection(self):
-        doc = fixture()
-        doc['entities'].append({'id':'G','name':'Reactor','kind':'entity','context':'','aliases':[]})
-        doc['units'].insert(1,{'id':'generic-heading','page':1,'text':'1.1.1 Reactor inspection','bbox':[0,0,1,1]})
-        self.assertEqual(ambiguous_entity_labels(doc), {'G'})
-        self.assertEqual(explicit_section_owners(doc)['a']['owner_id'], 'A')
-        doc['ambiguous_entity_ids']=['G'];doc['entities'][-1]['unit_ids']=['a','b']
-        self.assertFalse(any(j['entity_id']=='G' for j in composition_jobs(doc,KnowledgeSettings())))
-        self.assertEqual(doc['entities'][-1]['status'],'identity_requires_review')
-        doc['entities'][0]['context']=doc['entities'][1]['context']='Reactor'
-        self.assertEqual(ambiguous_entity_labels(doc), set())
-
-    def test_only_selected_pages_enter_model_context_and_whole_source_stays_partial(self):
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp); source = root / 'anonymous.pdf'; document(source); model = BatchModel()
-            run = KnowledgePipeline(model, root / 'out').run([source], page_selections={str(source): [1, 5, 7]})
-            doc = run['documents'][0]
-            self.assertEqual({u['page'] for u in doc['units']}, {1, 5, 7})
-            self.assertEqual(doc['coverage']['unselected_pages'], [2, 3, 4, 6])
-            self.assertEqual(run['processing_status'], 'partial')
-            self.assertEqual(run['summary']['pages'], 3)
-            for _, context in model.events:
-                spans = context.get('source_spans', []) + [s for c in context.get('chunks', []) for s in c['spans']]
-                self.assertTrue(all(s['page'] in {1, 5, 7} for s in spans))
-
-
-if __name__ == '__main__': unittest.main()

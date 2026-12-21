@@ -1,4 +1,4 @@
-"""Explicit fifth-route launcher; no model call for --prepare-only/--preflight-only."""
+"""Explicit Agent launcher; no model call for --prepare-only/--preflight-only."""
 import argparse
 import json
 from pathlib import Path
@@ -13,7 +13,7 @@ from slopekg.core.pipeline_lock import pipeline_run_guard
 
 
 def main():
-    parser=argparse.ArgumentParser(description='自主 Agent：DSH SDK第五路')
+    parser=argparse.ArgumentParser(description='智能识别（DSH SDK）')
     group=parser.add_mutually_exclusive_group(required=True)
     group.add_argument('--input-pack',type=Path)
     group.add_argument('--pdf',type=Path,action='append')

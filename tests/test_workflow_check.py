@@ -12,7 +12,6 @@ class WorkflowCheckTests(unittest.TestCase):
     def payloads(self):
         return {
             "/api/documents": {"count": 0, "rows": []},
-            "/api/graph": {"nodes": [], "edges": []},
             "/api/rules/library": {"publication_status": "not_generated", "execution_enabled": False},
             "/api/multimodal/assets": {"count": 0, "assets": []},
             "/api/multimodal/quality": {"summary": {}},
@@ -30,7 +29,7 @@ class WorkflowCheckTests(unittest.TestCase):
     def test_empty_sources_are_waiting_not_successful_acceptance(self):
         result = self.run_check(self.payloads())
         self.assertEqual(result["status"], "partial")
-        self.assertEqual(result["counts"], {"waiting": 9, "passed": 1})
+        self.assertEqual(result["counts"], {"waiting": 7, "passed": 1})
         self.assertFalse(result["exports"])
 
     def test_disconnected_server_does_not_hide_other_check_results(self):
@@ -38,40 +37,16 @@ class WorkflowCheckTests(unittest.TestCase):
             raise ConnectionError("local service unavailable")
         result = run_workflow_checks(fail, Mock())
         self.assertEqual(result["status"], "failed")
-        self.assertEqual(len(result["checks"]), 10)
-        self.assertEqual(result["counts"], {"failed": 8, "waiting": 2})
+        self.assertEqual(len(result["checks"]), 8)
+        self.assertEqual(result["counts"], {"failed": 7, "waiting": 1})
 
-    def test_unparsed_source_is_a_failure_even_if_old_graph_exists(self):
+    def test_unparsed_source_is_a_failure(self):
         payloads = self.payloads()
         payloads["/api/documents"] = {"count": 1, "rows": [{"file_name": "new.pdf", "parsed": False, "stale": False}]}
         result = self.run_check(payloads)
         self.assertEqual(self.by_id(result, "documents")["status"], "failed")
         self.assertIn("尚未解析", self.by_id(result, "documents")["detail"]["message"])
 
-    def test_graph_broken_relationship_is_reported(self):
-        payloads = self.payloads()
-        payloads["/api/graph"] = {"nodes": [{"id": "s1", "type": "Slope"}],
-                                  "edges": [{"source": "s1", "target": "missing"}]}
-        result = self.run_check(payloads)
-        self.assertIn("不存在的实体", self.by_id(result, "graph")["detail"]["message"])
-
-    def test_published_graph_and_completeness_must_share_slope_and_source_versions(self):
-        payloads = self.payloads()
-        payloads["/api/documents"] = {"count": 1, "rows": [{"file_name": "sample.pdf", "parsed": True, "stale": False}]}
-        slope = {"id": "s1", "type": "Slope"}
-        payloads["/api/graph"] = {"nodes": [slope], "edges": [], "meta": {"pipeline": {"source_documents": [{"file_name": "sample.pdf", "sha256": "version1"}]}}}
-        payloads["/api/parsed/documents"] = {"rows": [{"file_name": "sample.pdf", "source_sha256": "version1"}]}
-        payloads["/api/slopes"] = {"count": 1, "rows": [slope]}
-        payloads["/api/slopes/s1"] = {"slope": slope}
-        payloads["/api/completeness"] = {"reports": [{"slope_id": "s1"}], "summary": {"ready": 0}}
-        result = self.run_check(payloads)
-        self.assertEqual(self.by_id(result, "documents")["status"], "passed")
-        self.assertEqual(self.by_id(result, "graph")["status"], "passed")
-        payloads["/api/parsed/documents"]["rows"][0]["source_sha256"] = "version2"
-        payloads["/api/completeness"]["reports"][0]["slope_id"] = "different"
-        result = self.run_check(payloads)
-        self.assertEqual(self.by_id(result, "documents")["status"], "failed")
-        self.assertEqual(self.by_id(result, "graph")["status"], "failed")
 
     def test_manual_rules_are_visible_even_before_source_extraction(self):
         payloads = self.payloads()
@@ -84,10 +59,10 @@ class WorkflowCheckTests(unittest.TestCase):
         calls = 0
         def get(path):
             nonlocal calls
-            if path == "/api/graph":
+            if path == "/api/documents":
                 calls += 1
                 if calls > 1:
-                    return {"nodes": [], "edges": [], "version": "changed"}
+                    return {"count": 1, "rows": [{}]}
             return copy.deepcopy(payloads[path])
         result = run_workflow_checks(get, Mock())
         self.assertEqual(self.by_id(result, "unchanged")["status"], "failed")

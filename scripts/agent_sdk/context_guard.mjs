@@ -4,7 +4,7 @@ import path from 'node:path';
 export const name='slopekg-context-guard';
 export const inject=['compaction','tokenMeter'];
 
-async function releaseReviewedImages(session,meter,file,signal){
+async function releaseReviewedImages(session,meter,file,signal,placeholder){
   let checkpoint;
   try{checkpoint=JSON.parse(await fs.readFile(file,'utf8'));}
   catch(error){
@@ -34,7 +34,7 @@ async function releaseReviewedImages(session,meter,file,signal){
     if(args?.path!==row.path)continue;
     verified.delete(call.seq);
     const content=result.content.map(block=>block.type==='image'
-      ?{type:'text',text:'\n[此图的阅读记录已保存。如需复核，可用原参数再次调用 view_image。]'}:block);
+      ?{type:'text',text:placeholder}:block);
     // The native meter consumes the price on the immediately following replace.
     // Session.append snapshots the new message, preserving the original event.
     session.append('compaction/prune',{shadowedRange:{start:seq,end:seq},shadowedSeqs:[seq],
@@ -48,8 +48,9 @@ export function apply(ctx){
   const audit=process.env.SLOPEKG_AGENT_TOOL_AUDIT;
   if(audit&&process.env.SLOPEKG_READING_MODE!=='ocr'){
     const file=path.join(path.dirname(audit),'reading-checkpoint.json');
+    const placeholder=JSON.parse(process.env.SLOPEKG_TOOL_PROMPTS).image_released;
     ctx.on('agent/pre-step',async({agent,signal},next)=>{
-      await releaseReviewedImages(agent.session,ctx.tokenMeter,file,signal);
+      await releaseReviewedImages(agent.session,ctx.tokenMeter,file,signal,placeholder);
       return next();
     },{prepend:true});
   }

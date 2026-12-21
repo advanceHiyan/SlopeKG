@@ -48,11 +48,10 @@ class BasicSheetArchiveTests(TestCase):
         self.assertEqual([t["page"] for t in result.ocr_tasks], [1, 2, 3])
         self.assertTrue(all(t["region"] == "full_page" for t in result.ocr_tasks))
 
-    def test_planner_receives_only_requested_physical_pages_and_not_generic_input(self):
+    def test_planner_receives_only_requested_physical_pages(self):
         with patch("slopekg.basic_scan.parsers.plan_sheets", return_value={}) as planner:
             self.parser.parse(self.source, selected_pages=[4, 2])
             self.parser.parse(self.source, text_sample_pages=2)
-            self.parser.parse(self.source, generic=True, selected_pages=[2])
         self.assertEqual([call.args[1] for call in planner.call_args_list], [[2, 4], [1, 2]])
 
     def test_no_geometry_backend_keeps_vector_and_scanned_rows_eligible_for_ocr(self):

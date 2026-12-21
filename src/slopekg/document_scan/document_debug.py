@@ -1,9 +1,10 @@
-"""Read-only fourth-route views. Every trace is bound to a saved run and IDs.
+"""Read-only document recognition views. Every trace is bound to a saved run and IDs.
 
 No recognition, matching by answer text, or new model requests happen here.
 The full provider exchange remains available through the shared call endpoint.
 """
 import json
+from ..models.prompts import INPUT_PREFIX
 
 
 def _evidence(rows):
@@ -54,7 +55,7 @@ def document_rows(run, doc, stage):
 
 def _context(inp):
     try:
-        result = json.loads(inp['prompt'].split('\n输入：', 1)[1])
+        result = json.loads(inp['prompt'].split(INPUT_PREFIX, 1)[1])
         return result if isinstance(result, dict) else {}
     except (KeyError, IndexError, ValueError):
         return {}

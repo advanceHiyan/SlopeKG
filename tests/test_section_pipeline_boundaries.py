@@ -1,8 +1,7 @@
-"""Exercise the public extraction/graph entry points with independent layouts."""
+"""Exercise the public extraction entry points with independent layouts."""
 import unittest
 
 from slopekg.basic_scan.extractors import extract_domain_candidates
-from slopekg.graph.graph_builder import build_automatic_graph
 
 
 class SectionPipelineBoundaryTests(unittest.TestCase):
@@ -22,7 +21,7 @@ class SectionPipelineBoundaryTests(unittest.TestCase):
         return dict(id='factor', document_id='anonymous', page=page, bbox=[35, y, 260, y+50],
                     rows=[['工况', 'Fs'], ['天然', '1.41']])
 
-    def test_same_panel_sibling_does_not_pollute_slope_or_graph(self):
+    def test_same_panel_sibling_does_not_pollute_slope(self):
         parsed = self.parsed([self.block('subject', 1, f'3.2.1 {self.a} 崩塌', 100),
             self.block('real', 1, '基本情况：该段边坡存在裂缝。', 125),
             self.block('sibling', 1, '3.3 区域地形说明', 150),
@@ -31,8 +30,6 @@ class SectionPipelineBoundaryTests(unittest.TestCase):
         self.assertNotIn('slope_height_max_m', result['section_facts'][0])
         self.assertTrue(result['section_facts'][0]['deformation_observations'])
         self.assertIsNone(result['engineering_records'][0]['station'])
-        graph = build_automatic_graph(parsed, result, [])
-        self.assertFalse(any(n['props'].get('slope_height_max_m') == 80 for n in graph['nodes']))
 
     def test_detached_factor_and_mode_do_not_close_real_continuation(self):
         for value in ['1.37', '2.64']:
@@ -77,9 +74,6 @@ class SectionPipelineBoundaryTests(unittest.TestCase):
                 self.assertEqual(record['station'], self.b)
                 self.assertEqual(record['section_catalog_id'], catalog['id'])
                 self.assertEqual(set(record['section_heading_block_ids']), {b['id'] for b in heading})
-                graph = build_automatic_graph(parsed, result, [])
-                slope = next(n for n in graph['nodes'] if n['type'] == 'Slope' and self.b in n['label'])
-                self.assertTrue(any(e['source'] == slope['id'] and e['relation'] == 'HAS_STABILITY_ANALYSIS' for e in graph['edges']))
 
     def test_unconfirmed_wrapped_subject_blocks_previous_owner(self):
         parsed = self.parsed([self.block('old', 1, f'3.2.1 {self.a} 崩塌', 100),

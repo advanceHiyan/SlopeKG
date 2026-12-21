@@ -70,6 +70,7 @@ async function replay(t, {events, cancelled = false, timeout = false, checks = [
     reasoning_effort: 'high', expected_version: 'test', gateway_url: 'http://127.0.0.1:1',
     recognition_python: python, delivery_check_script: checkScript + '.py',
     system_prompt: 'fixture', task_prompt: 'first', delivery_repair_prompt: 'repair',
+    tool_prompts: {diagnostics_prefix:'[fixture diagnostics]'},
     session_id: 'agent-replay', timeout_seconds: timeout ? 0.1 : null};
   const launch = path.join(control, 'launch.json');
   await fs.writeFile(launch, JSON.stringify(spec));

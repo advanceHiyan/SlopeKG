@@ -8,6 +8,8 @@ from decimal import Decimal, InvalidOperation
 import re
 import unicodedata
 
+from ..models.prompts import FormFeedback
+
 # Decimal powers relative to the common unit of each dimension.
 _UNITS = {
     'mm/d': ('daily_rainfall', 0),
@@ -58,7 +60,7 @@ def unit_name(value):
 
 def _convert(raw, unit, target):
     if unit not in _UNITS or target not in _UNITS or _UNITS[unit][0] != _UNITS[target][0]:
-        raise ValueError('数值单位与该字段不一致，请核实原单位')
+        raise ValueError(FormFeedback.ORIGINAL_UNIT)
     v = Decimal(raw).as_tuple()
     result = Decimal((v.sign, v.digits, v.exponent + _UNITS[unit][1] - _UNITS[target][1]))
     return result
@@ -76,7 +78,7 @@ def _check(x, bounds):
 def number(spec, raw, unit=''):
     """Return a typed quantity. Preserve decimals as text across JSON clients."""
     if type(raw) not in (str, int, float) or len(str(raw)) > 200:
-        raise ValueError('请填写一项数值或区间')
+        raise ValueError(FormFeedback.SINGLE_VALUE)
     raw = format(Decimal(str(raw)), 'f') if type(raw) is float else str(raw)
     word = numeric_text(raw).strip()
     if re.search(r'\d\s+\d', word):
@@ -89,15 +91,15 @@ def number(spec, raw, unit=''):
     if ratio:
         about, left, right = ratio.groups()
         if '坡比' not in choices or declared not in ('', '坡比') or min(Decimal(left), Decimal(right)) <= 0:
-            raise ValueError('坡比须为两个正数，不能作角度或普通数值')
+            raise ValueError(FormFeedback.RATIO_VALUE)
         return {'ratio':[left,right],'unit':'坡比', **({'about':True} if about else {})}
     m = _PATTERN.fullmatch(word)
     if not m:
-        raise ValueError('请保留数值、区间或上下限，其他说明放在原文依据中')
+        raise ValueError(FormFeedback.NUMBER_ONLY)
     qual, op, lo, u, hi, v, tail = m.groups()
     stats = re.findall('最大|最小|平均|一般',qual)
     if len(stats) > 1 or (op and tail in _SUFFIX and tail!='左右') or (hi and (op or tail in ('以上','以下'))):
-        raise ValueError('该项有多个不同限定，请拆分或核实原文')
+        raise ValueError(FormFeedback.MULTIPLE_QUALIFIERS)
     if spec.get('data_type') == 'integer':
         if any([qual,op,hi,tail]) or any(t and unit_name(t)!=expected for t in (u,declared)) or not re.fullmatch(r'[+-]?[0-9]+',lo):
             raise ValueError('该项须为整数')
@@ -110,12 +112,12 @@ def number(spec, raw, unit=''):
     if declared and any(x and x!=declared for x in (u,v)):
         raise ValueError('填写的单位与数值原文不一致')
     if v and u and u!=v:
-        raise ValueError('同一区间的两端请使用相同单位')
+        raise ValueError(FormFeedback.RANGE_UNIT)
     actual = declared or u or v or expected
     if choices and actual not in choices:
-        raise ValueError('请注明实际单位，可选 '+ '、'.join(choices))
+        raise ValueError(FormFeedback.ALLOWED_UNITS+ '、'.join(choices))
     if actual=='坡比':
-        raise ValueError('坡比请填写完整比例，如 1∶0.8')
+        raise ValueError(FormFeedback.COMPLETE_RATIO)
     target = expected or actual
     if spec.get('code') == 'monitoring.measurement' and actual != '°':
         target = 'mm'
@@ -176,11 +178,11 @@ def check_excerpt(spec, raw, quotes, unit=''):
     for number_value, written in tokens(raw):
         matches = [pair for pair in cited if pair[0] == number_value]
         if not matches:
-            raise ValueError('原文引句中找不到所填数值，请按原单位保留原值并核对引句')
+            raise ValueError(FormFeedback.ORIGINAL_NUMBER)
         declared = written or expected
         match = next((pair for pair in matches if pair[1] == declared), None)
         if not match:
             match = next((pair for pair in matches if not pair[1] or not declared), None)
         if not match:
-            raise ValueError('数值旁的原文单位与所填单位不同，请使用原单位')
+            raise ValueError(FormFeedback.QUOTED_UNIT)
         cited.remove(match)

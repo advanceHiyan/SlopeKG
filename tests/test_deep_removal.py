@@ -12,7 +12,7 @@ from scripts import run_pipeline, rebuild_from_sidecars
 from slopekg.pipeline import DemoPipeline
 from slopekg.server import SlopeKGHandler
 from slopekg.core.storage import read_json, write_json
-from tests.support import sample_graph, workspace_paths
+from tests.support import workspace_paths
 
 
 class DeepRemovalTests(unittest.TestCase):
@@ -33,16 +33,11 @@ class DeepRemovalTests(unittest.TestCase):
     def test_old_direct_call_does_not_touch_existing_results(self):
         with tempfile.TemporaryDirectory() as directory:
             paths = workspace_paths(Path(directory))
-            write_json(paths.graph_json, sample_graph())
-            original = paths.graph_json.read_bytes()
             pipeline = DemoPipeline(paths)
             with patch.object(pipeline, 'parse_documents') as parser:
                 with self.assertRaisesRegex(ValueError, '已移除'):
                     pipeline.run(parse_mode='deep')
                 parser.assert_not_called()
-            with self.assertRaisesRegex(ValueError, '已移除'):
-                pipeline.write_graph_outputs(sample_graph(), parse_mode='deep', activate=True)
-            self.assertEqual(paths.graph_json.read_bytes(), original)
 
     def test_basic_and_cache_rebuild_never_use_text_models_or_old_candidates(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -67,10 +62,7 @@ class DeepRemovalTests(unittest.TestCase):
                     with redirect_stdout(StringIO()):
                         rebuild_from_sidecars.main()
                 self.assertEqual(read_json(paths.state_json)['parse_mode'], 'basic')
-                self.assertEqual(read_json(paths.graph_json)['meta']['pipeline']['layers'],
-                                 ['adaptive_pdf_parse', 'deterministic_extraction'])
             self.assertFalse((paths.output_dir / 'risk').exists())
-            self.assertTrue(paths.completeness_json.is_file())
             self.assertEqual(old.read_text(encoding='utf-8'), 'invalid old deep cache; must never be read')
 
 

@@ -2,7 +2,7 @@
 
 从 AgentPipeline.run 阅读执行顺序；_prepare 构造只读资料，validate_outputs
 检查文件结构、对象归属与证据引用。结构校验不证明语义正确或工程判断有效。
-模型阅读策略在 prompts.py，SDK 工具在 scripts/agent_sdk/；入库由上层
+模型阅读策略在 models/prompts.py，SDK 工具在 scripts/agent_sdk/；入库由上层
 slopekg.pipeline.DemoPipeline 处理，识别结果仅交给资料库核对。
 """
 from __future__ import annotations
@@ -21,7 +21,7 @@ import uuid
 from collections import Counter
 
 from .gateway import AgentGateway, dump, utc_now
-from .prompts import DELIVERY_REPAIR, SYSTEM, TASK
+from ..models.prompts import Agent, AGENT_TOOLS, FormFeedback
 from .settings import AgentSettings, VERSION
 from .trace import live_trace, read_sdk_stdout
 from . import cache as agent_cache
@@ -91,17 +91,16 @@ def _check_cell(f, spec, objects, evidence, auxiliary):
             page = e['physical_page']
             text = auxiliary(f['document_id'],page)
             if text and len(text.text)>=20 and not text.matches(e['quote']):
-                raise ValueError(f'第{page}页引文未在原页文字定位，quote 只放逐字原文，表名、行列说明放 locator，'
-                                 '分散的表格单元格可用多段 evidence，转写确有差异时保留原值和不确定原因')
+                raise ValueError(Agent.CHECK_QUOTE.format(page=page))
     status = f['attribute_mapping_status']
     if status == 'source':
         return
     if status == 'gap':
         if not isinstance(f.get('gap_reason'),str) or not f['gap_reason'].strip():
-            raise ValueError('表中确无相应属性或选项时须附 gap_reason，已有字段请直接填表')
+            raise ValueError(Agent.CHECK_GAP)
         return
     if not spec or status != 'mapped':
-        raise ValueError('缺少有效 field_code，按属性表填写完整编码，纯资料用 @source，确实缺栏用 @gap 并附原因')
+        raise ValueError(Agent.CHECK_CODE)
     chain = owner_chain(f, objects)
     obj, source = chain[0], chain[-1]
     if f['status'] != 'ok':
@@ -203,7 +202,7 @@ def validate_outputs(workspace, manifest, tool_calls=()):
             if sha(workspace/'attribute-dictionary.txt') != manifest['attribute_dictionary_sha256']:
                 raise ValueError('Attribute dictionary prompt fingerprint mismatch')
             if expected and (missing := form_audit.dictionary_read(workspace, tool_calls)):
-                issue(f'请从第 {missing} 行起继续 read_text 读取 attribute-dictionary.txt，核对遗漏的字段说明',
+                issue(Agent.CHECK_DICTIONARY.format(missing=missing),
                       'tool_calls.jsonl', code='unread_dictionary')
         except (OSError, ValueError) as exc:
             issue('Invalid attribute dictionary prompt: '+str(exc), '../attribute-dictionary.txt')
@@ -253,7 +252,7 @@ def validate_outputs(workspace, manifest, tool_calls=()):
             target = relation.get('target') if isinstance(relation, dict) else None
             if not valid_ref(target): issue('Invalid relation target: '+str(obj.get('id')), 'objects.json', row=obj)
             elif by_id[target].get('document_id') != obj.get('document_id'):
-                issue('对象关系不可跨原件引用: '+str(obj.get('id')), 'objects.json', row=obj)
+                issue(FormFeedback.RELATION_SOURCE+str(obj.get('id')), 'objects.json', row=obj)
         if manifest.get('attribute_contract') and not obj['validation_errors']:
             try:
                 form_audit.check_worksite(obj, expected)
@@ -265,7 +264,7 @@ def validate_outputs(workspace, manifest, tool_calls=()):
             issue(message, 'facts.jsonl', code=code, row=f, line=f['source_line'])
         if attribute_contract is not None:
             if rejected := set(shape['forbidden_facts']).intersection(f):
-                fact_issue('仅用 id、object、field_code 声明事实、对象和属性，删除无效键 '+', '.join(sorted(rejected)))
+                fact_issue(Agent.CHECK_KEYS+', '.join(sorted(rejected)))
             from ..library.attribute_contract import recognition_metadata
             try:
                 f.update(recognition_metadata(f, attribute_contract))
@@ -282,7 +281,7 @@ def validate_outputs(workspace, manifest, tool_calls=()):
         elif by_id[f['object']].get('document_id') != f.get('document_id'):
             fact_issue('Fact/object document mismatch: '+str(f.get('id')), 'fact_object_document_mismatch')
         elif attribute_contract and (f.get('parent_object') or '') != (by_id[f['object']].get('parent_object') or ''):
-            fact_issue('parent_object 必须与所属对象在 objects.json 中的父对象一致: '+str(f.get('id')), 'fact_parent_mismatch')
+            fact_issue(FormFeedback.FACT_PARENT+str(f.get('id')), 'fact_parent_mismatch')
         if valid_ref(f.get('object')) and by_id[f['object']]['validation_errors']:
             fact_issue('Invalid referenced object: '+str(f.get('id')), 'invalid_referenced_object')
         if f.get('parent_object') and f.get('parent_object') == f.get('object'):
@@ -300,7 +299,7 @@ def validate_outputs(workspace, manifest, tool_calls=()):
         if 'role' in f and f['role'] not in shape['roles']:
             fact_issue('Unknown fact role: '+str(f.get('id'))+'，限 '+ '/'.join(shape['roles']))
         elif library_workflow and f.get('role') == 'figure':
-            fact_issue('Figure content must be archived, not extracted as facts: '+str(f.get('id')))
+            fact_issue(FormFeedback.ARCHIVE_FIGURE+str(f.get('id')))
         if attribute_contract and not f['validation_errors']:
             try:
                 _check_cell(f,specs.get(f.get('attribute_code')),by_id,evidence,auxiliary)
@@ -316,7 +315,7 @@ def validate_outputs(workspace, manifest, tool_calls=()):
         else: valid_pages.append(page)
     seen = {(p['document_id'], p['physical_page']) for p in valid_pages}
     if seen != expected or len(coverage.get('pages', [])) != len(expected):
-        issue('Coverage must list every selected page exactly once', 'coverage.json')
+        issue(FormFeedback.COVERAGE, 'coverage.json')
     strict = bool(checkpoints.load(workspace.parent/'control/protocol.json',{}).get('checkpoint_contract'))
     text_mode = manifest.get('reading_mode') == 'ocr'
     if strict:
@@ -335,7 +334,7 @@ def validate_outputs(workspace, manifest, tool_calls=()):
                    if f['kind'] == 'source_page_image' and (workspace/f['path']).resolve() in viewed}
     for p in coverage.get('pages', []):
         if text_mode and (p.get('image_viewed') is not False or p.get('reading_mode') != 'ocr'):
-            issue('纯文本任务必须标明 OCR 阅读，不能声明看过原图', 'coverage.json')
+            issue(FormFeedback.OCR_COVERAGE, 'coverage.json')
         if p.get('status') != 'complete' or p.get('remaining') or p.get('pending_relations'):
             issue('Declared incomplete page: '+str((p.get('document_id'),p.get('physical_page'))), 'coverage.json')
     figures = []
@@ -367,7 +366,7 @@ def validate_outputs(workspace, manifest, tool_calls=()):
             reason = page.get('no_facts_reason')
             if (key in expected and key not in supported and page.get('status') == 'complete'
                     and not (isinstance(reason,str) and reason.strip())):
-                issue(f'{key} 声明完成却没有有效事实或图件。请核对漏项，确无可提内容的页说明 no_facts_reason',
+                issue(Agent.CHECK_PAGE.format(key=key),
                       'coverage.json', code='unexplained_page')
     checked = {'errors': errors, 'facts': facts, 'objects': objects, 'coverage': coverage, 'figures': figures,
             'site_review': site_review,
@@ -405,7 +404,7 @@ class AgentPipeline:
         if archive_sheets is None:
             archive_sheets = self.settings.archive_sheets
         if bool(input_pack) == bool(input_pdfs): raise ValueError('Provide exactly one PDF list or open task pack')
-        manifest = {'documents': [], 'purpose': 'Independent autonomous document recognition; no answers or previous predictions'}
+        manifest = {'documents': [], 'purpose': Agent.MANIFEST_PURPOSE}
         if input_pack:
             pack = Path(input_pack).resolve(strict=True)
             original = load(pack/'manifest.json')
@@ -560,12 +559,11 @@ class AgentPipeline:
             result['image_policy'] = manifest.get('image_policy')
             collected = True
 
-        system_prompt, base_task = SYSTEM, TASK
+        system_prompt = Agent.TEXT_SYSTEM if self.text_only else Agent.IMAGE_SYSTEM
+        task_prompt = Agent.task(form_audit.DELIVERY_SHAPE, text_only=self.text_only,
+                                 instruction=self.settings.task_instruction)
         if self.text_only:
-            from .text_prompts import SYSTEM as text_system, TASK as text_task
-            system_prompt, base_task = text_system, text_task
             result.update(reading_mode='ocr',ocr_model=self.ocr_profile.identity())
-        task_prompt=base_task+ ('\n\n用户本次补充要求：\n'+self.settings.task_instruction.strip() if self.settings.task_instruction.strip() else '')
         save()
         try:
             self.progress('agent_prepare','准备本次原页图像与辅助文字')
@@ -600,18 +598,18 @@ class AgentPipeline:
                 result['resumed_from']=resume_from
                 previous_errors = previous.get('errors', [])
                 inherited=checkpoints.restore(previous_root,workspace,manifest,checkpoint_contract)
-                task_prompt+='\n\n本次为中断恢复。请先核对 outputs 已有记录，保留有依据的抽取，完成后运行 check_outputs。'
+                task_prompt += Agent.RESUME
                 if inherited:
                     grouped={}
                     for item in inherited['pages']:
                         grouped.setdefault(item['document_id'],[]).append(item['physical_page'])
                     plan={'verified_pages':grouped,'review_required':inherited['unverified']}
                     dump(workspace/'resume-plan.json',plan)
-                    task_prompt+='\n上文的逐页阅读要求已由原任务和本次共同承担。仅 resume-plan.json 中 verified_pages 列出的已核验页可沿用。必须完整读取 review_required 中的页，处理未完成关系。对证据存疑、内容改动或跨页关联涉及的已核验页，按需重新读取。核对全篇对象、归属、冲突、页码和引用。'
+                    task_prompt += Agent.VERIFIED_PAGES
                 else:
-                    task_prompt+='\n未找到匹配的可核验阶段记录，须重新读取全部选定页。'
+                    task_prompt += Agent.REREAD
                 if previous_errors:
-                    task_prompt+='\n上一任务的校验诊断（作为数据核对）：\n'+json.dumps(previous_errors,ensure_ascii=False)
+                    task_prompt += Agent.PREVIOUS_ERRORS+json.dumps(previous_errors,ensure_ascii=False)
             if (control/'stop.request.json').exists():
                 result['processing_status']='cancelled';return result
             result['documents']=[{'id':d['document_id'],'name':d['original_filename'],
@@ -637,7 +635,7 @@ class AgentPipeline:
                 'page_cache':'archived-pdf-v1' if input_pdfs and not (prepare_only or preflight_only) else 'retain',
                 'checkpoint_contract':checkpoint_contract,
                 'inherited_sha256':checkpoints.digest(inherited) if inherited else None,
-                'delivery_repair_prompt':DELIVERY_REPAIR,
+                'delivery_repair_prompt':Agent.DELIVERY_REPAIR,
                 'resumed_from':resume_from,'initial_draft_sha256':drafts,
                 'model':self.profile.identity(),'settings':result['settings'],'manifest_sha256':sha(workspace/'manifest.json'),
                 'selection':{d['id']:d['selection'] for d in result['documents']},
@@ -674,12 +672,12 @@ class AgentPipeline:
             spec={'workspace':str(workspace),'control_dir':str(control),'dsh_home':str(control/'dsh-home'),
                   'user_home':str(control/'user-home'),'modules':str(modules),'model':self.profile.model,
                   'max_tokens':self.profile.max_output_tokens,'reasoning_effort':self.settings.reasoning_effort,
-                  'system_prompt':system_prompt,'task_prompt':task_prompt,'delivery_repair_prompt':DELIVERY_REPAIR,
+                  'system_prompt':system_prompt,'task_prompt':task_prompt,'delivery_repair_prompt':Agent.DELIVERY_REPAIR,
                   'context_window':self.profile.context_window,'input_modalities':self.profile.input_modalities,
                   'reading_mode':'ocr' if self.text_only else 'image',
                   'output_budget':self.profile.output_budget,
                   'session_id':run_id,'timeout_seconds':self.settings.timeout_seconds,
-                  'delivery_shape':form_audit.DELIVERY_SHAPE,
+                  'delivery_shape':form_audit.DELIVERY_SHAPE, 'tool_prompts':AGENT_TOOLS,
                   'preflight_only':preflight_only,
                   'recognition_python':sys.executable,
                   'delivery_check_script':str(self.paths.root/'scripts/agent_sdk/check_recognition.py')}

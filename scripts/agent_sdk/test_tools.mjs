@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {createRequire} from 'node:module';
 import {pathToFileURL} from 'node:url';
+import {toolPrompts} from '../../tests/agent_sdk_prompts.mjs';
 
 const runtime=JSON.parse(await fs.readFile('.private/agent-runtime/runtime.json','utf8'));
 process.env.SLOPEKG_DSH_MODULES=runtime.modules;
@@ -18,6 +19,8 @@ try {
   await fs.mkdir(path.join(root,'outputs'));await fs.mkdir(path.join(base,'outside'));
   process.env.SLOPEKG_AGENT_WORKSPACE=root;
   process.env.SLOPEKG_AGENT_TOOL_AUDIT=path.join(base,'tool_calls.jsonl');
+  const instructions=toolPrompts(process.argv[2]);
+  process.env.SLOPEKG_TOOL_PROMPTS=JSON.stringify(instructions);
   if(process.argv[2]){
     process.env.SLOPEKG_DELIVERY_SHAPE=execFileSync(path.resolve(process.argv[2]),
       ['-X','utf8','-B','-c',"import sys,json;sys.path.insert(0,'src');from slopekg.DSHscan.form_audit import DELIVERY_SHAPE;print(json.dumps(DELIVERY_SHAPE))"],
@@ -33,6 +36,17 @@ try {
   await apply({tools:{guard:f=>guards.push(f),register:t=>registered.push(t),schemas:()=>registered},
     attachments:{saveImage:async a=>{saved.push(a);return {id:'canary',mediaType:a.mediaType};}}});
   assert.deepEqual(registered.map(t=>t.name),ALLOWED);
+  for(const tool of registered){
+    const scope=['write_text','write_json'].includes(tool.name)?' '+instructions.scope_rule:'';
+    assert.equal(tool.description,instructions[tool.name]+scope);
+  }
+  process.env.SLOPEKG_READING_MODE='ocr';
+  const ocr=await import('./workspace_tools.mjs?ocr');
+  const ocrTools=[];
+  await ocr.apply({tools:{guard:()=>{},register:t=>ocrTools.push(t),schemas:()=>ocrTools}});
+  assert.deepEqual(ocrTools.map(t=>t.name),ALLOWED.map(n=>n==='view_image'?'read_page':n));
+  assert.equal(ocrTools.find(t=>t.name==='read_page').description,instructions.read_page);
+  process.env.SLOPEKG_READING_MODE='image';
   assert.ok(guards[0]({name:'bash'}));assert.equal(guards[0]({name:'view_image'}),undefined);
   const req=createRequire(path.join(runtime.modules,'../package.json'));
   const {default:sharp}=await import(pathToFileURL(req.resolve('sharp')).href);
@@ -147,6 +161,7 @@ try {
     assert.deepEqual((await check()).errors,['Fact/evidence document mismatch: f']);
     const {continueDelivery}=await import('./delivery_check.mjs');
     const spec={workspace:root,control_dir:base,task_prompt:'original',delivery_repair_prompt:'repair',
+      tool_prompts:instructions,
       recognition_python:process.env.SLOPEKG_RECOGNITION_PYTHON,
       delivery_check_script:process.env.SLOPEKG_DELIVERY_CHECK_SCRIPT};
     const prompts=[];
@@ -156,6 +171,8 @@ try {
       return {finalResponse:prompt};
     }});
     assert.equal(prompts.length,2);
+    assert.equal(prompts[1],spec.delivery_repair_prompt+instructions.diagnostics_prefix+
+      JSON.stringify(['Fact/evidence document mismatch: f']));
     assert.match(prompts[1],/Fact\/evidence document mismatch: f/);
     const receipt=JSON.parse(await fs.readFile(path.join(base,'delivery-repair.json'),'utf8'));
     assert.equal(receipt.status,'verified');

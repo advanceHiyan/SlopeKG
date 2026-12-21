@@ -114,11 +114,10 @@ def reconcile_all(paths):
 
 
 def _reconcile_all(paths):
-    """Reconcile legacy route indexes as well as independently addressable Agent runs."""
+    """Reconcile active routes only. Retired task artifacts stay untouched."""
     from .pipeline_lock import read_pipeline_lock
     main=read_pipeline_lock(paths.output_dir/'.pipeline.lock')
-    for route,folder,lock in [('agent','agent-recognition','.agent.lock'),('document','document-recognition','.document.lock'),
-                              ('knowledge','knowledge-recognition','.knowledge.lock'),('visual','recognition','.visual.lock')]:
+    for route,folder,lock in [('agent','agent-recognition','.agent.lock'),('document','document-recognition','.document.lock')]:
         base=paths.output_dir/folder
         for file in [base/'run.json',*(base/'history').glob('*.json'),*(base/'runs').glob('*/run.json')]:
             run=read_json(file,{})

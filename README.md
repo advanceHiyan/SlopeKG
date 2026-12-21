@@ -1,34 +1,34 @@
 # SlopeKG 公路边坡知识图谱 Demo
 
-**开发状态（2026-11-11）：知联 Knowledge 与多模态视读 Visual 暂时归档。** 保留现有代码、入口和历史记录，非必要不继续开发、调参或发起模型回归。后续开发重点为智能识别、整读 Document、基读 Basic 和边坡资料库。下文两条归档路线的命令及技术说明保留供历史查询，不代表仍在持续开发；必要兼容修复应限定范围，恢复专项开发须明确提出。
+**当前识别入口**  [智能识别](web/pdf-ingestion.html)  ·  [整读](web/document-recognition.html)  ·  [基读](web/basic-recognition.html)。知联和视读已退役。原有任务仍可按记录查阅和安全清理。
 
 技术改进与验证记录见[内部优化记录](docs/内部优化记录_20260920.md)。项目计划、台账、沟通资料及月报仅在本地保存。
 
-Git 仓库保留源码、测试和技术说明。`output/`、`outputs/` 下的 OCR 图片、解析中间数据、生成图谱、离线展示及交付归档不随 Git 上传；请使用本地原始资料运行下述流水线生成。移除 Git 跟踪不会删除本地已有成果。
+Git 仓库保留源码、测试和技术说明。`output/`、`outputs/` 下的 OCR 图片、解析中间数据、业务库及交付归档不随 Git 上传；请使用本地原始资料运行下述流水线生成。移除 Git 跟踪不会删除本地已有成果。
 
 旧任务的重复 SDK 事件包装可用 `python scripts/compact_sdk_results.py <任务目录>/control/sdk_result.json` 预览，确认后加 `--apply`；仅在任务已结束且逐条核对事件日志完全一致时精简，原始 `events.jsonl` 和最终回复保留。
 
-三条识别路线统一简称：**基读 Basic**（`basic`，本地规则解析）、**知联 Knowledge**（`knowledge`，全文对象关联）、**视读 Visual**（`visual`，原页图像识别）。类和函数入口、兼容名称见[识别路线与代码分层](docs/识别路线与代码分层.md)。`legacy`与`multimodal`分别保留为`basic`与`visual`的兼容别名；不重写历史结果或缓存。
+[识别路线与代码分层](docs/识别路线与代码分层.md)列出了三个入口、共用的原页与引文能力，以及历史资料的读取边界。
 
-实验第四路 **整读 Document**（`document`）从原页与带坐标文字恢复完整段落、表格，再全文建立可重合资料组。v0.2按组提取后立即回原页复核，最后用紧凑索引检查跨组关系；结构有缺口才做受限修复。入口为[整读工作台](web/document-recognition.html)，CLI为`--recognizer document --pdf <PDF路径> --model-profile config/models/deepseek-knowledge.json`；可用`--document-settings <JSON路径>`配置容量。结果保存到`output/demo/document-recognition/`，`report.html`展示原图、恢复内容、分区、候选和完整调用记录。当前是短文档实验版，容量不足明确保留待处理项；不自动进入正式图谱。
+**智能识别**（`agent`）由智能体按所选资料自主查页、对照属性表填写并标注证据。**整读**（`document`）按原页恢复段落和表格，再按资料组提取和复核。两者都可以先在本地准备，网页上向模型发送资料前需要明确确认。
 
-视读 Visual 入口：`--recognizer visual --pdf <PDF路径> --model-profile config/models/deepseek.json`。默认`--recognizer basic`仅运行本地基读；旧文字deep已于2026-10-25删除。视读先识别版面和语义切分，再按区域细读、放大、核验和查漏；结果独立保存，暂不自动写入正式图谱。[方案、运行方式和执行对照](docs/多模态识别流程方案与执行.md)说明OCR协作、模型切换、预算和当前验收边界。增加`--prepare-only`可只在本地准备清单，不调用模型。
+**基读**（`basic`，保留 `legacy` 作为基读旧名）执行本地文档解析、表格抽取、按需 OCR 和规则抽取。
 
-网页入口为[PDF识别工作台](web/pdf-ingestion.html)：选择已配置模型和资料目录内的PDF，可先做本地准备，再显式启动多模态识别；本地basic/OCR保留在独立操作区。结果支持状态筛选、分页、原文证据和PDF页码定位。自动核验通过仍需人工确认，不表示人工准确率或召回率。[识别路线与代码分层](docs/识别路线与代码分层.md)说明模块职责、独立复读、内容查漏和扩展方式。
+识别结果先保存为任务，核对后由用户决定采用哪些值。[边坡资料库](web/slope-library.html)展示正式档案和引用原页。
 
-[识别调试工作台](web/recognition-debug.html)逐步展示三条路线已保存的页面、OCR原文、表格、分块、对象归属、知识重组、校验及最终候选。支持页码与全文搜索、原页坐标定位、异常筛选、完整记录下载及当前页快照对照。大模型调用单独展示完整system/prompt、实际请求参数与图片、供应商原始回复、校验前后结果及失败原因。新建调试任务默认开启`record_model_inputs`，记录保存在对应路线的`inputs/`、`exchanges/`和`debug-trace.json`；不包含鉴权请求头。读取和下载不调用模型，历史未保存的原始请求/响应会标为缺失，缓存查找重建的输入也会明确标注。页面仅接入当前生产记录及具名开放样例，不扫描评测目录。
+[识别调试工作台](web/recognition-debug.html)读取已有任务的阶段记录、原页和证据。已有记录的检查不发起模型请求。
 
 桌面启动器默认使用8766端口，会比对实际加载的后端代码及识别记录/数据集/历史接口；空闲旧服务会重载，正在运行的识别、规则或数据集任务不会被强制停止。调试页提示后端缺少接口时，重新打开桌面入口即可触发版本检查。
 
-调试页的“数据集与测试点”支持四份已开放资料的21个检查点、选测部分点、保存当前资料为自定义数据集，以及检查已有预测或在隔离目录重新识别后检查。测试定义与答案不进入识别请求；自动字段条件、绑定原预测的历史结论、本地人工复核分别记录。网页知联/视读任务开启完整留痕后自动存历史，基读或其他已有记录可手动保存。历史冻结在`output/demo/debug-history/`，含原件、模型输入输出、中间结果、配置、检查点和校验哈希；支持独立链接重开、备注/标签、追加复核、ZIP导出、两次测试对照，以及重选未匹配/待复核或本地判为不通过的点。旧数据集定义和旧备注不覆盖；没有保存的历史原文仍标明缺失。
+已退役任务从[识别任务](web/pdf-ingestion.html)的历史记录进入。未生成资料的任务仅保留状态和清理操作。原件、快照及已入库证据不随代码清退而删除。
 
 本项目是公路边坡多源多模态知识图谱的第一版工程 Demo。生产流水线不依赖人工种子，当前已实现：
 
 - 全页自适应 PDF 解析 sidecar：documents/pages/text_blocks/tables/ocr_tasks；按页选择原生版面、表格抽取、整页 OCR 或图纸标题栏 OCR。
 - OCR 队列：扫描页/图纸页可渲染为图片；PaddleOCR 可用时自动识别，不可用时标记为待处理。
-- 边坡中心图谱：当前资料对应62处边坡，并区分灾害体、灾害类型、防护工程实例、稳定性分析和证据。
+- 在「边坡资料库」打开单坡档案，展开「关系图谱」查看局部对象、已采用指标、报告疑点、复算记录和原页。在「后台管理 → 知识图谱」按路线或关键词浏览全库，可切换共享资料、共性灾害与专业方法。
 - 数据完整性：按边坡列出已有资料和缺失项。
-- 后端 API：安全上传PDF、后台运行流水线、查询真实进度，以及读取图谱、Schema、边坡档案、完整性和预留接口状态。
+- 后端 API：安全上传PDF、后台运行流水线、查询真实进度，以及读取图谱、Schema、边坡档案和预留接口状态。
 - 多模态资产层：数据契约、STAC式资产清单、SHA-256校验、PDF视觉资产溯源和元数据质量报告；缺少原始空间数据时不生成伪分析结果。
 - 多页面前端：总览、PDF解析、边坡档案、关系图谱、数据与接口、规则查阅与手工试算。
 
@@ -61,7 +61,7 @@ pip install -r requirements.txt
 
 ## 运行流水线
 
-知联 Knowledge：`/web/knowledge-recognition.html`。先发现全文对象，再关联非连续分块，重组为带原文证据的对象事实和关系；与基读 Basic、视读 Visual 分别运行和保存结果。v3复用基读表格及已有OCR，聚齐证据后合批重组对象档案；默认总调用上限64、仅有限歧义复核，原文对齐与模型复核分开计数。图形未读页单独列出。使用方式与边界见[识别路线与代码分层](docs/识别路线与代码分层.md)。
+命令行默认使用基读，整读和智能识别需显式指定路线。下方[模型识别](#模型识别)提供仅做本地准备的示例。
 
 ### 会昌监测样例
 
@@ -81,7 +81,7 @@ pip install -r requirements.txt
 
 `python scripts/check_workflow.py --isolated` 会用临时本机端口核对当前已发布成果，不启动目录监听、PDF重解析、OCR或模型。也可用 `--base-url http://127.0.0.1:8766` 检查已运行的服务。
 
-加上 `--exports` 验证图谱和监测两类报告的生成与下载，测试报告使用独立名称，不覆盖已有文件。用 `--output 路径.json` 保存检查记录。检查失败退出码为1；缺少数据或未开启导出显示 `waiting`，整体显示 `partial`，不会冒充验收通过。这是功能和版本一致性检查，不代表抽取准确率、预测效果或工程风险验收。详见[全流程核查与下一步](docs/全流程核查与下一步.md)。
+加上 `--exports` 验证监测报告的生成与下载，测试报告使用独立名称，不覆盖已有文件。用 `--output 路径.json` 保存检查记录。检查失败退出码为1；缺少数据或未开启导出显示 `waiting`，整体显示 `partial`，不会冒充验收通过。这是功能和版本一致性检查，不代表抽取准确率、预测效果或工程风险验收。详见[全流程核查与下一步](docs/全流程核查与下一步.md)。
 
 ### 会昌原值基线实验
 
@@ -97,11 +97,8 @@ python scripts/run_pipeline.py --ocr-pages 3
 
 ```text
 output/demo/parsed/
-output/demo/graph/
 output/demo/assets/
-output/demo/web/data/demo_graph.json
 output/demo/schema.json
-output/demo/completeness.json
 output/demo/interfaces.json
 output/demo/evaluation.json
 output/demo/extracted/
@@ -117,7 +114,7 @@ python scripts/build_multimodal_catalog.py data/multimodal D:/external/sample_as
 
 空间文件旁可放置同名的`.asset.json`元数据，例如`S01.laz.asset.json`，填写`slope_id`、`crs`、`bbox`、`acquisition_time`和`acquisition_event_id`。缺少这些字段时，质量报告只标记为待补，不会自动猜测。
 
-PDF主流程和本地缓存重建现在会自动刷新图片目录，并将校验通过的图片接入图谱的“来源文档—图片—来源页”关系。文件不存在、图片损坏、校验和不一致、无效页码、无效文档/边坡编号或重复资产ID都会写入质量报告，有错误的资产不进入图谱。单个元数据文件损坏不会中断其他资产的盘点。
+基读会刷新图片目录，核查文件、校验和、来源和页码。图谱仅引用正式库中已关联的资料及页码。
 
 从“数据与接口”进入“图片资料”，或打开 `/web/assets.html`，可按文档、PDF页码、图片类型及核对状态筛选并查看原图和来源PDF。图片关联到文档不代表已经确认其边坡归属。即使元数据提供了`slope_id`，也只有明确记录`slope_review_status: "approved"`且编号有效时才建立边坡关系；程序不会自动填写这一审核状态。
 
@@ -163,7 +160,7 @@ http://127.0.0.1:8766/web/pdf-ingestion.html
 .\scripts\start_demo.ps1 -RunPipeline
 ```
 
-`-RunPipeline` 默认只做基础解析和图谱更新，不跑 OCR。需要OCR时显式指定页数，例如：
+`-RunPipeline` 默认只做基础解析和提取，不跑 OCR。需要OCR时显式指定页数，例如：
 
 ```powershell
 .\scripts\start_demo.ps1 -RunPipeline -OcrPages 10
@@ -210,20 +207,18 @@ GET  /api/pipeline/jobs/{job_id}
 GET  /api/pipeline/jobs/latest
 GET  /api/recognition/profiles
 GET  /api/recognition/documents
-GET  /api/recognition?status=pending&offset=0&limit=50
-GET  /api/graph
+GET  /api/document-recognition?stage=facts&offset=0&limit=50
+GET  /api/agent-recognition
+GET  /api/library/graph?route=G347&q=盐池
+GET  /api/library/slopes/{slope_id}/graph
 GET  /api/schema
 GET  /api/attribute-dictionary
-GET  /api/slopes
-GET  /api/slopes/{slope_id}
 GET  /api/manual/schema
 GET  /api/manual/slopes/{slope_id}
 POST /api/manual/slopes/{slope_id}
 DELETE /api/manual/slopes/{slope_id}
 POST /api/manual/rules
 DELETE /api/manual/rules/{rule_id}
-GET  /api/completeness
-GET  /api/completeness/{slope_id}
 GET  /api/interfaces
 GET  /api/multimodal/schema
 GET  /api/multimodal/assets
@@ -288,7 +283,7 @@ python scripts/run_tests.py --suite integration
 python scripts/run_tests.py --suite all
 ```
 
-默认只运行使用临时目录和匿名样例的单元测试，不需要原始 PDF、生成成果或 API 密钥。集成测试验证本地资料的抽取与图谱回归，需要先生成 `output/demo/parsed/` 下的解析数据；缺少输入时会明确报错。私有资料及生成数据仍保留在本地。
+默认只运行使用临时目录和匿名样例的单元测试，不需要原始 PDF、生成成果或 API 密钥。集成测试验证本地资料的抽取回归，需要先生成 `output/demo/parsed/` 下的解析数据；缺少输入时会明确报错。私有资料及生成数据仍保留在本地。
 
 `identity.py` 统一桩号、路线与稳定标识；`jobs.py` 管理后台任务和 PDF 目录监听；`queries.py` 负责读取成果及合并人工修订；`server.py` 按业务分组处理 HTTP 路由。图谱构建按地质、防护、稳定性和观测分别组装。
 
@@ -301,7 +296,7 @@ python scripts/run_tests.py --suite all
 - 图片表格。
 - 工程图纸文字标注。
 
-小规模本地 OCR 不需要调用付费大模型；但 PaddleOCR/PaddlePaddle 本身需要安装本地依赖，并且首次运行会下载本地模型。本机 `slopekg` 环境已安装 PaddleOCR 3.7 / PaddlePaddle GPU 3.3，PP-OCRv6检测和识别模型已在RTX 4060上通过实测。Demo 会保留渲染截图、失败任务和错误信息，不阻塞原生文本与图谱生成。后续工程化建议优先：
+小规模本地 OCR 不需要调用付费大模型；但 PaddleOCR/PaddlePaddle 本身需要安装本地依赖，并且首次运行会下载本地模型。本机 `slopekg` 环境已安装 PaddleOCR 3.7 / PaddlePaddle GPU 3.3，PP-OCRv6检测和识别模型已在RTX 4060上通过实测。Demo 会保留渲染截图、失败任务和错误信息，不阻塞原生文本提取。后续工程化建议优先：
 
 - 安装与当前平台兼容的 `paddlepaddle-gpu` 后使用 `-OcrDevice gpu`；
 - 保留 RapidOCR/ONNXRuntime 作为CPU轻量OCR fallback；
@@ -311,29 +306,31 @@ python scripts/run_tests.py --suite all
 
 旧文字deep已删除，包括其网页按钮、命令行、候选接口及导出选项；旧参数会报错。删除依据与历史记录边界见[移除说明](docs/旧文字deep移除说明.md)。
 
-基础流程使用本地文字提取、表格、按需OCR和规则抽取，不调用外部模型。需要直接识读原图时，显式选择多模态路线：
+以下示例只做本地准备。把 PDF 路径替换为要处理的实际文件。
 
 ```powershell
-python scripts/run_pipeline.py --recognizer visual --pdf "data/rawPDF/资料.pdf" --model-profile config/models/deepseek.json --prepare-only
+python scripts/run_pipeline.py --recognizer document --pdf "data/rawPDF/资料.pdf" --model-profile config/models/deepseek-knowledge.json --prepare-only
+python scripts/run_pipeline.py --recognizer agent --pdf "data/rawPDF/资料.pdf" --model-profile config/models/deepseek-knowledge-max.json --prepare-only
 ```
 
-`--prepare-only`只做本地准备；正式模型识别需去掉该参数。多模态候选独立保存，不自动写入正式图谱。DeepSeek等模型配置继续保留。
+去掉 `--prepare-only` 会进入正式识别，可能调用付费模型。模型配置名与路线名相互独立。可以在[统一提示词](src/slopekg/models/prompts.py)按章节审核模型收到的指令。
 
-`--reuse-parsed`只复用与当前原文件一致的基础解析缓存。离线导出支持basic/active；缓存重建只重建basic，不读取旧deep候选。原始资料和历史识别结果保留。
+`--reuse-parsed` 只复用与当前原件一致的基读缓存。
 
 规范规则抽取的独立模型接口不属于已删除的PDF文字deep；仍使用项目专用密钥和端点限制。
 
 ## 当前数据说明
 
-当前图谱主体是“自动发现 `data/rawPDF/` 下全部PDF + 全页自适应解析 + 规则字段抽取 + 自动构图；多模态识别另行显式运行”。人工复核可以纠错，但不是运行前置条件。自动化层包括：
+知识图谱按请求只读查询正式档案和每坡最新一份已完成的整坡专业分析。图中结论沿用报告的资料时点。点击节点或箭头查看详情，用「展开相邻关系」换中心，或在「全部相邻关系」逐条查看。图谱不写入档案，也不另存静态数据。
+
+基读流程独立输出解析结果和证据，主要内容包括以下几项。
 
 - 截至2026年9月20日，现有9份PDF、651页逐页分类与策略路由（资料量随 `data/rawPDF/` 中文件增减而变化；该资料规模不代表9月新增量）。
 - 带页面坐标的文本块和表格 sidecar。
 - OCR 任务队列。
 - 边坡清单、坐标、治理方案、安全系数、几何与岩性地层候选抽取。
 - 回归检查、字段覆盖率和证据一致性检查。
-- 图谱生成和存储。
-- Schema、完整性报告和接口注册表。
+- Schema 和接口注册表。
 - 前端触发流水线。
 
 当前不具备正式风险评估条件。下一步应继续抽取坡高、坡度、结构面等静态字段，并接入巡检、养护、监测、近期环境和暴露对象数据，最后由交通部研究院确认风险规则和审核流程。

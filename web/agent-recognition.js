@@ -4,6 +4,8 @@
   const stateNames={queued:'排队中',interrupted:'已中断',preparing:'准备资料',running:'正在识别',stopping:'正在停止',cancelled:'已停止',prepared:'资料已准备',ready:'预检通过',completed:'已完成',partial:'部分完成',failed:'失败',not_generated:'新任务'};
   const toolNames={list_files:'查看工作区文件',read_text:'读取资料文字',search_text:'搜索证据',view_image:'查看原图或裁图',read_page:'OCR 读取原页',write_text:'写入识别报告',write_json:'保存结构化结果',check_outputs:'检查交付文件'};
   const query=new URLSearchParams(location.search);
+  // A historical record link targets the sidebar. Do not overwrite it with the newest agent run.
+  if(query.get('record_kind')==='task' && query.get('record_id') && !query.has('run')) query.set('new','1');
   if(!location.search){try{const saved=JSON.parse(sessionStorage.getItem('slopekg-agent-context')||'{}');if(saved.url){const u=new URL(saved.url,location.href);for(const [k,v] of u.searchParams)query.set(k,v);}}catch(_){}}
   const selected=new Set(query.getAll('file'));let profiles=[],files=[],runs=[],runId=query.get('run')||'',draft=query.get('new')==='1',tab=['chat','trace','results','calls','library'].includes(query.get('tab'))?query.get('tab'):'auto',resultStage=['facts','objects','coverage','errors'].includes(query.get('stage'))?query.get('stage'):'facts',documentId=query.get('document')||query.get('document_id')||'',offset=Math.max(0,Number(query.get('offset'))||0),traceOffset=-1;
   let sourceToRestore=query.get('source')||'',pageToRestore=Number(query.get('page'))||0,restoreScroll=true;
@@ -163,20 +165,34 @@
   function endpoint(){const p=profiles.find(p=>p.id===$('model').value);$('endpoint').textContent=p?`${p.model} · ${(p.input_modalities||['text','image']).includes('image')?'直接读图':'纯文本推理 + 设置中的 OCR 读页'} · ${p.endpoint}`:'模型列表暂不可读';updateActions();}
   async function catalog(){const [a,b]=await Promise.all([getJson('/api/recognition/profiles'),getJson('/api/recognition/documents')]);profiles=(a.profiles||[]).filter(p=>(p.tasks||(p.model==='deepseek-flash'&&p.endpoint==='https://api.deepseek.com'?['agent']:[])).includes('agent'));files=b.documents||[];const old=$('model').value;for(const p of selected)if(!files.some(f=>(f.source_ref||f.path)===p))selected.delete(p);$('model').innerHTML=profiles.map(p=>`<option value="${esc(p.id)}">${esc(p.name||p.id)} · ${esc(p.model)}</option>`).join('');$('model').value=profiles.some(p=>p.id===old)?old:profiles.some(p=>p.id===a.defaults?.agent)?a.defaults.agent:profiles[0]?.id||'';endpoint();renderFiles();}
   let historySignature='',runsLoaded=false;
-  function history(){ const html=runs.map(r=>`<div class="task-history-row"><button data-run="${esc(r.run_id)}" class="${!draft&&r.run_id===runId?'active':''}" title="${esc(r.title)}"><strong>${esc(r.title)}</strong><small><span>${shortDate(r.started_at)}</span><span>${esc(stateNames[r.processing_status]||r.processing_status)}</span></small>${r.library_counts?`<small>${r.library_counts.recognized_slopes??0} 处候选边坡 · 已关联 ${r.library_counts.linked_slopes??0} 处</small>`:""}</button><button class="task-delete" data-remove-kind="task" data-remove-id="${esc(r.run_id)}" data-remove-route="agent" aria-label="删除任务 ${esc(r.title)}">删除</button></div>`).join('')||`<p class="muted small">${runsLoaded?'暂无任务，添加资料开始。':'正在读取记录…'}</p>`;if(html!==historySignature){$('history').innerHTML=html;historySignature=html;} }
+  function history(){
+    const html=runs.map(r=>{
+      const recognized=r.summary?.recognized_slopes ?? r.library_counts?.recognized_slopes;
+      const linked=r.library_counts?.linked_slopes ?? 0;
+      return `<div class="task-history-row">
+        <button data-run="${esc(r.run_id)}" class="${!draft&&r.run_id===runId?'active':''}" title="${esc(r.title)}">
+          <strong>${esc(r.title)}</strong>
+          <small><span>${shortDate(r.started_at)}</span><span>${esc(stateNames[r.processing_status]||r.processing_status)}</span></small>
+          ${recognized!=null?`<small>识别 ${esc(recognized)} 处 · 已关联 ${esc(linked)} 处</small>`:''}
+        </button>
+        <button class="task-delete" data-remove-kind="task" data-remove-id="${esc(r.run_id)}" data-remove-route="agent" aria-label="删除任务 ${esc(r.title)}">删除</button>
+      </div>`;
+    }).join('')||`<p class="muted small">${runsLoaded?'暂无任务，添加资料开始。':'正在读取记录…'}</p>`;
+    if(html!==historySignature){$('history').innerHTML=html;historySignature=html;}
+  }
   function busyMessage(){
     const route=blockingJob.options?.recognizer||'basic';
-    const routeNames={basic:'基础解析',agent:'智能识别',document:'整读',knowledge:'知联',visual:'视读',multimodal:'视读'};
-    const pages={basic:'basic-recognition.html',agent:'pdf-ingestion.html',document:'document-recognition.html',knowledge:'knowledge-recognition.html',visual:'visual-recognition.html',multimodal:'visual-recognition.html'};
-    const stages={queued:'等待执行',preparing:'准备资料',parsing:'逐页解析',ocr:'识别扫描页',extracting:'提取属性',graph:'更新图谱',writing:'保存结果',agent_prepare:'准备原页与辅助文字',agent_start:'启动识别会话',agent_reading:'读取资料',agent_repair:'核对与修复识别结果',document_reconstruct:'重建文档结构',document_repair_structure:'核对文档结构',document_zone:'划分语义区域',document_extract:'提取原文信息',document_cross_audit:'交叉核对原文',document_reconcile:'核对并整合结果'};
+    const routeNames={basic:'基础解析',agent:'智能识别',document:'整读'};
+    const pages={basic:'basic-recognition.html',agent:'pdf-ingestion.html',document:'document-recognition.html'};
+    const stages={queued:'等待执行',preparing:'准备资料',parsing:'逐页解析',ocr:'识别扫描页',extracting:'提取属性',writing:'保存结果',agent_prepare:'准备原页与辅助文字',agent_start:'启动识别会话',agent_reading:'读取资料',agent_repair:'核对与修复识别结果',document_reconstruct:'重建文档结构',document_repair_structure:'核对文档结构',document_zone:'划分语义区域',document_extract:'提取原文信息',document_cross_audit:'交叉核对原文',document_reconcile:'核对并整合结果'};
     const names=(blockingJob.options?.input_pdfs||[]).map(p=>files.find(f=>(f.source_ref||f.path)===p)?.name||label(p));
     const name=names.length?names.join('、'):(routeNames[route]||'资料处理')+'任务';
     const params=new URLSearchParams();
     if(blockingJob.run_id&&route==='agent')params.set('run',blockingJob.run_id);
     if(blockingJob.id)params.set('job',blockingJob.id);
-    const url='./'+(pages[route]||'basic-recognition.html')+(params.toString()?'?'+params:'');
+    const url=Object.hasOwn(pages,route)?'./'+pages[route]+(params.toString()?'?'+params:''):'';
     const stage=stages[blockingJob.stage]||(blockingJob.status==='queued'?'等待执行':'处理中');
-    return `正在等待后台任务「${esc(name)}」：${esc(stage)}。结束后即可继续本次操作。 <a href="${esc(url)}">查看占用任务</a>`;
+    return `正在等待后台任务「${esc(name)}」：${esc(stage)}。结束后即可继续本次操作。 ${url?'<a href="'+esc(url)+'">查看占用任务</a>':''}`;
   }
   function welcome(){
     if(waitingForOtherJob())return `<div class="welcome"><h2>正在等待后台任务</h2><p>${busyMessage()}</p><button class="primary" data-choose disabled>选择资料</button></div>`;

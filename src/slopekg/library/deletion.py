@@ -24,6 +24,7 @@ from .record_presentation import independent_summary, filename
 
 LOCK = threading.RLock()
 LOCAL = threading.local()
+# 归档位置只供历史定位与引用清理，不能用作可发起任务的路线列表。
 ROUTES = {'agent':'agent-recognition', 'document':'document-recognition',
           'knowledge':'knowledge-recognition', 'visual':'recognition', 'basic':''}
 TARGET_KINDS = {'task', 'source', 'slope', 'slope_batch', 'attribute', 'monitoring', 'inspection'}
@@ -218,14 +219,29 @@ def _task_rows(paths):
         else:
             found[(route,rid)]={'target':ref('task',rid,route),'label':meta.get('label') or route_labels[route]+'历史任务','run':run,
                 'files':[str(file)],'roots':[str(file.parent)],'meta':meta,'aliases':[str(meta['id']),original or 'live']}
-    # A job may fail before the route creates its first run file.
+    # 队列索引与结果一起清理。早期任务可能只记了 run_id，不能把同名的另一条路线一起删除。
+    by_id={}
+    for item in found.values():
+        for key in {item['target']['id'], *item.get('aliases', [])}:
+            by_id.setdefault(key, []).append(item)
     for file in (paths.output_dir/'jobs/recognition').glob('*.json'):
         job=read_json(file,{})
-        route=job.get('options',{}).get('recognizer','basic')
-        rid=job.get('run_id') or 'job-'+job.get('id','')
-        if route not in ROUTES or (route,rid) in found:continue
-        found[(route,rid)]={'target':ref('task',rid,route),'label':'、'.join(filename(p) for p in job.get('options',{}).get('input_pdfs',[])) or route_labels[route]+'任务',
-            'run':{'processing_status':job.get('status'),'execution':job.get('execution'), 'started_at':job.get('created_at')},'files':[str(file)],'roots':[]}
+        if not job: continue
+        route=job.get('options',{}).get('recognizer')
+        # 仅用于匹配历史队列与结果目录，不参与新任务分发。
+        route={'multimodal':'visual','legacy':'basic'}.get(route,route)
+        rid=job.get('run_id')
+        matches=[row for row in by_id.get(rid,[]) if not route or row['target']['route']==route]
+        if len(matches)==1:
+            matches[0]['files'].append(str(file))
+            continue
+        # 运行文件生成前失败的队列也允许单独清理。
+        route=route or 'basic'
+        if route not in ROUTES: continue
+        if not rid or matches: rid='job-'+job.get('id',file.stem)
+        row=found.setdefault((route,rid),{'target':ref('task',rid,route),'label':'、'.join(filename(p) for p in job.get('options',{}).get('input_pdfs',[])) or route_labels[route]+'任务',
+            'run':{'processing_status':job.get('status'),'execution':job.get('execution'), 'started_at':job.get('created_at')},'files':[],'roots':[]})
+        row['files'].append(str(file))
     return list(found.values())
 
 
@@ -245,9 +261,7 @@ def _independent(paths):
 def target_url(target, slope_id=''):
     """Keep management links on the page that owns the business record."""
     kind, route = target['kind'], target.get('route', '')
-    page = {'task': {'agent': 'pdf-ingestion', 'document': 'document-recognition',
-                     'knowledge': 'knowledge-recognition', 'basic': 'basic-recognition',
-                     'visual': 'visual-recognition'}.get(route, 'pdf-ingestion'),
+    page = {'task': {'document': 'document-recognition', 'basic': 'basic-recognition'}.get(route, 'pdf-ingestion'),
             'monitoring': 'monitoring', 'inspection': 'inspection-history'}.get(kind, 'slope-library')
     query = {'record_kind': kind, 'record_id': target['id']}
     if route: query['record_route'] = route
@@ -380,10 +394,6 @@ def preview(paths, target):
                 replacement=max(alternatives,key=lambda x:x['run'].get('started_at',''))['run'] if alternatives else {}
                 plan['rewrites'].append({'path':file,'value':replacement})
             elif not any(p.is_relative_to(Path(root)) for root in task['roots']):plan['files'].append(file)
-        # Remove persisted job indexes and aliases of this exact run.
-        for file in (paths.output_dir/'jobs').rglob('*.json'):
-            job=read_json(file,{})
-            if job.get('run_id') in task_ids:plan['files'].append(str(file))
         # Legacy routes share caches; remove only keys owned by this run and no survivor.
         if not task['roots'] and target['route']!='basic':
             base=paths.output_dir/ROUTES[target['route']]

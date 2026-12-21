@@ -8,22 +8,39 @@
   let generation = 0, flight = null, refreshAgain = false;
   const views = new WeakMap(), pageSize = 10;
   const removed = new Set();
+  const archives = window.SlopeKGNav?.archivedMethods || {};
+  function owns(host, target) {
+    if (!host.dataset.recordKinds.split(',').includes(target.kind)) return false;
+    if (host.hasAttribute('data-archived')) return Object.hasOwn(archives, target.route);
+    return !host.dataset.recordRoute || host.dataset.recordRoute===target.route;
+  }
   const targetKey = target => JSON.stringify([target.kind,target.id,target.route||'']);
   const dateText = value => value && !Number.isNaN(Date.parse(value)) ? new Date(value).toLocaleString('zh-CN',{hour12:false}) : '时间未记录';
   function rowHTML(x, i, selected) {
     const title = /^(source-object:|(?:fact|attr)_)/.test(x.label || '') ? '名称未记录的记录' : x.label;
     const sourceNames = x.source_names || [];
     const status = states[x.status] || x.status;
+    const archived = x.target.kind==='task' && Object.hasOwn(archives, x.target.route);
+    let open;
+    if (archived) {
+      const url=window.SlopeKGNav.archivedResult(x.target.route,x.target.id);
+      const back='./pdf-ingestion.html?'+new URLSearchParams({record_kind:'task',record_route:x.target.route,record_id:x.target.id});
+      open=sourceNames.length ? `<a href="${esc(window.SlopeKGNav?.withReturn(url,back)||url)}">查看历史结果</a>` : '未生成识别资料';
+    } else if (x.target.kind==='task' && x.target.route!=='agent') {
+      open=`<button data-view-index="${i}">查看结果</button>`;
+    } else {
+      open=`<a href="${esc(window.SlopeKGNav?.withReturn(x.url)||x.url)}">${esc(x.view_label||'查看')}</a>`;
+    }
     const meta = x.created_at ? '创建于 '+dateText(x.created_at) : '';
     return `<article class="record-row ${selected ? 'record-selected' : ''}"><div class="record-description"><div class="record-title"><strong>${esc(title)}</strong>${status?`<span class="record-status ${x.tone==='error'?'record-error':''}">${esc(status)}</span>`:''}</div>
       ${x.period?`<p class="record-scope">${esc('资料时期：'+x.period)}</p>`:''}
       ${sourceNames.length?`<p class="record-source">来源：${esc(sourceNames.length>1?sourceNames[0]+` 等 ${sourceNames.length} 份资料`:sourceNames[0])}</p>`:''}
-      ${x.target.kind==='task'?`<p class="record-scope">已保存 ${(x.drafts||0)+(x.linked_sources||0)} 份识别资料</p>`:''}
+      ${archived?`<p class="record-scope">${archives[x.target.route]} · 仅供查阅</p>`:x.target.kind==='task'?`<p class="record-scope">已保存 ${(x.drafts||0)+(x.linked_sources||0)} 份识别资料</p>`:''}
       ${meta?`<small>${esc(meta)}</small>`:''}
       ${x.result_summary?`<p class="record-result-summary">${esc(x.result_summary.length>80?x.result_summary.slice(0,80)+'…':x.result_summary)}</p>`:''}
       ${(x.errors||[]).length?`<p role="alert">${esc(x.errors.map(e=>typeof e==='string'?e:e.reason||e.message||'任务执行出错').join('；'))}</p>`:''}
       <details class="record-meta"><summary>记录详情</summary>${x.result_summary?`<p>${esc(x.result_summary)}</p>`:''}${sourceNames.length>1?`<ul>${sourceNames.map(s=>`<li>${esc(s)}</li>`).join('')}</ul>`:''}<small>记录编号：${esc(x.target.id)}</small></details></div>
-      <div class="record-buttons">${x.target.kind==='task'&&x.target.route!=='agent'?`<button data-view-index="${i}">查看结果</button>`:`<a href="${esc(window.SlopeKGNav?.withReturn(x.url)||x.url)}">${esc(x.view_label||'查看')}</a>`}<button data-delete-index="${i}" aria-label="删除 ${esc(title)}">删除…</button></div></article>`;
+      <div class="record-buttons">${open}<button data-delete-index="${i}" aria-label="删除 ${esc(title)}">删除…</button></div></article>`;
   }
   function renderRecords(host, items, pending, selected) {
     items=items.filter(x=>!removed.has(targetKey(x.target)));
@@ -77,20 +94,19 @@
       const data = await getJson('/api/deletions/catalog');
       if (revision !== generation) return;
       for (const host of hosts) {
-        const kinds = host.dataset.recordKinds.split(','), route = host.dataset.recordRoute;
-        const owns = target => kinds.includes(target.kind) && (!route || route === target.route);
         const selected = x => x.target.kind === q.get('record_kind') && x.target.id === q.get('record_id') &&
           (!q.get('record_route') || x.target.route === q.get('record_route'));
         const listKinds = (host.dataset.listKinds || host.dataset.recordKinds).split(',');
-        const items = data.items.filter(x => owns(x.target) && listKinds.includes(x.target.kind) &&
+        const items = data.items.filter(x => owns(host,x.target) && listKinds.includes(x.target.kind) &&
           (selected(x) || !host.hasAttribute('data-unlisted-only') || x.target.id.startsWith('job-')));
-        const pending = (data.pending || []).filter(x => owns(x.target));
+        const pending = (data.pending || []).filter(x => owns(host,x.target));
         const body = host.querySelector('[data-record-list]');
         renderRecords(host,items,pending,selected);
         if (host.hasAttribute('data-unlisted-only')||host.hasAttribute('data-hide-empty')) host.hidden = !pending.length && !items.length;
         const match = items.find(selected);
         if ((match || pending.length) && !host.dataset.located) {
           host.dataset.located = '1'; host.open = true;
+          if (match) host.closest('.workspace')?.classList.add('show-tasks');
           if (match) body.querySelector('.record-selected')?.scrollIntoView({block:'nearest'});
         }
       }
@@ -139,7 +155,7 @@
   document.addEventListener('records-changed', () => refresh(true));
   document.addEventListener('record-deleted', e => {
     const target=e.detail;
-    const owned=hosts.some(h=>h.dataset.recordKinds.split(',').includes(target.kind)&&(!h.dataset.recordRoute||h.dataset.recordRoute===target.route));
+    const owned=hosts.some(h=>owns(h,target));
     if(!owned)return;
     removed.add(targetKey(target));
     for(const host of hosts){const view=views.get(host);if(view)renderRecords(host,view.items,view.pending,view.selected);}
@@ -148,7 +164,7 @@
       const refreshButton=document.querySelector('#refresh, #refreshBtn');
       if(refreshButton){
         e.preventDefault();
-        if(params.get('record_id')===target.id){for(const key of ['record_kind','record_id','record_route'])params.delete(key);history.replaceState(null,'',location.pathname+'?'+params);}
+        if(params.get('record_id')===target.id&&(!params.get('record_route')||params.get('record_route')===target.route)){for(const key of ['record_kind','record_id','record_route'])params.delete(key);history.replaceState(null,'',location.pathname+'?'+params);}
         refreshButton.click();
       }
     }

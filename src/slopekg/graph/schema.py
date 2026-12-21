@@ -154,15 +154,13 @@ INTERFACES: list[dict[str, Any]] = [
     *HISTORY_INTERFACES,
     {"path": "/api/documents", "method": "GET", "status": "implemented", "domain": "ingestion", "description": "PDF资料清单、解析状态和逐页策略统计"},
     {"path": "/api/documents/upload", "method": "POST", "status": "implemented", "domain": "ingestion", "description": "安全上传一个或多个PDF，自动校验类型、大小并避免覆盖同名文件"},
-    {"path": "/api/pipeline/jobs", "method": "POST", "status": "implemented", "domain": "ingestion", "description": "选择legacy基础/深度路线或multimodal原页识别；多模态默认仅本地准备"},
-    {"path": "/api/recognition", "method": "GET", "status": "implemented", "domain": "ingestion", "description": "多模态候选分页、原文证据与待定项；自动通过不等于人工二率"},
+    {"path": "/api/pipeline/jobs", "method": "POST", "status": "implemented", "domain": "ingestion", "description": "启动基读、整读或智能识别，向模型发送资料前须明确确认"},
     {"path": "/api/recognition/profiles", "method": "GET", "status": "implemented", "domain": "ingestion", "description": "列出本地模型配置的公开信息，不返回凭据"},
     {"path": "/api/recognition/documents", "method": "GET", "status": "implemented", "domain": "ingestion", "description": "递归列出可选PDF及相对路径，不自动发送"},
     {"path": "/api/pipeline/jobs/{job_id}", "method": "GET", "status": "implemented", "domain": "ingestion", "description": "查询后台任务真实阶段、进度、结果和错误"},
     {"path": "/api/pipeline/jobs/latest", "method": "GET", "status": "implemented", "domain": "ingestion", "description": "恢复当前服务进程中的最近一次解析任务"},
-    {"path": "/api/export/standalone", "method": "POST", "status": "implemented", "domain": "export", "description": "按自定义文件名导出单文件离线HTML，可选择基础或当前图谱"},
-    {"path": "/api/slopes", "method": "GET", "status": "implemented", "domain": "slope", "description": "边坡列表及当前基础档案"},
-    {"path": "/api/slopes/{slope_id}", "method": "GET", "status": "implemented", "domain": "slope", "description": "单边坡、邻接节点、关系和证据"},
+    {"path": "/api/library/graph", "method": "GET", "status": "implemented", "domain": "slope", "description": "全库关联图谱，按路线、关键词筛选"},
+    {"path": "/api/library/slopes/{slope_id}/graph", "method": "GET", "status": "implemented", "domain": "slope", "description": "边坡、局部对象、工程指标、专业分析与原页"},
     {"path": "/api/slope-library", "method": "GET/POST", "status": "implemented", "domain": "slope", "description": "保存识别资料、查询原件和档案"},
     {"path": "/api/slope-library/identity", "method": "GET/POST", "status": "implemented", "domain": "slope", "description": "维护永久边坡身份；支持无 PDF 的现场边坡建档"},
     {"path": "/api/slope-library/form", "method": "POST", "status": "implemented", "domain": "slope", "description": "预览识别值和已有属性，核对归属后一次采用所选内容"},
@@ -182,8 +180,6 @@ INTERFACES: list[dict[str, Any]] = [
     {"path": "/api/evaluation", "method": "GET", "status": "implemented", "domain": "quality", "description": "自动抽取回归评测与解析覆盖指标"},
     {"path": "/api/extracted/slopes", "method": "GET", "status": "implemented", "domain": "extraction", "description": "从PDF原生版面自动抽取的候选边坡数据"},
     {"path": "/api/assertions", "method": "GET", "status": "implemented", "domain": "evidence", "description": "带证据和置信度的候选属性断言"},
-    {"path": "/api/completeness", "method": "GET", "status": "implemented", "domain": "quality", "description": "全部边坡的数据完整性报告"},
-    {"path": "/api/completeness/{slope_id}", "method": "GET", "status": "implemented", "domain": "quality", "description": "单边坡资料完整度和缺失项"},
     {"path": "/api/monitoring/observations", "method": "GET", "status": "reserved_not_connected", "domain": "monitoring", "description": "位移、裂缝、地下水、孔压等监测数据"},
     {"path": "/api/environment/latest", "method": "GET", "status": "reserved_not_connected", "domain": "environment", "description": "近期降雨、气温、冻融和地下水"},
     {"path": "/api/maintenance/events", "method": "GET", "status": "reserved_not_connected", "domain": "maintenance", "description": "养护、维修、清危和加固历史"},
@@ -231,82 +227,3 @@ def attribute_dictionary_payload(paths=None) -> dict[str, Any]:
 def interface_payload() -> dict[str, Any]:
     counts = Counter(row["status"] for row in INTERFACES)
     return {"updated_at": datetime.now().isoformat(timespec="seconds"), "status_counts": dict(counts), "interfaces": INTERFACES}
-
-
-def build_completeness(graph: dict[str, Any]) -> dict[str, Any]:
-    nodes = graph.get("nodes", [])
-    edges = graph.get("edges", [])
-    slopes = [node for node in nodes if node.get("type") == "Slope"]
-    outgoing: dict[str, set[str]] = {}
-    outgoing_targets: dict[tuple[str, str], list[str]] = {}
-    node_by_id = {node.get("id"): node for node in nodes}
-    for edge in edges:
-        outgoing.setdefault(edge["source"], set()).add(edge["relation"])
-        outgoing_targets.setdefault((edge["source"], edge["relation"]), []).append(edge["target"])
-
-    reports = []
-    for slope in slopes:
-        props = slope.get("props", {})
-        fields = []
-        for spec in SLOPE_FIELDS:
-            value = props.get(spec["code"])
-            available = value not in (None, "", [], {})
-            if not available and spec.get("alternative_fields"):
-                alternative_values = [props.get(code) for code in spec["alternative_fields"]]
-                available = any(item not in (None, "", [], {}) for item in alternative_values)
-                if available:
-                    value = {code: props.get(code) for code in spec["alternative_fields"]}
-            fields.append({**spec, "status": "available" if available else "missing", "value": value})
-        for spec in DOMAIN_CHECKS:
-            direct_codes = {
-                "stability": ("stability_factor", "stability_status"),
-                "exposure": ("consequence_level", "exposure"),
-            }.get(spec["code"], (spec["code"],))
-            direct_available = any(props.get(code) not in (None, "", [], {}, "未核查") for code in direct_codes)
-            available = direct_available or spec["relation"] in outgoing.get(slope["id"], set())
-            if available and not direct_available and spec["code"] == "deformation_observation":
-                target_nodes = [
-                    node_by_id.get(target_id, {})
-                    for target_id in outgoing_targets.get((slope["id"], spec["relation"]), [])
-                ]
-                available = any(
-                    node.get("props", {}).get("current_status_known") is True
-                    or node.get("props", {}).get("temporal_scope") in {"current", "recent_inspection", "real_time_monitoring"}
-                    for node in target_nodes
-                )
-            if available:
-                status = "available"
-            elif spec.get("interface"):
-                status = "interface_reserved"
-            else:
-                status = "missing"
-            fields.append({**spec, "status": status, "value": None})
-
-        risk_fields = [row for row in fields if row.get("requirement") in {"risk_required", "scenario_required"}]
-        available_count = sum(1 for row in risk_fields if row["status"] == "available")
-        completeness = round(available_count / len(risk_fields), 3) if risk_fields else 0
-        blocking = [row for row in risk_fields if row["status"] != "available"]
-        reports.append(
-            {
-                "slope_id": slope["id"],
-                "label": slope["label"],
-                "review_status": props.get("review_status", "pending"),
-                "entity_resolution_status": props.get("entity_resolution_status", "provisional"),
-                "risk_data_completeness": completeness,
-                "blocking_count": len(blocking),
-                "blocking_items": [row["code"] for row in blocking],
-                "fields": fields,
-            }
-        )
-    average = round(sum(row["risk_data_completeness"] for row in reports) / len(reports), 3) if reports else 0
-    return {
-        "generated_at": datetime.now().isoformat(timespec="seconds"),
-        "schema_version": SCHEMA_VERSION,
-        "summary": {
-            "slopes": len(reports),
-            "average_risk_data_completeness": average,
-            "ready": sum(1 for row in reports if not row["blocking_count"]),
-            "not_ready": sum(1 for row in reports if row["blocking_count"]),
-        },
-        "reports": reports,
-    }

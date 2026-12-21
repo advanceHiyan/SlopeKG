@@ -14,8 +14,7 @@ from slopekg.server import SlopeKGHandler
 class DocumentDebugTests(unittest.TestCase):
     setUp = base.DebugReadTests.setUp
     save = base.DebugReadTests.save
-    # Keep base tests on their original knowledge fixture; document fixtures use
-    # another folder to ensure adding the route cannot mix production records.
+
     def setup_document(self):
         folder = self.paths.output_dir / 'document-recognition'
         raw = {'subject': 'Object A', 'field': 'height', 'value': '12', 'group_ids': ['g1'],

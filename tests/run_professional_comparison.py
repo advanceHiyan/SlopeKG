@@ -7,13 +7,13 @@ from slopekg.assessment.analysis_api import DirectAPI, compact
 from slopekg.assessment.analysis_sources import SourceBook
 from slopekg.assessment.analysis_engine import Investigation
 from slopekg.config import PATHS
+from slopekg.models.prompts import DirectComparison
 from direct_dsh_comparison import SLOPES, engineering, digest
 
 
 def synthetic_pdf(target):
     import fitz
     from test_analysis_scenarios import cases
-    title = '合成题，各工点和计算断面分列，逐项取参并用工具实算，原件未给日期可用相对时间'
     with fitz.open() as doc:
         for key, body in cases().items():
             page = doc.new_page()
@@ -22,7 +22,7 @@ def synthetic_pdf(target):
             if space < 0:
                 raise ValueError('试题排版溢出')
         doc.save(target)
-    return title
+    return DirectComparison.SYNTHETIC_TITLE
 
 
 def run(case, *, live=False):

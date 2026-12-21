@@ -98,6 +98,21 @@ test('whole run counts all sources, deduplicates dossier links and distinguishes
   assert.equal(all(review).length,1);
 });
 
+test('同名任务分别显示识别与关联数，未保存来源时也有候选数，不拿对象总数充当边坡数',async t=>{
+  const runs=[
+    {run_id:'r',summary:{objects:9,recognized_slopes:1},library_counts:null},
+    {run_id:'other',library_counts:{recognized_slopes:3,linked_slopes:2}},
+    {run_id:'empty',summary:{objects:4,recognized_slopes:0}},
+    {run_id:'unknown',summary:{objects:8}}
+  ].map(row=>({title:'设计.pdf',processing_status:'completed',...row}));
+  const {$}=await recognition(t,'',{receipt:null,onRead:u=>u.pathname.endsWith('/runs')?{runs,latest_id:'r'}:undefined});
+  const row=id=>$('#history [data-run="'+id+'"]').textContent;
+  assert.match(row('r'),/识别 1 处 · 已关联 0 处/);
+  assert.match(row('other'),/识别 3 处 · 已关联 2 处/);
+  assert.match(row('empty'),/识别 0 处 · 已关联 0 处/);
+  assert.doesNotMatch(row('unknown'),/已关联/);
+});
+
 test('supplement opens its verified source, previews once and links each adopted slope to its dossier',async t=>{
   const p=await recognition(t,'tab=library&document=d2&slope_id=s2');
   const link=p.$(review),q=params(link);
@@ -118,6 +133,7 @@ test('supplement opens its verified source, previews once and links each adopted
   ui.$('#review').click();
   assert.equal(ui.$('#confirm').open,true);assert.equal(ui.writes.length,1);
   ui.$('#actor').value='测试';ui.$('#save').click();await tick();
+  assert.match(ui.$('#receipt').textContent,/本次采用 2 项、跳过 0 项/);
   assert.equal(ui.writes.length,2);
   const adopted=ui.writes[1].body;
   assert.equal(adopted.operation,'adopt');assert.equal(adopted.confirmed,true);

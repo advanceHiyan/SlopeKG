@@ -6,6 +6,7 @@ import path from 'node:path';
 import {createRequire} from 'node:module';
 import {pathToFileURL} from 'node:url';
 import {apply} from '../scripts/agent_sdk/context_guard.mjs';
+import {toolPrompts} from './agent_sdk_prompts.mjs';
 
 const modules=process.argv[2]??JSON.parse(await fs.readFile(
   new URL('../.private/agent-runtime/runtime.json',import.meta.url),'utf8')).modules;
@@ -41,6 +42,8 @@ const checkpoint=(release,schema=1)=>fs.writeFile(file,JSON.stringify({schema,re
 try{
   process.env.SLOPEKG_AGENT_TOOL_AUDIT=path.join(root,'tool_calls.jsonl');
   process.env.SLOPEKG_READING_MODE='image';
+  const prompts=toolPrompts();
+  process.env.SLOPEKG_TOOL_PROMPTS=JSON.stringify(prompts);
   const order=[];
   const ctx=new Context();
   ctx.on('agent/pre-step',async(_,next)=>{order.push(images(session));return next();});
@@ -77,6 +80,7 @@ try{
   assert.equal(replacement.data.message.id,first.event.data.message.id);
   assert.deepEqual(inspect(session)[0][0],first.event.data.message.content[0].content[0]);
   assert.match(inspect(session)[0].at(-1).text,/view_image/);
+  assert.equal(inspect(session)[0].at(-1).text,prompts.image_released);
   assert.deepEqual(Session.create(session.id,session.events).deriveMessages(),session.deriveMessages());
 
   await step();

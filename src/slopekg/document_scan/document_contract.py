@@ -2,10 +2,10 @@
 from collections import defaultdict
 from copy import deepcopy
 import re
+from ..models.prompts import Document
 from ..models.model_client import content_hash
-from ..visual_scan.visual_contract import ContractError, bbox
-from ..knowledge_scan.knowledge_evidence import unit_supported
-from ..visual_scan.visual_evidence import literal_supported
+from ..recognition.page_evidence import ContractError, bbox
+from ..recognition.text_evidence import literal_supported, unit_supported
 
 
 def normalized(value):
@@ -118,7 +118,7 @@ def zone_plan(answer,blocks):
         key='unassigned_'+content_hash(missing)[:10]
         normalized_groups.append({'id':key,'kind':'unresolved','name':'未分组内容','aliases':[],
             'block_ids':missing,'context_block_ids':[],'source_block_ids':missing,
-            'reason':'程序保留规划未覆盖内容，必须继续提取','automatic_fallback':True})
+            'reason':Document.UNASSIGNED,'automatic_fallback':True})
     counts=defaultdict(list)
     for g in normalized_groups:
         for key in g['source_block_ids']:counts[key].append(g['id'])

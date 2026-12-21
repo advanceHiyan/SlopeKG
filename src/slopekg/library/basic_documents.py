@@ -98,9 +98,8 @@ def _qualified(spec, raw, unit, refs, issues):
     return variants.get(True, raw)
 
 
-def _resolve_references(rows, paths, docs, blocks):
+def _resolve_references(rows, blocks):
     """Dereference identifiers only against their own Basic assertion and evidence."""
-    graph = None
     for row in rows:
         refs = row.get('evidence',[])
         if isinstance(refs,str):
@@ -115,25 +114,7 @@ def _resolve_references(rows, paths, docs, blocks):
             if ref in blocks:
                 resolved.append({'block_id':ref})
                 continue
-            if graph is None:
-                graph = read_json(paths.basic_graph_json,{})
-                evidence, assertions = defaultdict(list), defaultdict(list)
-                for item in graph.get('evidence',[]):evidence[item.get('id')].append(item)
-                for item in graph.get('property_assertions',[]):assertions[item.get('id')].append(item)
-                manifest = graph.get('meta',{}).get('pipeline',{}).get('source_documents',[])
-            entries = evidence.get(ref,[])
-            if len(entries)!=1 or assertions.get(row.get('id')) != [row]:
-                unresolved.append(ref)
-                continue
-            item, = entries
-            doc = docs.get(item.get('document_id'))
-            if (not doc or (item.get('supports') and row.get('property_code') not in item['supports'])
-                    or (manifest and not any(m.get('file_name')==doc.get('file_name')
-                                             and m.get('sha256')==doc.get('source_sha256') for m in manifest))):
-                unresolved.append(ref)
-                continue
-            resolved.append({'document_id':doc['id'], 'page':item.get('page'), 'locator':ref,
-                             'quote':item.get('text',''), 'block_ids':item.get('block_ids',[])})
+            unresolved.append(ref)
         row['evidence'] = resolved
         if unresolved:
             row['unresolved_evidence_ids'] = unresolved
@@ -329,7 +310,7 @@ def basic_documents(paths, *, errors=None):
     blocks = {b['id']:b for name in ('text_blocks','tables','ocr_results')
               for b in read_jsonl(paths.parsed_dir/(name+'.jsonl'))}
     rows = read_jsonl(assertions)
-    _resolve_references(rows,paths,docs,blocks)
+    _resolve_references(rows,blocks)
     slopes = defaultdict(list)
     if any('source_object' not in row for row in rows):
         for slope in read_jsonl(paths.extracted_dir/'slopes.jsonl'):

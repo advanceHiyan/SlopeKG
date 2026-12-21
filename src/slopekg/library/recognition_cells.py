@@ -7,6 +7,7 @@ import re
 import unicodedata
 from decimal import Decimal
 
+from ..models.prompts import FormFeedback
 from . import attribute_contract as fields, quantities
 from .fact_scope import normalize_fact_scope, SCENARIOS, ROLES
 
@@ -81,9 +82,9 @@ def part_key(raw):
 def check_part(part):
     label = re.sub(r'\s+', '', part)
     if re.fullmatch(r'(?:本|整个|全)?(?:项目(?:区|区域|范围|范围内)?|工程区|勘察区|研究区|调查区|测区|路线全线|沿线各工点)', label):
-        raise ValueError('项目共用资料不属于单坡部位。只有明确适用于本坡的依据才能单独填表')
+        raise ValueError(FormFeedback.SHARED_SOURCE)
     if re.fullmatch(r'(?:本次|现场|本次现场)?(?:勘察|调查|勘查|踏勘|巡查|检查|检测|测量)(?:时|期间|之时)',label):
-        raise ValueError('调查时间不能作局部对象，请在观测时间填写，部位只填原文位置')
+        raise ValueError(FormFeedback.SURVEY_TIME)
 
 
 def owner_chain(row, objects):
@@ -93,61 +94,61 @@ def owner_chain(row, objects):
     while isinstance(key, str) and key and key not in seen:
         obj = objects.get(key)
         if not obj or obj.get('id') != key or not doc or obj.get('document_id') != doc:
-            raise ValueError('属性与各级对象必须属于同一份原件')
+            raise ValueError(FormFeedback.SAME_DOCUMENT)
         if obj.get('validation_errors') or obj.get('validation_status') == 'quarantined':
-            raise ValueError('上级对象尚未通过归属检查，先核对对象链')
+            raise ValueError(FormFeedback.PARENT_CHAIN)
         parent = obj.get('parent_object', '')
         if not path and row.get('parent_object','') != parent:
-            raise ValueError('事实的 parent_object 与所属对象不符，不能跨部位或跨坡使用')
+            raise ValueError(FormFeedback.PARENT_MISMATCH)
         kind, name = obj.get('type'), obj.get('name')
         if not isinstance(name,str) or not name.strip():
-            raise ValueError('对象须有明确的名称或部位')
+            raise ValueError(FormFeedback.OBJECT_NAME)
         if path and path[-1]['type'] == 'slope':
             if kind != 'project' or parent:
-                raise ValueError('现实边坡只能独立存在或归属一个项目，不能嵌套边坡或挂在局部对象下')
+                raise ValueError(FormFeedback.SLOPE_PARENT)
             return path[::-1]
         if kind == 'slope':
             if not parent:
                 return [obj, *reversed(path)]
         elif kind not in LOCAL_KINDS:
-            raise ValueError('属性须直接归到实际边坡或局部对象，项目、控制点、表格和计算不能代替实体')
+            raise ValueError(FormFeedback.DIRECT_OWNER)
         else:
             check_part(name)
             if not part_key(name):
-                raise ValueError('局部对象不能以整坡为名，请明确名称或部位')
+                raise ValueError(FormFeedback.LOCAL_NAME)
         seen.add(key)
         path.append(obj)
         key = parent
-    raise ValueError('对象链不完整或循环，请核对 parent_object，须归到唯一现实边坡')
+    raise ValueError(FormFeedback.UNIQUE_SLOPE)
 
 
 def check_owner(spec, kind, extent, part=''):
     """Validate the declared physical owner. No inference from item keys or quotes."""
     if not isinstance(part, str):
-        raise ValueError('适用部位须为原文中的简短文字')
+        raise ValueError(FormFeedback.SCOPE_TEXT)
     check_part(part)
     if spec['code'].startswith(('start_coordinate.', 'end_coordinate.')) and kind != 'slope':
-        raise ValueError('边坡起终点坐标须直接属于边坡，测量控制点、钻孔和局部对象坐标不能代替')
+        raise ValueError(FormFeedback.ENDPOINT_OWNER)
     if kind == 'slope':
         if extent == 'local' or part_key(part):
-            raise ValueError('局部事实须挂到明确的局部对象并填 scope_kind=local，不能直接挂在边坡')
+            raise ValueError(FormFeedback.LOCAL_FACT)
         if extent not in ('', 'unknown', 'whole') or (part.strip() and extent != 'whole'):
-            raise ValueError('整坡事实须填 scope_kind=whole，范围不明时留空部位并填 unknown')
+            raise ValueError(FormFeedback.WHOLE_FACT)
     elif kind not in LOCAL_KINDS:
-        raise ValueError('字段须直接归到边坡或实际局部对象，表格、计算和项目概述只作依据')
+        raise ValueError(FormFeedback.FIELD_OWNER)
     elif extent != 'local' or (part.strip() and not part_key(part)):
-        raise ValueError('局部对象须填 scope_kind=local，不能标为整坡')
+        raise ValueError(FormFeedback.LOCAL_SCOPE)
     if spec.get('identity') and kind != 'slope':
-        raise ValueError('边坡身份字段只能挂在边坡对象')
+        raise ValueError(FormFeedback.SLOPE_IDENTITY)
     if spec['code'] == 'slide_direction_deg' and kind not in ('slope', 'body','segment'):
-        raise ValueError('主滑方向须归属于实际滑坡、滑体或滑坡分段')
+        raise ValueError(FormFeedback.SLIDING_DIRECTION)
     expected = spec.get('subject_kind')
     if expected == 'hazard_site':
         # A site-level summary need not invent a separate disaster event.
         if kind == 'slope' or (kind == 'event' and spec['code'].startswith('disaster_history.')):
             return
     if expected and kind != expected:
-        raise ValueError(f"{spec['code']} 必须直接挂在 {expected} 对象，不能通过明细编号推断归属")
+        raise ValueError(FormFeedback.REQUIRED_OWNER.format(code=spec['code'], expected=expected))
 
 
 # A dimension is the meaning of a measurement, not another facility.
@@ -172,13 +173,13 @@ def check_scope(code, scope):
     scenario = scope['scenario']
     declared = scenario.get('code')
     if declared and declared not in SCENARIOS:
-        raise ValueError('工况编码无效，不能推断未说明的工况')
+        raise ValueError(FormFeedback.SCENARIO_CODE)
     if scenario['status'] == 'not_applicable' and code in ('stability.factor','stability.requirement','stability.residual_thrust_kn_m'):
-        raise ValueError('稳定计算或校核工况未说明时应留空，不能标为不适用')
+        raise ValueError(FormFeedback.STABILITY_SCENARIO)
     if scenario['status'] == 'known':
         single = explicit_scenario(scenario['raw'])
         if single and declared and declared != single:
-            raise ValueError('工况编码与原文不符，请区分天然、正常、降雨、暴雨、饱和及地震工况')
+            raise ValueError(FormFeedback.SCENARIO_WORDING)
         if single:
             scenario['code'] = single
         elif re.fullmatch(r'(现状|现在|现有|现况|校核|设计|治理前|治理后)(工况|状态|条件)?',
@@ -190,16 +191,16 @@ def check_scope(code, scope):
             # "24h 暴雨" refines a single load. "暴雨+地震" does not.
             terms = {v for k,v in _SINGLE_SCENARIO.items() if k in scenario['raw']}
             if len(terms) > 1 or (terms and declared not in terms) or re.search(r'[+＋]', scenario['raw']):
-                raise ValueError('工况不能合并或替换。复合工况保留完整原词，scenario 用 other')
+                raise ValueError(FormFeedback.COMBINED_SCENARIO)
     if code == 'design_note':
         if scope.get('stage') != 'design' or scope.get('role') != 'design':
-            raise ValueError('拟设计内容须标 stage=design、role=design，实况另行记录')
+            raise ValueError(FormFeedback.DESIGN_STAGE)
     elif 'design' in (scope.get('stage'), scope.get('role')):
-        raise ValueError('设计或建议不能填写实况。现实坡的方案归 design_note，纯拟建坡或公共要求留在资料层')
+        raise ValueError(FormFeedback.DESIGN_NOTE)
     expected = {'stability.factor':'computed', 'stability.requirement':'requirement',
                 'stability.conclusion':'judgement', 'stability.residual_thrust_kn_m':'computed'}.get(code)
     if expected and scope.get('role') != expected:
-        raise ValueError('稳定计算、要求和原文判定须分栏，分别标记 computed、requirement、judgement')
+        raise ValueError(FormFeedback.STABILITY_ROLE)
 
 
 def check_evidence(spec, raw, unit, normalized, quotes, *, observation=False):
@@ -239,7 +240,7 @@ def _check_length_owner(raw, text):
                 if labels and re.search(r'长度?[为约大近达≈:=]*$',prefix):
                     owners.append(bool(re.fullmatch(slope,labels[-1][0])))
         if owners and not any(owners):
-            raise ValueError('所引为局部体长度或影响里程，不能填为坡长，请引用明确的边坡长度')
+            raise ValueError(FormFeedback.SLOPE_LENGTH)
 
 
 def _check_evidence(code, raw, text):
@@ -254,26 +255,26 @@ def _check_evidence(code, raw, text):
         summary_only = any(re.search(general,x) for x in clauses) and not any(re.search(specific,x,re.I) for x in clauses)
         fragment = all(re.match(r'(?:只|仅)在',x) and not re.search(work,x) for x in clauses)
         if summary_only or fragment:
-            raise ValueError('沿线概述或残句不能证明本坡有无防护，请引用具体工点的防护情况')
+            raise ValueError(FormFeedback.PROTECTION)
     if code.startswith(('start_coordinate.', 'end_coordinate.')):
         if re.search(r'控制点|水准点|导线点|测站|钻孔|监测点', text) and not re.search(r'边坡[起止终]点', text):
-            raise ValueError('不能拿测点或钻孔作边坡端点，请另引明确的坡端点依据')
+            raise ValueError(FormFeedback.ENDPOINT_QUOTE)
     if code.startswith('collapses.'):
         if not re.search(r'滑[塌坍]|slumping', text, re.I):
-            raise ValueError('实际滑塌须引用明确的滑塌原文。崩塌、落石、垮塌与滑坡分别按原意记录，不能替代滑塌')
+            raise ValueError(FormFeedback.COLLAPSE_QUOTE)
         if raw is True and re.search(r'(未发生|无|未见|暂无|有可能|可能发生|可能|易发生)(?:明显|实际)?滑[塌坍]', text):
-            raise ValueError('否定或预测不能证明实际滑塌，请核查对应灾次与时间')
+            raise ValueError(FormFeedback.COLLAPSE_TIME)
     if code.startswith('river_relation.'):
         if not re.search(r'[江河溪]|river|stream', text, re.I):
-            raise ValueError('须有本坡与河流关系的直接依据，路基外侧或对岸的水库不能证明本坡临河')
+            raise ValueError(FormFeedback.RIVER_RELATION)
         if re.search(r'路基外侧|公路外侧|道路外侧|路对面|道路另一侧|对岸|项目沿线', text) and not re.search(
                 r'(本坡|坡脚|坡体|边坡).{0,12}[江河溪]', text):
-            raise ValueError('道路另一侧的地物不能证明本坡临河，需引用本坡的关系依据')
+            raise ValueError(FormFeedback.OPPOSITE_SIDE)
     if code == 'rock.joint_set_count' and re.search(r'条[/／]m|每米|条[/／]米', text, re.I) and '组' not in text:
-        raise ValueError('节理密度不等于组数，请保留密度单位并核实结构面')
+        raise ValueError(FormFeedback.JOINT_DENSITY)
     if code == 'stability.factor' and re.search(r'要求值|应不?[大小高低]于|设计要求|容许值', text):
         if not re.search(r'计算值|计算结果|实际值|实算|计算得', text):
-            raise ValueError('现有引文仅支持要求值，请核实计算结果列和要求列，分开引用')
+            raise ValueError(FormFeedback.REQUIRED_VALUE)
 
 
 def _check_design(code, raw, text):
@@ -298,7 +299,7 @@ def _check_design(code, raw, text):
             terms = [t for t in re.split('[与及]',marker) if t]
             relevant = [part for part in parts if any(t in part for t in terms)]
         if not any(re.match(actual, part) for part in (relevant or parts)):
-            raise ValueError('所引为原设计、拟建或建议。请单列 design_note，实况另引既有或建成证据')
+            raise ValueError(FormFeedback.BUILT_EVIDENCE)
 
 
 def _check_installation(raw, text):
@@ -317,7 +318,7 @@ def _check_installation(raw, text):
         if (any(re.search(action,c) for c in relevant)
                 and not any(re.search(r'已建|已设|已完工|设置有|现场查见|实测|现有|既有|已有|堵塞|损坏|破损|淤积|运行|有(?:梯形|矩形)?(?:'+drain+r')',c)
                             for c in relevant)):
-            raise ValueError('设置排水设施的说明未证实建成，请引用实况依据，方案单列 design_note')
+            raise ValueError(FormFeedback.DRAINAGE_EVIDENCE)
 
 
 def _check_qualifiers(raw, parsed, quotes):
@@ -338,14 +339,14 @@ def _check_qualifiers(raw, parsed, quotes):
         return
     prefix = prefixes[0]
     if re.search(r'(约为?|≈)$', prefix) and not parsed.get('about'):
-        raise ValueError('引文为近似值，请保留“约”')
+        raise ValueError(FormFeedback.APPROXIMATE)
     stat = re.search(r'(最大|最小|平均)(?:值|坡高|高度|坡度|坡长|长度|宽度|厚度)?(?:为|约为?|≈)?$', prefix)
     if stat and parsed.get('stat') != stat[1]:
-        raise ValueError('请按引文保留统计限定“'+stat[1]+'”')
+        raise ValueError(FormFeedback.STATISTIC.format(value=stat[1]))
     for op in sorted(quantities._TESTS, key=len, reverse=True):
         if prefix.endswith(op):
             if parsed.get('op') != quantities._TESTS[op]:
-                raise ValueError('请按引文保留上下限或比较符“'+op+'”')
+                raise ValueError(FormFeedback.COMPARATOR.format(value=op))
             break
 
 
@@ -377,7 +378,7 @@ def _scope(row, report, slope_id):
     if role == 'meta':
         role = 'unknown'
     if role and role not in ROLES:
-        raise ValueError('取值用途无效，方法、引文、附图不能作为边坡实测值')
+        raise ValueError(FormFeedback.VALUE_ROLE)
     return normalize_fact_scope({
         'subject': {'part_raw': _string(row,'scope')},
         'observation_time': _date(_string(row,'time')), 'report_time': _date(report),
@@ -408,25 +409,25 @@ def check_scope_quotes(scope, quotes, labels=()):
         return
     texts = [normalized(q) for q in quotes]
     if unit and not any(present(unit,q) for q in texts):
-        raise ValueError('计算单元须在本条原文依据中明确出现')
+        raise ValueError(FormFeedback.CITED_UNIT)
     if labels:
         names = [normalized(label).split('(')[0].strip() for label in labels]
         if len(set(names)) != len(names) or not any(all(present(n,q) for n in names) for q in texts):
-            raise ValueError('组合成员须在同一条原文依据中明确列出，不能从不同摘录拼接')
+            raise ValueError(FormFeedback.CITED_MEMBERS)
 
 
 def cell(row, spec, *, slope_id, quotes, report='', kind=''):
     """Return the field, meaning and directly traceable raw value. Never author a missing fact."""
     if not spec['selectable'] or spec['code'] != row.get('field_code'):
-        raise ValueError('须在可填写的字段中选用完整编码')
+        raise ValueError(FormFeedback.SELECTABLE_CODE)
     raw = row.get('value')
     unit, key = _string(row,'unit',100), _string(row,'item_key')
     if spec['repeat_path'] and not key:
-        raise ValueError('明细须注明原文所属对象，同一对象使用相同标识')
+        raise ValueError(FormFeedback.ITEM_ID)
     if not spec['repeat_path'] and key:
-        raise ValueError('仅重复明细填写 item_key，位置用 scope 表达')
+        raise ValueError(FormFeedback.ITEM_SCOPE)
     if not spec['identity'] and row.get('role') in ('figure','citation','method'):
-        raise ValueError('图件、文献和通用方法只作资料留存')
+        raise ValueError(FormFeedback.SOURCE_ONLY)
     scope = _scope(row,report,slope_id)
     code = spec['code']
     if code == 'facility_dimensions':
@@ -438,7 +439,7 @@ def cell(row, spec, *, slope_id, quotes, report='', kind=''):
     if code.startswith(('start_coordinate.', 'end_coordinate.')):
         if re.search('控制点|基准点|水准点|导线点|测站|control[_ -]?point|survey[_ -]?point',
                      str(kind)+scope['subject']['part_raw'],re.I):
-            raise ValueError('测量控制点不能填到边坡起终点')
+            raise ValueError(FormFeedback.CONTROL_POINT)
     check_scope(code, scope)
     check_scope_quotes(scope, quotes)
     parsed = fields.normalize_value(spec,raw,unit)

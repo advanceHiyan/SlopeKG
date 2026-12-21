@@ -358,7 +358,7 @@
     return rules.plainNames(text).replace(/\b[a-z][a-z0-9_]*\b/g, word=>rule(word)?.title || word);
   }
   function inline(text) {
-    const tokens=/\[((?:[DN]\d+(?::\d+(?:[-–—～~]\d+)?)?|[FAUC]\d+))\]|(?<![a-zA-Z0-9_])([DN]\d+:\d+(?:[-–—～~]\d+)?|N\d+(?=\s*(?:[§表第“/？?]|仅有|导图|圆弧|风险|框架|双控))|D\d+(?=原文)|C\d+(?![a-zA-Z0-9]))/g;
+    const tokens=/\[((?:[DN]\d+(?::\d+(?:[-–—～~]\d+)?)?|[FAUC]\d+))\]|(?<![a-zA-Z0-9_])([DN]\d+:\d+(?:[-–—～~]\d+)?|N\d+(?=\s*(?:[§表第“/？?]|仅有|导图|圆弧|风险|框架|双控|规则))|D\d+(?=原文)|C\d+(?![a-zA-Z0-9]))/g;
     return esc(prose(text)).replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>').replace(/`([^`]+)`/g,'$1')
       .replace(tokens,(all,bracket,bare)=>bracket || task.sources?.[bare.split(':')[0]] || receipt(bare) ?
         cite(bracket||bare) : all);
@@ -582,8 +582,10 @@
     let summary=task.summary?.trim() || '';
     const blocks=[], deferred=[];
     (task.findings||[]).forEach((f,i)=>{
-      if (i===0 && !summary && /^(结论先行|核心结论|主要发现|摘要|主要判断)/.test(f.title)) {
-        summary=(f.title.includes('（')?'**'+f.title+'**\n':'')+(f.body||'');
+      // The summary may contain only the survey dates, with the actual conclusions in the first section.
+      if (i===0 && (f.title==='首屏结论' || (!summary && /^(结论先行|核心结论|主要发现|摘要|主要判断)/.test(f.title)))) {
+        const lead=(f.title.includes('（')?'**'+f.title+'**\n':'')+(f.body||'').trim();
+        if (lead && !summary.includes(lead)) summary=[summary,lead].filter(Boolean).join('\n\n');
         return;
       }
       if (!limited(f)) { blocks.push({...f,i}); return; }

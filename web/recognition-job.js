@@ -1,20 +1,19 @@
-/* Progress shared by the Basic and Visual pages. */
+/* Basic recognition progress. */
 (function () {
   'use strict';
   const {getJson, escapeHtml: esc} = window.SlopeKGApi, el = id => document.getElementById(id);
   const route = window.SlopeKGNav.currentMethod;
   const states = {queued:'排队中', running:'处理中', completed:'已完成', failed:'失败', partial:'部分完成', prepared:'准备完成', interrupted:'已中断', cancelled:'已停止'};
-  const stages = {queued:'等待执行', preparing:'准备资料', parsing:'逐页解析', ocr:'识别扫描页', extracting:'提取属性', graph:'更新图谱', writing:'保存结果', completed:'已完成', failed:'处理失败', upload:'上传文件'};
+  const stages = {queued:'等待执行', preparing:'准备资料', parsing:'逐页解析', ocr:'识别扫描页', extracting:'提取属性',  writing:'保存结果', completed:'已完成', failed:'处理失败', upload:'上传文件'};
   let pinnedId = new URL(location.href).searchParams.get('job') || '', occupying = false;
   let activeId = pinnedId, busy = false, timer, finished = '', version=0, flight=false;
   function setProgress(percent, stage, message, status = 'running') {
     const value = Math.max(0, Math.min(100, Number(percent || 0)));
-    const indeterminate = stage?.startsWith('visual_') && status === 'running';
-    el('jobPercent').textContent = indeterminate ? '执行中' : `${Math.round(value)}%`;
+    el('jobPercent').textContent = `${Math.round(value)}%`;
     el('jobProgressBar').style.width = `${value}%`;
     const track = document.querySelector('.job-progress-track');
-    track.classList.toggle('indeterminate', indeterminate); track.setAttribute('aria-valuenow', Math.round(value));
-    el('jobStage').textContent = stages[stage] || (stage?.startsWith('visual_') ? '读取页面' : stage) || '等待开始';
+    track.setAttribute('aria-valuenow', Math.round(value));
+    el('jobStage').textContent = stages[stage] || stage || '等待开始';
     el('jobMessage').textContent = message || '正在处理';
     el('jobStatus').textContent = states[status] || status;
     el('jobStatus').className = `badge ${status === 'completed' ? 'available' : status === 'failed' ? 'missing' : 'pending'}`;
@@ -28,7 +27,7 @@
       window.dispatchEvent(new CustomEvent('pipeline:busy',{detail:false}));return;
     }
     const options = job.options || {}, jobRoute = options.recognizer || (job.id === activeId ? route : 'basic');
-    if ((jobRoute === 'multimodal' ? 'visual' : jobRoute) !== route) {
+    if (jobRoute !== route) {
       version++;busy=false;clearTimeout(timer);
       const blocked=occupying||['running','queued'].includes(job.status);
       window.dispatchEvent(new CustomEvent('pipeline:busy',{detail:blocked}));
@@ -38,13 +37,10 @@
     version++;
     activeId = job.id;
     setProgress(job.progress, job.stage, job.message, job.status);
-    const result = job.result || {}, parsed = result.parsed || {}, limits = options.visual_settings;
+    const result = job.result || {}, parsed = result.parsed || {};
     el('jobDetails').innerHTML = [
       ['任务编号', job.id], ['开始时间', job.started_at || job.created_at || '等待中'],
-      ['处理设置', route === 'visual'
-        ? `${options.input_pdfs?.length || 0} 份 PDF / 上限 ${limits?.max_calls ?? 200} 次调用 / 并发 ${limits?.model_concurrency ?? 1}`
-        : `OCR 最多 ${options.ocr_pages ?? 0} 页 / ${String(options.ocr_device || 'auto').toUpperCase()} / 渲染并发 ${options.ocr_workers ?? 4} / 批量 ${options.ocr_batch_size || '自动'}`],
-      route === 'visual' && result.summary ? ['识别结果', `${result.summary.facts ?? 0} 条 / 已核验 ${result.summary.verified_model ?? 0} 条 / 待核对 ${result.summary.pending ?? 0} 条`] : null,
+      ['处理设置', `OCR 最多 ${options.ocr_pages ?? 0} 页 / ${String(options.ocr_device || 'auto').toUpperCase()} / 渲染并发 ${options.ocr_workers ?? 4} / 批量 ${options.ocr_batch_size || '自动'}`],
       parsed.documents != null ? ['已解析', `${parsed.documents} 份 PDF / ${parsed.pages} 页`] : null,
     ].filter(Boolean).map(([label, value]) => `<div class="detail-row"><small>${esc(label)}</small>${esc(value)}</div>`).join('');
     el('jobError').hidden = !job.error; el('jobError').textContent = job.error || '';

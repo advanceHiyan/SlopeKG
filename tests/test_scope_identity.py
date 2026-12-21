@@ -7,9 +7,7 @@ from slopekg.basic_scan.extractors import (
     extract_section_facts,
     extract_structural_planes,
 )
-from slopekg.graph.graph_builder import build_automatic_graph, stability_scenario_key
 from slopekg.engineering.stability import normalize_stability_identity
-from slopekg.graph.schema import RELATION_TYPES
 
 
 class ScopeIdentityTests(unittest.TestCase):
@@ -78,27 +76,9 @@ class ScopeIdentityTests(unittest.TestCase):
         parsed['text_blocks'].append(dict(document_id='d',page=1,id='new',bbox=[650,20,1150,40],text='3.2 K2+000-K2+100 崩塌'))
         self.assertEqual(extract_engineering_tables(parsed,registry),[])
 
-    def test_shared_section_stays_unresolved_in_graph_even_with_semantic_owner(self):
-        parsed=self.fixture('3.1 K1+000-K1+100、K2+000-K2+100 崩塌')
-        registry=[{'route_code':'G555','station':s,'document_id':'d'} for s in ['K1+000-K1+100','K2+000-K2+100']]
-        records=extract_engineering_tables(parsed,registry)
-        self.assertIsNone(records[0]['station'])
-        self.assertEqual(len(records[0]['station_candidates']),2)
-        graph=build_automatic_graph(parsed,{'slopes':registry,'engineering_records':records},[{
-            'station':registry[1]['station'],'route_code':'G555','validation_status':'passed',
-            'candidate':{'stability_conclusions':[dict(condition='现状工况',safety_factor=1.25,
-                analysis_scope='WY99',evidence_page=1,evidence_document_id='d')]}}])
-        analyses=[n for n in graph['nodes'] if n['type']=='StabilityAnalysis']
-        self.assertEqual(len(analyses),2)
-        self.assertTrue(all(n['props']['association_scope']=='unresolved' for n in analyses))
-        self.assertFalse(any(e['relation']=='HAS_STABILITY_ANALYSIS' for e in graph['edges']))
-        self.assertTrue(all(e['relation'] in RELATION_TYPES for e in graph['edges']))
-        self.assertTrue(all(n['props']['candidate_stations']==records[0]['station_candidates'] for n in analyses))
-        self.assertTrue(all(n['props']['quality_issues']==records[0]['quality_issues'] for n in analyses))
 
     def test_equal_numbers_keep_distinct_body_identities_and_scope(self):
         base=dict(condition='现状工况',safety_factor=1.2,status='欠稳定',analysis_scope='危岩体',body_id='WY01')
-        self.assertNotEqual(stability_scenario_key(base),stability_scenario_key({**base,'body_id':'WY02'}))
         normalized=normalize_stability_identity(dict(analysis_scope='WY01',source_kind='坠落式'))
         self.assertEqual(normalized['body_id'],'WY01')
         self.assertEqual(normalized['failure_mode'],'坠落式')

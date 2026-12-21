@@ -35,7 +35,7 @@
     const filtered = assets.filter(a => (!$("assetDocument").value || a.source_document_id === $("assetDocument").value)
       && (!$("assetType").value || a.subtype === $("assetType").value)
       && (!$("assetPage").value || a.source_page === Number($("assetPage").value))
-      && (!query || [a.file_name, sourceTitle(a), documents.get(a.source_document_id)?.file_name, a.slope_id, ...(a.slope_candidates || []).map(c => c.slope_label)].join(" ").toLowerCase().includes(query))
+      && (!query || [a.file_name, sourceTitle(a), documents.get(a.source_document_id)?.file_name, a.slope_id].join(" ").toLowerCase().includes(query))
       && (!$("assetStatus").value || ($("assetStatus").value === "pending" ? !approved(a) : $("assetStatus").value === "approved" ? approved(a) : a.validation_status === "invalid")));
     const pages = Math.ceil(filtered.length / pageSize);
     page = Math.min(page, Math.max(0, pages - 1));
@@ -46,16 +46,11 @@
       const source = publicPath(doc?.path, "data/rawPDF/");
       const pageNumber = Number.isInteger(a.source_page) && a.source_page > 0 ? a.source_page : null;
       const state = a.validation_status === "invalid" ? "文件或元数据有错误" : approved(a) ? `边坡归属已审核：${a.slope_id}` : "边坡归属待核对";
-      const candidates = (a.slope_candidates || []).map(c => {
-        const sourceText = (c.evidence || []).map(e => e.text).filter(Boolean).join("；");
-        return `<li>${escape(c.slope_label || c.slope_id)}（${escape(c.basis === "both_bounds_on_page" ? "页面出现起止桩号" : "页面桩号落在边坡范围内")}）${sourceText ? `<br><small>识别依据：${escape(sourceText)}</small>` : ""}</li>`;
-      }).join("");
       return `<article class="card asset-card">
         ${preview ? `<a class="asset-preview" href="${preview}" target="_blank" rel="noopener"><img src="${preview}" alt="${escape(a.file_name)}" loading="lazy" decoding="async"/></a>` : '<div class="asset-preview">此文件暂不支持网页预览</div>'}
         <h2>${escape(sourceTitle(a) || "来源文档待核对")}</h2>
         <p>${escape(names[a.subtype] || a.subtype || "未分类图片")} · PDF第 ${pageNumber ?? "未知"} 页</p>
         <p>${escape(state)}</p>
-        ${!approved(a) && candidates ? `<p>候选边坡（未审核，需核对原页）：</p><ul>${candidates}</ul>` : ""}
         <p class="asset-file">${escape(a.file_name)}</p>
         ${source && pageNumber ? `<a href="${source}#page=${pageNumber}" target="_blank" rel="noopener">打开来源PDF</a>` : ""}
       </article>`;
@@ -76,13 +71,12 @@
       const pdfEvidenceCount = assets.filter(a => a.origin === "pdf_derived").length;
       const sourceAssetCount = assets.length - pdfEvidenceCount;
       const staleExcluded = Number(quality.summary?.stale_pdf_evidence_excluded || 0);
-      const candidateCount = assets.filter(a => (a.slope_candidates || []).length).length;
       documents = new Map((parsed.rows || []).map(d => [d.id, d]));
       const choices = [...new Set(assets.map(a => a.source_document_id).filter(Boolean))];
       updateOptions("assetDocument", choices, "全部文档", id => documents.get(id)?.file_name || id);
       updateOptions("assetType", [...new Set(assets.map(a => a.subtype).filter(Boolean))], "全部类型", type => names[type] || type);
       $("assetSummary").textContent = catalog.status === "not_generated" ? "视觉资料目录尚未生成。完成一次PDF解析后可在这里查看。"
-        : `${assets.length} 项当前视觉资料，其中 ${pdfEvidenceCount} 项PDF/OCR页面证据、${sourceAssetCount} 项独立来源资料；${staleExcluded} 项历史渲染缓存未纳入目录。${assets.filter(a => a.source_document_id).length} 项已记录来源文档，${candidateCount} 项有待核对的边坡候选，${assets.filter(approved).length} 项边坡归属已审核。候选不等于已审核归属。更新于 ${catalog.generated_at || "未知"}。`;
+        : `${assets.length} 项当前视觉资料，其中 ${pdfEvidenceCount} 项PDF/OCR页面证据、${sourceAssetCount} 项独立来源资料；${staleExcluded} 项历史渲染缓存未纳入目录。${assets.filter(a => a.source_document_id).length} 项已记录来源文档，${assets.filter(approved).length} 项边坡归属已审核。更新于 ${catalog.generated_at || "未知"}。`;
       const issues = quality.issues || [];
       $("assetIssueSummary").textContent = `目录问题（${issues.length}）`;
       $("assetIssues").innerHTML = issues.map(i => `<li>${escape(i.asset_id)}：${escape(i.message)}</li>`).join("") || "<li>当前检查未发现文件或元数据问题。</li>";

@@ -1,6 +1,7 @@
 """Compact, source-preserving requests and bounded structural repairs."""
 from copy import deepcopy
-from ..visual_scan.visual_evidence import literal_supported
+from ..recognition.page_evidence import ContractError
+from ..recognition.text_evidence import literal_supported
 from .document_contract import normalized
 
 
@@ -93,7 +94,6 @@ def audit_rows(context):
 
 def validate_audit(answer,claims):
     from .document_contract import object_rows
-    from ..visual_scan.visual_contract import ContractError
     known={c['id'] for c in claims}
     rows=object_rows(answer,'flags')
     for r in rows:

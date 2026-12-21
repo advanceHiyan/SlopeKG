@@ -9,7 +9,6 @@ from slopekg.engineering.engineering import (
     extract_factor_cells,
     extract_engineering_tables,
 )
-from slopekg.graph.graph_builder import unique_stability_scenarios
 
 
 class EngineeringTableTests(unittest.TestCase):
@@ -37,7 +36,6 @@ class EngineeringTableTests(unittest.TestCase):
         rows = [["破坏模式", "工况", "危岩稳定性系数F", "稳定性评价"],
                 ["坠落式", "暴雨", "1.1", "欠稳定"], ["滑移式", "暴雨", "1.1", "欠稳定"]]
         results = extract_factor_cells(rows)
-        self.assertEqual(len(unique_stability_scenarios(results)), 2)
         self.assertNotIn("section", results[0])
         self.assertEqual(results[0]["failure_mode"], "坠落式")
 

@@ -5,11 +5,13 @@
   const api='/api/slope-library';
   const params=values=>new URLSearchParams(values).toString();
   const query=new URLSearchParams(location.search);
+  let graphOpen=false;
   const originalSlope=query.get('slope_id');
   const sourceId=query.get('snapshot_id') || query.get('snapshot') ||
     (query.get('record_kind')==='source' && query.get('record_id'));
   const runId=!sourceId && query.get('run');
   const documentId=query.get('document_id') || query.get('document');
+  const archivedRun=window.SlopeKGNav?.archivedResult?.(query.get('route'),runId,documentId);
   const recognitionLabels={partial:'识别部分完成',interrupted:'识别已中断',failed:'识别失败',cancelled:'识别已停止'};
   const fields={route_code:'路线编号',side:'左右侧',start_station_m:'起点桩号',end_station_m:'终点桩号',
     station_system:'里程体系',namespace:'编号所属单位或项目',external_id:'边坡编号'};
@@ -53,6 +55,7 @@
     const q=new URLSearchParams();
     if (kind==='slope' && id) {
       q.set('slope_id',id);
+      if(id===originalSlope && hash==='#attributes' && query.get('record'))q.set('record',query.get('record'));
       if (runId && !$('fromRun').hidden && id===originalSlope) {
         q.set('run',runId);
         q.set('route',query.get('route') || 'agent');
@@ -126,10 +129,12 @@
     return `<header class="library-detail-heading"><h2>${esc(slope.name)}</h2></header>
       <section id="identity" class="identity-box">
         <div class="library-actions"><strong>边坡信息</strong><div class="action-row">
+          <button type="button" class="button secondary" id="toggleGraph" aria-controls="dossierGraph" aria-expanded="${graphOpen}">${graphOpen?'收起关系图谱':'关系图谱'}</button>
           <a class="button secondary" data-field-slope href="${esc(link('field',{slope_id:slope.id}))}">查边坡</a>
           <button type="button" class="button secondary" id="editIdentity"${identity?'':' disabled'}>编辑边坡信息</button></div>
         </div>${identityHTML(identity)}
       </section>
+      <section class="kg-host" id="dossierGraph" aria-label="单坡关系图谱" hidden></section>
       ${files.size?`<details class="library-originals"><summary>原始资料（${files.size} 份）</summary>
         ${[...files].map(([id,file])=>`<p><a href="${esc(link('slope-library',{snapshot_id:id}))}">${esc(file.document)}</a>
           <a target="_blank" rel="noopener" href="${esc(local(file.pdf_url))}">打开原件 ↗</a></p>`).join('')}</details>`:''}
@@ -361,12 +366,30 @@
     if (current.slope) {
       const {slope}=current;
       $('detail').innerHTML=dossier(current);
+      const graph=$('dossierGraph'),toggle=$('toggleGraph');
+      const renderGraph=()=>{
+        toggle.setAttribute('aria-expanded',String(graphOpen));
+        toggle.textContent=graphOpen?'收起关系图谱':'关系图谱';
+        graph.hidden=!graphOpen;
+        if(graphOpen)window.SlopeKGGraph.mount(graph,slope.id);
+      };
+      toggle.onclick=()=>{graphOpen=!graphOpen;renderGraph();};
+      renderGraph();
       const context=current;
       $('archiveCorrection').ontoggle=e=>{ if(e.target.open && current===context) corrections(context); };
       const host=$('attributes');
       if (window.SlopeKGAttributes) {
         window.SlopeKGAttributes.mount(host,slope,supplementURL).then(()=>{
-          if (host.isConnected && hash==='#attributes') host.scrollIntoView?.({block:'start'});
+          if(!host.isConnected || hash!=='#attributes')return;
+          const recordId=slope.id===originalSlope && query.get('record');
+          const entry=recordId && [...host.querySelectorAll('article[data-record]')].find(row=>row.dataset.record===recordId);
+          if(recordId && !entry)message('未找到这项已采用值，档案可能已更新。',true);
+          if(entry){
+            entry.querySelector('.attribute-source')?.setAttribute('open','');
+            entry.tabIndex=-1;
+            entry.focus({preventScroll:true});
+          }
+          (entry||host).scrollIntoView?.({block:entry?'center':'start'});
         });
       }
       if (hash==='#identity') $('identity').scrollIntoView?.({block:'start'});
@@ -472,13 +495,18 @@
       if (documentId) scope.document_id=documentId;
       if (originalSlope) scope.slope_id=originalSlope;
       $('fromRun').hidden=false;
-      $('fromRun').innerHTML=`<a class="button secondary" href="${esc(reviewURL(scope))}">核对本次识别结果 →</a>`;
+      const a=document.createElement('a');
+      a.className='button secondary';
+      a.href=archivedRun?window.SlopeKGNav.withReturn(archivedRun):reviewURL(scope);
+      a.textContent=archivedRun?'查看历史记录 →':'核对本次识别结果 →';
+      $('fromRun').replaceChildren(a);
     }
     try {
       if (!await refresh()) return;
       if (sourceId && query.get('case')) views.set(sourceId,query.get('case'));
       if (sourceId) await select('document',sourceId);
       else if (originalSlope) await select('slope',originalSlope,location.hash);
+      else if (archivedRun) $('detail').textContent='该识别方法已停用。可查看历史记录和已入库的档案依据。';
       else if (runId) $('detail').innerHTML='<h2>查看本次识别结果</h2><p>打开上方核对表查看拟填内容，也可从列表查看已有档案。</p>';
       else if (catalog.slopes.length) await select('slope',catalog.slopes[0].id);
       else if (catalog.snapshots.length) await select('document',catalog.snapshots[0].id);
@@ -535,7 +563,10 @@
     $('closeEvidence').onclick=()=>$('evidenceDialog').close();
     $('evidenceDialog').onclose=()=>$('evidenceImage').removeAttribute('src');
     $('evidenceImage').onerror=()=>{$('pageError').textContent='暂时无法显示原页，请打开原件查看。';};
-    document.addEventListener('attributes-changed',()=>refresh().catch(err=>message('属性已保存，但列表刷新失败。'+err.message,true)));
+    document.addEventListener('attributes-changed',()=>{
+      if(graphOpen && current?.slope)window.SlopeKGGraph.mount($('dossierGraph'),current.slope.id);
+      refresh().catch(err=>message('属性已保存，但列表刷新失败。'+err.message,true));
+    });
     document.addEventListener('record-deleted',async e=>{
       const {kind,id}=e.detail;
       if (!['source','slope','slope_batch','attribute'].includes(kind)) return;

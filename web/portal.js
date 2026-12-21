@@ -18,72 +18,32 @@ async function dashboard() {
     api.getJson("/api/status", {}),
     api.getJson("/api/monitoring/catalog", { series: [] }),
   ]);
-  const graph = status.graph || {};
-  const slopes = graph.node_type_counts?.Slope ?? 0;
   document.querySelector("#dashboardMetrics").innerHTML = [
-    metric(slopes, "候选边坡"),
-    metric(graph.nodes ?? "-", "图谱节点"),
+    metric(status.parsed?.documents ?? 0, "基读文档"),
+    metric(status.parsed?.pages ?? 0, "解析页数"),
   ].join("");
   document.querySelector("#dashboardBoundary").innerHTML = [
     ["实例数据", `${status.parsed?.documents ?? 0}份PDF、${status.parsed?.pages ?? 0}页已进入逐页自适应解析`],
-    ["实体状态", `${slopes}个候选边坡，边界和编号可继续现场复核`],
     ["动态数据", monitoring.series?.length ? `会昌${monitoring.files}表历史监测已接入；字段与测点归属待核。近期气象、巡检和养护仍待接入。` : "监测、近期气象、巡检和养护接口已预留但未接入"],
     ["规则库", "可查阅判据，部分规则支持手工试算"],
   ].map(([name, value]) => `<div class="detail-row"><small>${name}</small>${value}</div>`).join("");
-  setupStandaloneExport();
-}
-
-function setupStandaloneExport() {
-  const button = document.querySelector("#exportStandaloneBtn");
-  if (!button || button.dataset.ready === "true") return;
-  button.dataset.ready = "true";
-  const fileName = document.querySelector("#exportFileName");
-  const graphMode = document.querySelector("#exportGraphMode");
-  const status = document.querySelector("#exportStatus");
-  const link = document.querySelector("#exportDownloadLink");
-  button.addEventListener("click", async () => {
-    button.disabled = true;
-    link.hidden = true;
-    status.textContent = "正在生成离线HTML…";
-    try {
-      const response = await fetch("/api/export/standalone", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ file_name: fileName.value.trim(), graph_mode: graphMode.value }),
-      });
-      const payload = await response.json();
-      if (!response.ok) throw new Error(payload.error || `导出失败：HTTP ${response.status}`);
-      link.href = payload.download_url;
-      link.download = payload.file_name;
-      link.textContent = `再次下载 ${payload.file_name}`;
-      link.hidden = false;
-      status.textContent = `已生成 ${payload.file_name}，大小 ${(Number(payload.bytes || 0) / 1024).toFixed(1)} KB。`;
-      link.click();
-    } catch (error) {
-      status.textContent = `导出失败：${error.message}`;
-    } finally {
-      button.disabled = false;
-    }
-  });
 }
 
 async function dataStatusPage() {
-  const [completeness, interfaces, evaluation, status] = await Promise.all([
-    api.getJson("/api/completeness", { summary: {}, reports: [] }),
+  const [interfaces, evaluation, status] = await Promise.all([
     api.getJson("/api/interfaces", { interfaces: [] }),
     api.getJson("/api/evaluation", { automatic_coverage: {}, parser: {}, discovery: {} }),
     api.getJson("/api/status", { parsed: {} }),
   ]);
-  const summary = completeness.summary || {};
   const rows = interfaces.interfaces || [];
   document.querySelector("#statusMetrics").innerHTML = [
-    metric(summary.slopes || 0, "候选边坡"),
-    metric(percent(summary.average_risk_data_completeness), "历史图谱平均完整度"),
+    metric(status.parsed?.documents ?? 0, "基读文档"),
+    metric(status.parsed?.pages ?? 0, "解析页数"),
     metric(rows.filter((row) => row.status.startsWith("implemented")).length, "已实现/样例接口"),
     metric(rows.filter((row) => !row.status.startsWith("implemented")).length, "待接入/待确认接口"),
   ].join("");
   document.querySelector("#interfaceRows").innerHTML = rows.map((row) => `<tr><td class="code-path">${api.escapeHtml(row.path)}</td><td>${api.escapeHtml(row.method)}</td><td>${api.escapeHtml(row.domain)}</td><td>${badge(row.status)}</td><td>${api.escapeHtml(row.description)}</td></tr>`).join("");
-  const coverageRows = Object.entries(evaluation.active_graph_coverage || evaluation.automatic_coverage || {});
+  const coverageRows = Object.entries(evaluation.automatic_coverage || {});
   const discovery = evaluation.discovery || {};
   document.querySelector("#evaluationRows").innerHTML = [
     `<tr><td>自动发现边坡</td><td>${discovery.slopes ?? "-"} 个；唯一路线+桩号 ${discovery.unique_slope_keys ?? discovery.unique_stations ?? "-"}</td><td>${discovery.slopes && discovery.slopes === (discovery.unique_slope_keys ?? discovery.unique_stations) ? "通过" : "检查"}</td></tr>`,
@@ -101,10 +61,6 @@ async function dataStatusPage() {
   const ocrState = (ocrCounts.failed || 0) > 0 ? ["failed", "有失败任务"] : unfinishedOcr > 0 ? ["pending", "待处理"] : (ocrCounts.done || 0) > 0 ? ["completed", "已完成"] : ["not_applicable", "无OCR任务"];
   strategyRows.push(`<div class="detail-row"><small>OCR执行状态</small>完成 ${api.escapeHtml(ocrCounts.done || 0)} / 失败 ${api.escapeHtml(ocrCounts.failed || 0)} / 待执行 ${api.escapeHtml(unfinishedOcr)} ${badge(...ocrState)}</div>`);
   document.querySelector("#parserStrategyRows").innerHTML = strategyRows.join("");
-  document.querySelector("#missingRows").innerHTML = (completeness.reports || []).map((report) => {
-    const missing = (report.fields || []).filter((item) => item.status !== "available").slice(0, 8);
-    return `<tr><td>${api.escapeHtml(report.label)}</td><td>${percent(report.risk_data_completeness)}</td><td>${report.blocking_count}</td><td>${missing.map((item) => `${api.escapeHtml(item.label_zh)} ${badge(item.status)}`).join(" ")}</td></tr>`;
-  }).join("");
 }
 
 function evaluationLabel(code) {
@@ -146,11 +102,11 @@ function evaluationLabel(code) {
     }
     if (page === "data-status") await dataStatusPage();
     const initialStatus = await api.getJson("/api/status", {});
-    let version = `${initialStatus.updated_at || ""}|${initialStatus.publication_stage || ""}|${initialStatus.graph?.nodes || ""}`;
+    let version = `${initialStatus.updated_at || ""}|${initialStatus.publication_stage || ""}|${initialStatus.parsed?.pages || ""}`;
     setInterval(async () => {
       if (document.hidden) return;
       const latest = await api.getJson("/api/status", {});
-      const next = `${latest.updated_at || ""}|${latest.publication_stage || ""}|${latest.graph?.nodes || ""}`;
+      const next = `${latest.updated_at || ""}|${latest.publication_stage || ""}|${latest.parsed?.pages || ""}`;
       if (version && next !== version) window.location.reload();
       version = next;
     }, 5000);

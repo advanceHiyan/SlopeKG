@@ -6,49 +6,25 @@ from collections import defaultdict
 from datetime import datetime
 from decimal import Decimal
 
+from ..models.prompts import Analysis
 from . import assessment_calculations as calc
 from . import professional_rules as rules
 from . import professional_tables as tables
 
 
 def tools():
-    force = dict(g_kn_m=100, gb_kn_m=0, pw_kn_m=5, water_surface_angle_deg=12, base_angle_deg=30,
-                 c_kpa=10, phi_deg=25, l_m=2)
-    angles = dict(c_kpa=10, phi_deg=25, alpha_deg=30)
-    formulas = {
-        'bishop_d30': dict(scenario='natural', width_m=1, slices=[dict(**angles, b_m=1, w_kn=100, q_kn=0)]),
-        'imbalance_d30': dict(scenario='storm', parameter_basis='reduced', width_m=1, e0_kn=0, fs=1,
-                              target_slice=1, slices=[dict(**angles, l_m=2, wq_kn=100, extra_kn=0)]),
-        'thrust_3334': dict(scenario='normal', grade='Ⅱ级', ks=1.2, t0_kn_m=0, target_slice=1,
-                            slices=[dict(**angles, l_m=2, w_kn_m=100, extra_kn_m=0)]),
-        'stability_gb': dict(fs=1.1, fst=1.2),
-        'stability_3334': dict(scenario='normal', grade='Ⅱ级', ks=1.2, fs=1.1),
-        'circular_project_20261127': dict(scenario='rain', slices=[force]),
-        'planar_project_20261127': dict(scenario='rain', **force),
-    }
-    descriptions = {m['id']: m['title'] + '，按规则所列单位和适用工况输入。例 ' + json.dumps(
-        formulas[m['id']], ensure_ascii=False, separators=(',', ':')) for m in calc.methods() if m['id'] in formulas}
+    formulas = Analysis.FORMULA_EXAMPLES
+    descriptions = {m['id']: m['title'] + Analysis.FORMULA_GUIDE + formulas[m['id']]
+                    for m in calc.methods() if m['id'] in formulas}
     for method in calc.MECHANICS:
-        descriptions[method] += ('。工况可用 normal、natural、rain、storm、saturated。直接传该工况实取参数，'
-                                 'parameter_basis 可注明 reduced 已按饱和折减、original 未折减。工况名不自动改参数或加水压力。')
+        descriptions[method] += Analysis.MECHANICS
     for method in ('imbalance_d30', 'thrust_3334'):
-        descriptions[method] += ('可选 target_slice 从1起取该条块出口推力，默认末条。按剖面分别复算 Fs 和设计推力，'
-                                 '附加竖向荷载只加在受载条块，已计入重量时勿重加。非零初始推力另给 alpha0_deg。')
-    descriptions['imbalance_d30'] += '反算时将 fs 改为 bracket:[0.2,3]，仍按全滑面求根。wq_kn 和 extra_kn 均为给定宽度总力 kN。'
-    descriptions['thrust_3334'] += 'w_kn_m 和 extra_kn_m 为每米宽 kN/m。正常工况给等级和 Ks，其他工况按所给 Ks 作条件试算。'
-    descriptions.update({
-        'intersection': '同一坡段两组结构面交线，依次为倾向和倾角（°），可另给同段坡面比较视倾角。例 {"plane1":[0,45],"plane2":[90,45],"slope":[45,60]}',
-        'materials': '同一材料和工况的抗剪参数。例 {"c_kpa":15,"phi_deg":25}',
-        'debris': '泥石流沟表8依次15项 A～D，缺项填空串。或前14项加表9堵塞程度，可另给表7定性。例 {"choices":["A","B","A","B","A","B","C","A","A","C","B","B","A","D"],"blockage":"严重","qualitative":"强发育"}',
-        'monitor': '同测点同方向同基准时间序列。例 {"samples":[{"time":"2026-01-01","value":1},{"time":"2026-01-03","value":4}],"unit":"mm"}；或区间变化量 {"start":"2026-01-01","end":"2026-01-03","change":3,"unit":"mm"}',
-        'warning': '主控绝对值、速率各与同单位同统计期核定值比。可传已有预警 existing，standard_applicable 表示适用国行团标，persistent 表示持续变形。例 {"amount":10,"rate":3,"amount_limit":20,"rate_limit":5,"existing":"蓝"}',
-        'gb14': '不稳定斜坡表14，岩体另填结构面倾角及与坡向关系。例 {"material":"风化带","groundwater":true,"height_m":12,"dip_deg":35,"orientation":"相同","erosion":"有流土有掉块","deformation":"中下部有轻微变形"}',
-        'gb_hazard': '国标表15～17，发育程度、诱因、死亡人数、直接损失万元、受威胁人数、潜在损失万元，或明确危害程度 harm。例 {"development":"强","trigger":"自然","deaths":1,"loss_wan":80,"exposed":12,"potential_loss_wan":90}',
-        'check_3334': '表5.2.3 滑坡正常 normal、暴雨或连续降雨 rain、地震 earthquake。Ks 未定时与区间比。例 {"scenario":"rain","grade":"Ⅱ级","fs":1.12,"ks":1.1}',
-        'dynamic': '已证实的§5.1.4直判序号、表5.3.1各因素符合档、基础等级、组合及综合专业判断。base 为已核实基础等级，judgement 为本次综合专业判断，分别填高、中、低，未定可省略。可给 changed、persistent_damage，降级核查 downgrade 含 controlled、trend、facilities。例 {"direct":[1],"factors":{"降雨":["高","中"]},"base":"中","combined":"震后降雨"}',
-    })
+        descriptions[method] += Analysis.SLICE_SELECTION
+    descriptions['imbalance_d30'] += Analysis.IMBALANCE
+    descriptions['thrust_3334'] += Analysis.THRUST
+    descriptions.update(Analysis.OTHER_CALCULATIONS)
     for method, (title, items) in tables._TABLES.items():
-        descriptions[method] = title + '，填原表档名或原数值，支持部分分项。例 {"values":{"slope_gradient":{"range":[35,39],"unit":"°"},"slope_structure":"切向坡"}}。字段依次为 ' + '、'.join(i.code for i in items)
+        descriptions[method] = title + Analysis.TABLE_GUIDE + '、'.join(i.code for i in items)
     return descriptions
 
 
@@ -72,7 +48,7 @@ def _interval(raw, unit):
     data = v.get('range', v.get('value'))
     if 'ratio' in v:
         if unit != '°' or actual not in ('V:H', '竖:横', '高:宽'):
-            raise ValueError('坡比须明确为竖向:水平，不能把比值直接当作度数')
+            raise ValueError(Analysis.SLOPE_RATIO)
         a, b = map(_number, v['ratio'])
         data, actual = math.degrees(math.atan2(float(a), float(b))), '°'
     if isinstance(data, str) and re.fullmatch(r'\d+(?:\.\d+)?[～~–-]\d+(?:\.\d+)?', data):
@@ -97,7 +73,7 @@ def _interval(raw, unit):
     elif op in ('<', '≤', '<='):
         low = Decimal(0)
     elif op not in ('=', None, ''):
-        raise ValueError(f'请核对比较符 {op}')
+        raise ValueError(Analysis.COMPARATOR.format(op=op))
     return low, high, op
 
 
@@ -136,7 +112,7 @@ def _annex(method, inputs):
     _, items = tables._TABLES[method]
     values = inputs.get('values', inputs)
     if not isinstance(values, dict):
-        raise ValueError('values 应是按字段填写的对象')
+        raise ValueError(Analysis.TABLE_VALUES)
     contributions, shared, missing, ambiguous = [], {}, [], []
     subtotal = Decimal(0)
     for item in items:
@@ -191,7 +167,7 @@ def compute(method, inputs):
     """统一返回可直接用于 JSON 的计算回执，来源和证据由调用方保留。"""
     try:
         if not isinstance(inputs, dict) or not isinstance(method, str):
-            raise ValueError('请输入方法名和参数对象')
+            raise ValueError(Analysis.CALCULATION_ARGS)
         json.dumps(inputs, allow_nan=False)
         if method in tables._TABLES:
             result = _annex(method, inputs)
@@ -228,17 +204,17 @@ def _segments(data, unit):
 def _monitor(x):
     unit = x['unit']
     if not isinstance(unit, str) or not unit:
-        raise ValueError('需给出测量单位')
+        raise ValueError(Analysis.MEASUREMENT_UNIT)
     samples = x.get('samples')
     if samples is None:
         samples = [dict(time=x['start'], value=0), dict(time=x['end'], value=x['change'])]
     if not isinstance(samples, list) or any(not isinstance(s, dict) for s in samples):
-        raise ValueError('samples 应是时间和读数的列表')
+        raise ValueError(Analysis.MEASUREMENT_SERIES)
     if len(samples) < 2:
         return _result(None, '计算变化量和平均速率至少需要两期。', {}, 'missing_input', missing=['samples'])
     for key in ('point', 'metric', 'direction', 'baseline', 'scenario', 'unit'):
         if len({s.get(key, x.get(key)) for s in samples} | ({x[key]} if key in x else set())) > 1:
-            raise ValueError(f'测量序列 {key} 不一致，应按相同口径分组')
+            raise ValueError(Analysis.MEASUREMENT_GROUP.format(key=key))
     data = sorted((datetime.fromisoformat(s['time']), _number(s['value'], False)) for s in samples)
     parts, speeds = [], []
     for (a, v), (b, w) in zip(data, data[1:]):
@@ -303,7 +279,7 @@ def _warning(x):
     if existing is not None:
         existing = str(existing).removesuffix('预警').removesuffix('色')
         if existing not in ('红', '橙', '黄', '蓝'):
-            raise ValueError('已有预警按红、橙、黄、蓝填写')
+            raise ValueError(Analysis.WARNING_LEVELS)
     computed = hits[0] if hits else None
     detail = {'占预警值百分比': {k: float(v) for k, v in ratios.items()}, '全部命中': hits,
               '复算最高色': computed, '既有预警': existing}
@@ -431,7 +407,7 @@ def _check_3334(x):
     ranges = calc._NORMAL_KS if normal else calc._RAIN_KS
     grade = x['grade']
     if grade not in ranges:
-        raise ValueError('请按工况核实滑坡防治安全等级')
+        raise ValueError(Analysis.SAFETY_GRADE)
     lo, hi = map(_number, ranges[grade])
     fs = _number(x['fs'])
     detail = {'要求区间': [float(lo), float(hi)], '工况': '正常' if normal else '非正常Ⅰ'}
@@ -453,16 +429,16 @@ def _dynamic(x):
     direct = x.get('direct', [])
     levels = ('低', '中', '高')
     if not isinstance(direct, list) or any(type(n) is not int or n not in (1, 2, 3) for n in direct):
-        raise ValueError('direct 为已证实的§5.1.4序号列表')
+        raise ValueError(Analysis.VERIFIED_CLAUSES)
     factors = x.get('factors', {})
     if not isinstance(factors, dict):
-        raise ValueError('factors 需按因素分别填写')
+        raise ValueError(Analysis.FACTORS)
     highest = {}
     for name, values in factors.items():
         if isinstance(values, str):
             values = [values]
         if not isinstance(values, list) or any(v not in levels for v in values):
-            raise ValueError('按表5.3.1填各因素符合的高、中、低档')
+            raise ValueError(Analysis.FACTOR_LEVELS)
         if values:
             highest[name] = max(values, key=levels.index)
     # Keep comments or uncertain descriptions as evidence. They are not grades.
@@ -489,7 +465,7 @@ def _dynamic(x):
     if previous in levels and result and levels.index(result) < levels.index(previous):
         checks = x.get('downgrade', {})
         if not isinstance(checks, dict):
-            raise ValueError('请分别填写降级核查项')
+            raise ValueError(Analysis.DOWNGRADE_CHECKS)
         for key, title in [('controlled', '外力减弱或受控'), ('trend', '变形无持续不利发展'), ('facilities', '防护和截排水符合拟调等级')]:
             if checks.get(key) is not True:
                 review.append('降级前核实' + title)
@@ -558,10 +534,10 @@ def _gb14(x):
     material = x['material']
     groundwater = x['groundwater']
     if not isinstance(groundwater, bool):
-        raise ValueError('地下水有无请用 true 或 false 表示')
+        raise ValueError(Analysis.GROUNDWATER)
     name = next((k for k in names if material == k or material in k.split('、')), None)
     if not name:
-        raise ValueError('请按表14六类土体或岩体提供材料类型')
+        raise ValueError(Analysis.MATERIAL)
     if x.get('object_type', '不稳定斜坡') != '不稳定斜坡':
         return _result(None, '表14用于不稳定斜坡，须先核实灾种。', {}, 'not_applicable')
     height, dip = tables.GB14[name][0 if groundwater else 1]
@@ -585,7 +561,7 @@ def _gb14(x):
             directions = {'相同': list(levels) if (name == names[2] and groundwater) else ['强', '中等'],
                           '斜交': ['中等', '弱'], '相反': ['弱']}
             if x['orientation'] not in directions:
-                raise ValueError('请按相同、斜交、相反填方向关系')
+                raise ValueError(Analysis.ORIENTATION)
             alignment['方向关系'] = directions[x['orientation']]
     for field, title, options in [('erosion', '流土掉块', tables.GB14_EROSION),
                                    ('deformation', '坡面变形', tables.GB14_DEFORMATION)]:
@@ -594,7 +570,7 @@ def _gb14(x):
             continue
         raw = str(x[field]).replace('有流土掉块', '有流土有掉块')
         if raw not in options:
-            raise ValueError(f'{title}请按表14填' + '、'.join(options))
+            raise ValueError(Analysis.TABLE_OPTIONS.format(title=title) + '、'.join(options))
         alignment[title] = [levels[options.index(raw)]]
     consistent = [k for k in levels if all(k in opts for opts in alignment.values())]
     detail = {'材料组': name, '逐列对应': alignment, '中等发育区间': dict(criteria.values())}
@@ -611,7 +587,7 @@ def _gb_hazard(x):
     if development == '中':
         development = '中等'
     if development and development not in tables.GB17['大']:
-        raise ValueError('发育程度应为强、中等、弱')
+        raise ValueError(Analysis.DEVELOPMENT_LEVEL)
     trigger = x.get('trigger')
     harms = {}
     labels = {'deaths': '灾情·死亡人数', 'loss_wan': '灾情·直接经济损失',
@@ -625,7 +601,7 @@ def _gb_hazard(x):
     if x.get('harm'):
         grade = str(x['harm']).removesuffix('危害')
         if grade not in tables.GB17:
-            raise ValueError('危害程度应为大、中等、小')
+            raise ValueError(Analysis.HAZARD_LEVEL)
         harms['给定危害'] = grade
     missing = [k for k, value in [('development', development), ('trigger', trigger), ('harm', harms)] if not value]
     matrix = {k: tables.GB17[h][development] for k, h in harms.items()} if development else {}
@@ -641,7 +617,7 @@ def _gb_hazard(x):
 
 def _direction(pair):
     if not isinstance(pair, list) or len(pair) != 2:
-        raise ValueError('各面请给出 [倾向,倾角]，单位为度')
+        raise ValueError(Analysis.FACE_ANGLES)
     az, dip = (_number(v) for v in pair)
     if az > 360 or dip > 90:
         raise ValueError('倾向须在0～360°，倾角须在0～90°')

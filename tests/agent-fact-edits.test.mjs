@@ -4,10 +4,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import {toolPrompts} from './agent_sdk_prompts.mjs';
 
 if (!process.env.SLOPEKG_DSH_MODULES) {
   process.env.SLOPEKG_DSH_MODULES=JSON.parse(await fs.readFile('.private/agent-runtime/runtime.json','utf8')).modules;
 }
+process.env.SLOPEKG_TOOL_PROMPTS=JSON.stringify(toolPrompts());
 const {replaceFacts,confined}=await import('../scripts/agent_sdk/workspace_tools.mjs');
 
 test('correct only the requested SDK draft rows and preserve the rest exactly', async t=>{

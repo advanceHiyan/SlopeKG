@@ -5,7 +5,7 @@ the same cell contract as the form and acquire a master identity only there.
 """
 from ..library import attribute_contract, recognition_cells
 from ..models.model_client import content_hash
-from ..visual_scan.visual_evidence import literal_supported
+from ..recognition.text_evidence import literal_supported
 from .document_contract import normalized, _value_sources
 
 

@@ -1,8 +1,6 @@
-"""Fourth route: source reconstruction -> overlapping dossiers -> claims -> review.
+"""整读：还原原页、组织可重合的资料组、提取候选并回原页复核。
 
-Reuses transport/rendering only. It never invokes Knowledge discovery/attribution
-or writes candidates into the production graph. Full-source grouping currently
-requires the reconstructed document to fit its explicit request capacity.
+分组使用完整的重建文档。超过请求容量时保留未完成状态，不截断资料。
 """
 from dataclasses import asdict, replace
 from copy import deepcopy
@@ -12,7 +10,7 @@ from pathlib import Path
 import hashlib
 import json
 
-from . import document_prompts as prompts
+from ..models.prompts import INPUT_PREFIX, Document as prompts
 from .document_settings import DocumentSettings, VERSION
 from .document_cells import project
 from .document_contract import reconstruct, zone_plan, extract_claims, reconcile, consolidate
@@ -20,10 +18,8 @@ from ..models.model_client import ModelError, content_hash
 from ..core.pipeline_lock import pipeline_run_guard
 from ..core.provenance import runtime_identity
 from ..core.storage import write_json, write_jsonl, read_json
-from ..visual_scan.visual_contract import ContractError
-from ..visual_scan.visual_document import VisualDocument
-from ..visual_scan.visual_geometry import image_line_cells
-from ..visual_scan.visual_runtime import VisualRuntime
+from ..recognition.page_evidence import ContractError, PageDocument, image_line_cells
+from ..recognition.model_runtime import ModelRuntime
 from .document_workflow import (
     wire_claim,
     repair_source_links,
@@ -51,7 +47,7 @@ def _reading_windows(pages, size):
 
 def fits(instruction,context,settings):
     return ((instruction not in {prompts.EXTRACT,prompts.RECONCILE} or len({b['page'] for b in context.get('blocks',[])})<=settings.max_images)
-        and len(prompts.SYSTEM)+len(instruction)+len('\n输入：')+len(json.dumps(context,ensure_ascii=False,separators=(',',':'))) <= settings.max_prompt_chars)
+        and len(prompts.SYSTEM)+len(instruction)+len(INPUT_PREFIX)+len(json.dumps(context,ensure_ascii=False,separators=(',',':'))) <= settings.max_prompt_chars)
 
 
 def extraction_batches(groups,blocks,settings,links=(),attribute_dictionary=None):
@@ -97,7 +93,7 @@ class DocumentPipeline:
         self.attribute_contract = recognition_contract(paths or DemoPaths(output_dir=self.output_dir.parent))
         self.attribute_dictionary = {k: self.attribute_contract[k] for k in ('version', 'dictionary_version', 'fingerprint')}
         self.attribute_dictionary['instructions'] = recognition_prompt(self.attribute_contract)
-        self.runtime=VisualRuntime(model,self.review_model,self.output_dir,self.settings,version=VERSION,
+        self.runtime=ModelRuntime(model,self.review_model,self.output_dir,self.settings,version=VERSION,
             system=prompts.SYSTEM,review_stages=('document_zone_review','document_reconcile','document_cross_audit'),recover_invalid_answers=True)
 
     def progress(self,stage,message):
@@ -126,7 +122,7 @@ class DocumentPipeline:
     def _ask(self,result,doc,stage,instruction,context,images,validate):
         started=time.monotonic()
         job={'stage':stage,'status':'started','image_pages':[i.label for i in images],
-             'prompt_chars':len(prompts.SYSTEM)+len(instruction)+len('\n输入：')+len(json.dumps(context,ensure_ascii=False,separators=(',',':')))}
+             'prompt_chars':len(prompts.SYSTEM)+len(instruction)+len(INPUT_PREFIX)+len(json.dumps(context,ensure_ascii=False,separators=(',',':')))}
         doc['stages'].append(job);self._save(result);self.progress(stage,stage+' · '+str(len(doc['stages'])))
         try:
             def checked(value):
@@ -194,9 +190,9 @@ class DocumentPipeline:
                 'model':self.model.identity(),'review_model':self.review_model.identity(),'settings':asdict(self.settings),
                 'started_at':datetime.now(timezone.utc).isoformat(),'processing_status':'running','documents':[],
                 'precision':None,'recall':None,'prepare_only':prepare_only,
-                'metric_note':'实验第四路；结构覆盖、引文匹配及同模型核对不等于准确率、召回率或工程签认。'}
+                'metric_note':'整读的结构覆盖、引文匹配及同模型核对不等于准确率、召回率或工程签认。'}
             for source in sources:
-                document=VisualDocument(source,self.output_dir/'assets'/hashlib.sha256(source.read_bytes()).hexdigest()[:20])
+                document=PageDocument(source,self.output_dir/'assets')
                 try:
                     numbers=selections.get(str(source),list(range(1,len(document.pdf)+1)))
                     if not isinstance(numbers,list) or not numbers or any(type(n) is not int or not 1<=n<=len(document.pdf) for n in numbers):
@@ -284,7 +280,7 @@ class DocumentPipeline:
         self._save(result)
         # Keep the source budget independent from the frozen form's size.
         # Both the extraction and review still obey the full request ceiling.
-        overhead = len(prompts.SYSTEM)+len(prompts.EXTRACT)+len('\n输入：')+len(json.dumps(
+        overhead = len(prompts.SYSTEM)+len(prompts.EXTRACT)+len(INPUT_PREFIX)+len(json.dumps(
             {'attribute_dictionary':self.attribute_dictionary},ensure_ascii=False,separators=(',',':')))
         planning=replace(self.settings,max_prompt_chars=min(self.settings.max_prompt_chars,
                                                             self.settings.dossier_chars+overhead))

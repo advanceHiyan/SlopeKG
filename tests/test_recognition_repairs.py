@@ -1,55 +1,17 @@
-"""Generic partition, geometry and transport regressions; no evaluation answers."""
-from dataclasses import asdict, replace
-import json
+"""Offline PDF geometry and model transport regressions."""
+from dataclasses import replace
 from pathlib import Path
 import tempfile
 import unittest
 
 import fitz
-
-from slopekg.knowledge_scan.knowledge_document import prepare_document, normalized_box
-from slopekg.knowledge_scan.knowledge_pipeline import KnowledgePipeline, partition_composition
-from slopekg.knowledge_scan.knowledge_settings import KnowledgeSettings
+from slopekg.document_scan.document_settings import DocumentSettings, VERSION
 from slopekg.models.model_client import ModelProfile, CompatibleVisionClient, ModelError
 from slopekg.models.model_limits import DEEPSEEK_MAX_OUTPUT_TOKENS, KIMI_CONTEXT_TOKENS
+from slopekg.models.prompts import Document
 from slopekg.basic_scan.parsers import PdfParser, GEOMETRY_VERSION
-from slopekg.core.storage import write_json
-from slopekg.visual_scan.visual_runtime import VisualRuntime
-from tests.test_knowledge_v3 import BatchModel
-from tests.test_knowledge_pipeline import document
-
-
-def object_row(key, **changes):
-    return {'entity_id': key, 'facts': [], 'relations': [], 'unresolved': [], **changes}
-
-
-class CompositionRepairTests(unittest.TestCase):
-    def test_extra_missing_duplicate_and_malformed_objects_do_not_poison_siblings(self):
-        rows = [object_row('a', relations=None), object_row('b'), object_row('b'), object_row('c', facts='bad'),
-                object_row('external'), {'wrong': 'shape'}]
-        value = partition_composition({'objects': rows}, {'a', 'b', 'c', 'd'})
-        self.assertEqual([r['entity_id'] for r in value['objects']], ['a'])
-        self.assertEqual(value['objects'][0]['relations'], [])
-        self.assertEqual(value['object_failures']['b'], 'duplicate_object')
-        self.assertEqual(value['object_failures']['d'], 'missing_object')
-        self.assertIn('c', value['object_failures'])
-        self.assertEqual(partition_composition(value, {'a', 'b', 'c', 'd'}), value)
-
-    def test_real_pipeline_keeps_requested_object_facts_when_model_returns_extra_objects(self):
-        class Overresponding(BatchModel):
-            def complete(self, **kwargs):
-                answer, receipt = super().complete(**kwargs)
-                if 'objects' in answer:
-                    answer['objects'].append(object_row('not-in-this-batch'))
-                return answer, receipt
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp); source = root/'anonymous.pdf'; document(source)
-            result = KnowledgePipeline(Overresponding(), root/'out').run([source])
-            self.assertEqual(result['summary']['calls'], 3)
-            self.assertEqual(result['summary']['source_aligned'], 2)
-            doc = result['documents'][0]
-            self.assertTrue(all(j['status'] == 'completed' for j in doc['synthesis_jobs']))
-            self.assertEqual(doc['composition_diagnostics'][0]['quarantined'][0]['reason'], 'unrequested_or_invalid_object')
+from slopekg.recognition.model_runtime import ModelRuntime
+from slopekg.recognition.page_evidence import normalized_box
 
 
 class GeometryRepairTests(unittest.TestCase):
@@ -60,51 +22,14 @@ class GeometryRepairTests(unittest.TestCase):
                 pdf = fitz.open(); page = pdf.new_page(width=430, height=650)
                 page.insert_text((35, 560), 'Unit Q7 pressure 4.25 kPa. Inspection evidence applies to this unit only.', fontsize=7)
                 page.set_rotation(rotation); pdf.save(source); pdf.close()
-                parsed = PdfParser(root).parse(source, generic=True)
+                parsed = PdfParser(root).parse(source)
                 self.assertEqual(parsed.documents[0]['geometry_version'], GEOMETRY_VERSION)
                 self.assertEqual(parsed.pages[0]['rotation'], rotation)
-                doc = prepare_document(source, KnowledgeSettings(), root=root)
-                self.assertTrue(doc['units'])
-                for unit in doc['units']:
-                    self.assertIsNone(unit.get('geometry_issue'))
-                    box = unit['bbox']
+                self.assertTrue(parsed.text_blocks)
+                for block in parsed.text_blocks:
+                    box = normalized_box(block, parsed.pages[0])
+                    self.assertIsNotNone(box)
                     self.assertTrue(0 <= box[0] < box[2] <= 1 and 0 <= box[1] < box[3] <= 1, box)
-
-    def test_old_cache_refreshes_native_geometry_and_reuses_matching_ocr(self):
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp); source = root/'anonymous.pdf'
-            pdf = fitz.open(); page = pdf.new_page(width=430, height=650)
-            page.insert_text((300, 570), 'Unit Q7 inspection', fontsize=9); page.set_rotation(90)
-            image_page = pdf.new_page(); image_page.insert_image(image_page.rect,
-                stream=pdf[0].get_pixmap().tobytes('png'))
-            pdf.save(source); pdf.close()
-            raw = asdict(PdfParser(root).parse(source, generic=True))
-            self.assertTrue(raw['ocr_tasks'])
-            raw['documents'][0].pop('geometry_version')
-            raw['text_blocks'][0]['bbox'] = [300, 560, 410, 580]
-            raw['text_blocks'][0].pop('bbox_coordinate_frame')
-            task = raw['ocr_tasks'][0]; task['status'] = 'done'
-            raw['ocr_results'] = [{'id':'cached-ocr','task_id':task['id'],'document_id':task['document_id'],
-                'page':task['page'],'source_sha256':task['source_sha256'],'text':'Cached inspection note',
-                'bbox':[10,10,30,30],'bbox_coordinate_space':'pdf_points'}]
-            cache=root/'basic.json';write_json(cache,raw)
-            doc=prepare_document(source,KnowledgeSettings(),parsed_dir=cache,root=root)
-            self.assertEqual(doc['source_inventory']['ocr_rows_reused'],1)
-            self.assertTrue(all(u['bbox'] is None or max(u['bbox'])<=1 for u in doc['units']))
-
-    def test_unmapped_or_out_of_bounds_boxes_cannot_be_accepted_as_source_aligned(self):
-        for box in [[0,0,2,1],[-1,0,1,1],[1,0,0,1],[0,0,float('nan'),1]]:
-            self.assertIsNone(normalized_box({'bbox':box},{'width':1,'height':1}))
-        pipeline=KnowledgePipeline(None,Path(tempfile.gettempdir())/'unused-repair-test')
-        units={'s':{'page':1,'bbox':[0,0,1.4,1],'text':'pressure 4.25 kPa','source':'pdf_native'}}
-        evidence,errors=pipeline._evidence([{'span_id':'s','quote':'pressure 4.25 kPa'}],units,{'s'})
-        self.assertIn('invalid_source_geometry',errors)
-        self.assertIsNone(evidence[0]['bbox'])
-
-    def test_ocr_unrotated_points_use_the_page_rotation(self):
-        page={'width':650,'height':430,'rotation':90,'rotation_matrix':[0,1,-1,0,650,0]}
-        box=normalized_box({'bbox':[300,560,410,580],'task_id':'ocr','bbox_coordinate_space':'pdf_points'},page)
-        self.assertTrue(0 <= box[0] < box[2] <= 1 and 0 <= box[1] < box[3] <= 1)
 
 
 class MaximumOutputTests(unittest.TestCase):
@@ -159,7 +84,7 @@ class MaximumOutputTests(unittest.TestCase):
                     'usage':{'total_tokens':17},'failure_kind':'output_truncated'})
         with tempfile.TemporaryDirectory() as temp:
             model=Truncated()
-            runtime=VisualRuntime(model,model,Path(temp),KnowledgeSettings())
+            runtime=ModelRuntime(model,model,Path(temp),DocumentSettings(),version=VERSION,system=Document.SYSTEM)
             for number in [1,2]:
                 with self.assertRaises(ModelError):
                     runtime.ask('read','JSON',{'part':number},[],lambda a:a)

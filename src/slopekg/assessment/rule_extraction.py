@@ -11,12 +11,12 @@ from typing import Any, Callable
 from pypdf import PdfReader
 
 from ..config import PATHS, DemoPaths
+from ..models.prompts import RuleExtraction
 from ..models.llm import DEFAULT_DEEPSEEK_MODEL, call_deepseek_json, llm_status
 from ..basic_scan.ocr import call_paddle_ocr, make_paddle_ocr
 from ..core.storage import discover_pdf_files, ensure_dir, read_json, write_json, write_jsonl
 
 
-RULE_PROMPT_VERSION = "slope-rule-extraction-v1-evidence-bound"
 RULE_KEYWORDS = (
     "稳定系数", "安全系数", "稳定状态", "危险性", "易发性", "发育程度", "危害程度",
     "风险等级", "预警等级", "报警等级", "判定", "分级", "工况", "计算公式",
@@ -104,19 +104,6 @@ RULE_SOURCE_PROFILES: list[dict[str, Any]] = [
         "topics": ["灾害分类", "边坡分类"],
     },
 ]
-
-RULE_SYSTEM_PROMPT = """你是公路边坡规范条文、公式和风险规则结构化抽取器。
-只能依据输入页面原文，不得补充常识，不得修改数值、比较符号、单位和适用条件。
-输出严格JSON对象，字段为：
-rules(array)、formulas(array)、threshold_tables(array)、notes(array)。
-rules每项字段：title、rule_kind、hazard_type、scenario、inputs(array<string>)、
-condition_text、output_text、exceptions(array<string>)、page(integer)、evidence_quote。
-formulas每项字段：name、expression_text、latex、variables(array<object>)、
-applicability、page(integer)、evidence_quote；variables每项含symbol、meaning、unit。
-threshold_tables每项字段：title、dimensions(array<string>)、rows(array<object>)、
-page(integer)、evidence_quote。
-evidence_quote必须逐字摘自对应页面OCR原文，长度8至300字。无法可靠识别的公式不要猜测，
-放入notes说明。所有结果均为候选，不代表规则已经批准。"""
 
 
 class RuleExtractionPipeline:
@@ -609,16 +596,14 @@ def extract_with_llm(
     model: str,
     client=None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    source = "\n\n".join(f"[PDF第{row['page']}页]\n{row['text']}" for row in pages)
-    prompt = (
-        f"文档：{document['code']} {document['title']}\n"
-        f"来源类型：{document['source_type']}\n"
-        f"主题：{json.dumps(document.get('topics', []), ensure_ascii=False)}\n\n"
-        f"页面原文：\n{source}"
+    source = "\n\n".join(RuleExtraction.PAGE.format(page=row['page'], text=row['text']) for row in pages)
+    prompt = RuleExtraction.USER.format(
+        code=document['code'], title=document['title'], source_type=document['source_type'],
+        topics=json.dumps(document.get('topics', []), ensure_ascii=False), source=source,
     )
     if client is not None:
-        return client.complete(system=RULE_SYSTEM_PROMPT, prompt=prompt, images=[])
-    return call_deepseek_json(system_prompt=RULE_SYSTEM_PROMPT, user_prompt=prompt, model=model)
+        return client.complete(system=RuleExtraction.SYSTEM, prompt=prompt, images=[])
+    return call_deepseek_json(system_prompt=RuleExtraction.SYSTEM, user_prompt=prompt, model=model)
 
 
 def validate_llm_payload(
@@ -655,7 +640,7 @@ def validate_llm_payload(
                 "page": page_no,
                 "evidence_page_id": page["id"],
                 "extraction_method": "deepseek_structured_candidate",
-                "prompt_version": RULE_PROMPT_VERSION,
+                "prompt_version": RuleExtraction.VERSION,
                 "evidence_validation": evidence_validation,
                 "approval_status": "candidate_pending_review",
                 "execution_enabled": False,
@@ -865,7 +850,7 @@ def table_support_status(item: dict[str, Any], source_text: str) -> str | None:
 
 def semantic_cache_key(document: dict[str, Any], pages: list[dict[str, Any]], model: str) -> str:
     payload = {
-        "prompt_version": RULE_PROMPT_VERSION,
+        "prompt_version": RuleExtraction.VERSION,
         "model": model,
         "document_id": document["id"],
         "source_sha256": document["source_sha256"],

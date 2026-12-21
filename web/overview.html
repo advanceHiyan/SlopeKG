@@ -9,31 +9,19 @@
   <body class="portal-body" data-page="dashboard">
     <header class="site-header"><div class="site-header-inner">
       <a class="site-brand" href="./index.html">SlopeKG<small>公路边坡风险知识图谱</small></a>
-      <nav class="site-nav"><a class="nav-debug" href="./recognition-debug.html">识别调试</a><a class="active" href="./index.html">总览</a><a href="./pdf-ingestion.html">识别任务</a><a href="./slope-library.html">边坡档案</a><a href="./graph.html">关系图谱</a><a href="./rules.html">规则库</a><a href="./data-status.html">数据与接口</a></nav>
+      <nav class="site-nav"><a class="nav-debug" href="./recognition-debug.html">识别调试</a><a class="active" href="./index.html">总览</a><a href="./pdf-ingestion.html">识别任务</a><a href="./slope-library.html">边坡档案</a><a href="./rules.html">规则库</a><a href="./data-status.html">数据与接口</a></nav>
     </div></header>
     <main class="page-main">
-      <div class="page-heading"><div><h1>项目总览</h1><p>查看已生成的图谱统计，或导出离线成果。</p></div></div>
+      <div class="page-heading"><div><h1>项目总览</h1><p>查看基读解析进度、监测资料和系统接口。</p></div></div>
       <section id="dashboardMetrics" class="grid metrics-grid"><div class="loading">加载中…</div></section>
       <section class="grid two-col" style="margin-top:16px">
         <div class="card"><h2>功能入口</h2><div class="feature-grid">
           <a class="feature-link" href="./pdf-ingestion.html"><strong>识别任务</strong><span>上传资料、查看结果或删除任务。</span></a>
           <a class="feature-link" href="./slope-library.html"><strong>边坡档案</strong><span>查阅已入库的边坡属性、原件和修改记录。</span></a>
-          <a class="feature-link" href="./graph.html"><strong>关系图谱</strong><span>查看边坡、灾害体、地质、防护设计、稳定性和证据关系。</span></a>
           <a class="feature-link" href="./rules.html"><strong>现行规则库</strong><span>查看原件、判据、计算公式和修改记录。</span></a>
           <a class="feature-link" href="./data-status.html"><strong>数据与接口</strong><span>查看数据完整性、待接入数据源和已预留接口。</span></a>
-          <a class="feature-link" href="/output/demo/share/SlopeKG_成果展示_离线版.html" download><strong>离线成果HTML</strong><span>下载单文件展示版，可直接发送给交通部研究院，双击即可离线查看。</span></a>
         </div></div>
         <div class="card"><h2>当前边界</h2><div id="dashboardBoundary" class="detail-list"><div class="loading">加载中…</div></div></div>
-      </section>
-      <section id="export" class="card export-card" style="margin-top:16px">
-        <div><h2>导出离线成果</h2><p data-help="离线文件怎么用">导出的文件可直接在浏览器打开，无需运行 SlopeKG。</p></div>
-        <div class="export-controls">
-          <label><span>文件名</span><input id="exportFileName" type="text" maxlength="120" value="SlopeKG_成果展示" placeholder="请输入导出文件名" /></label>
-          <label><span>图谱版本</span><select id="exportGraphMode"><option value="active">当前图谱</option><option value="basic">基础图谱</option></select></label>
-          <button id="exportStandaloneBtn" class="button" type="button">生成并下载HTML</button>
-          <a id="exportDownloadLink" class="button secondary export-download" hidden download>再次下载</a>
-        </div>
-        <div id="exportStatus" class="form-help">无需填写 .html 后缀；非法文件名字符会自动替换。</div>
       </section>
     </main>
     <script src="./navigation.js?v=20261109-ui1"></script><script src="./api.js?v=20260711-1"></script><script src="./portal.js?v=20261214-library"></script>

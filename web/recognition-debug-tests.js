@@ -3,7 +3,6 @@
   const {getJson,requestJson,escapeHtml:esc}=window.SlopeKGApi, debug=window.SlopeKGDebug;
   const el=id=>document.getElementById(id), api='/api/recognition-debug/';
   let datasets=[],selected=new Set(),historyOffset=0,historyCount=0,detail=null,testBusy=false,pollTimer,historyGeneration=0,detailGeneration=0;
-  let testProfiles=[];
   const states={queued:'排队中',running:'执行中',completed:'检查完成',failed:'失败',interrupted:'已中断',partial:'部分完成',prepared:'仅准备'};
   const ruleStates={matched:'显式规则匹配',unmatched:'显式规则未匹配',needs_review:'待人工复核',execution_unavailable:'识别未执行或不可用'};
   const reviewStates={note:'备注',pass:'本地判为通过',fail:'本地判为不通过',pending:'待复核',not_applicable:'不适用'};
@@ -17,20 +16,16 @@
     debug.rememberContext();
   }
   function controls(){
-    const fresh=el('testMode').value==='recognize',source=testSource(),basic=['basic','document'].includes(source?.route);el('testModelControls').hidden=!fresh||basic;
-    el('testOcrLabel').hidden=source?.route!=='knowledge';
-    el('testSourceNote').textContent=source?`本次检查方法：${debug.routeLabel(source.route)} · 来源：${el('testSource').value==='current'?'当前正在查看的记录':'数据集绑定的历史预测'}。${fresh&&basic?'此方法暂不支持在测试点面板独立重跑；请先在“识别过程”新建任务，再检查保存的预测。':'切换顶部方法后，选择“当前正在查看的记录”才会改用该方法进行检查。'}`:'请选择数据集或当前资料。';
-    el('runTest').disabled=testBusy||!selected.size||!source?.document||(fresh&&(!el('testAllowExternal').checked||basic));
-    el('runTest').textContent=fresh?'重新识别所选测试点并保存':'检查所选测试点并保存';
-    el('testSelectionCount').textContent=`已选${selected.size} / ${selectedDataset()?.points.length||0}点`;
-    el('saveSnapshot').disabled=!debug.context().document;
+    const source=testSource(),dataset=selectedDataset(),context=debug.context();
+    const canCheck=debug.supported(context.route)&&source?.document&&debug.supported(source.route)&&debug.supported(dataset?.source?.route);
+    el('testSourceNote').textContent=!dataset?'请选择数据集。':!canCheck
+      ?'请使用现行识别方法的已保存结果和数据集。已退役方法的历史记录可查阅，无法再次测试。'
+      :'本次检查方法：'+debug.routeLabel(source.route)+' · 来源：'+(el('testSource').value==='current'?'当前正在查看的记录':'数据集绑定的历史预测');
+    el('runTest').disabled=testBusy||!selected.size||!canCheck;
+    el('testSelectionCount').textContent='已选'+selected.size+' / '+(dataset?.points.length||0)+'点';
+    el('saveSnapshot').disabled=!context.document||!debug.supported(context.route);
+    el('saveDataset').closest('.dataset-editor').hidden=!debug.supported(context.route);
   }
-  function sourceChanged(){
-    el('testAllowExternal').checked=false;const preferred=testSource()?.route==='visual'?'deepseek':'deepseek-knowledge';
-    if([...el('testModel').options].some(p=>p.value===preferred))el('testModel').value=preferred;
-    testEndpoint();controls();
-  }
-  function testEndpoint(){const profile=testProfiles.find(p=>p.id===el('testModel').value);el('testEndpoint').textContent=profile?`${profile.model} · ${profile.endpoint}`:'暂无可用模型接口';}
   function renderPoints(){
     const d=selectedDataset(),q=el('pointSearch').value.toLowerCase();
     el('datasetNote').textContent=d?`数据集原预测方法：${debug.routeLabel(d.source.route)} · ${d.source.source_name} · 本次输入${d.source.input_pages||'?'}页 · ${d.points.length}个检查点。${d.note}`:'当前没有开放数据集，可以把正在查看的资料另存为数据集。';
@@ -43,26 +38,16 @@
       el('dataset').innerHTML=datasets.map(d=>`<option value="${esc(d.id)}">${esc(d.name)} · ${d.points.length}点</option>`).join('');
       if(datasets.some(d=>d.id===old))el('dataset').value=old;
       selected=new Set((selectedDataset()?.points||[]).map(p=>p.id));renderPoints();
-      let profiles=debug.profiles();if(!profiles.length)profiles=(await getJson('/api/recognition/profiles')).profiles||[];
-      testProfiles=profiles;
-      el('testModel').innerHTML=profiles.map(p=>`<option value="${esc(p.id)}">${esc(p.name)} · ${esc(p.model)}</option>`).join('');
-      sourceChanged();
     }catch(e){el('testPoints').textContent='数据集读取失败';debug.error(debug.describeError(e));}
   }
-  function integer(id,min,max){const value=Number(el(id).value);if(!Number.isInteger(value)||value<min||value>max)throw Error('调用上限、并发或OCR补页数无效');return value;}
   async function runTest(){
     if(testBusy)return;
     try{
       const dataset=selectedDataset();if(!dataset||!selected.size)throw Error('请选择测试点');
-      const source=el('testSource').value==='current'?debug.context():dataset.source;
-      const fresh=el('testMode').value==='recognize';
-      const body={dataset_id:dataset.id,point_ids:[...selected],label:el('testLabel').value.trim()||dataset.name,
-        mode:fresh?'recognize':'saved',scope:el('testScope').value,
+      const source=testSource();
+      if(!debug.supported(debug.context().route)||!source?.document||!debug.supported(source.route)||!debug.supported(dataset.source.route))throw Error('请选择现行方法的已保存结果');
+      const body={dataset_id:dataset.id,point_ids:[...selected],label:el('testLabel').value.trim()||dataset.name,mode:'saved',
         source:{route:source.route,run_id:source.run_id,document:source.document}};
-      if(fresh){body.model_profile=el('testModel').value;body.allow_external=el('testAllowExternal').checked;
-        body.settings={max_calls:integer('testCalls',1,10000),model_concurrency:integer('testConcurrency',1,16)};
-        if(source.route==='knowledge')body.settings.ocr_pages=integer('testOcr',0,1000);
-      }
       testBusy=true;controls();debug.error();el('testProgress').textContent='正在创建独立测试记录…';
       const record=await requestJson(api+'tests',{method:'POST',body});
       sessionStorage.setItem('slopekg-debug-active-test',record.id);await pollTest(record.id);
@@ -104,7 +89,7 @@
     const {record:r,definition:d,results,reviews}=detail;
     el('historyTitle').textContent=r.label;el('historyRecordInfo').textContent=`${r.id} · ${states[r.status]||r.status} · 识别状态：${states[r.processing_status]||r.processing_status||'尚未产生'} · ${r.message||''}${r.error?'；'+r.error:''}`;
     el('openHistoryProcess').disabled=!r.snapshot_ready;el('exportHistory').href=api+'history/export?id='+encodeURIComponent(r.id);el('exportHistory').hidden=false;el('saveReview').disabled=false;
-    el('reuseTest').disabled=!d.dataset?.id||!(d.points||[]).length;el('copyHistoryLink').disabled=!r.snapshot_ready;
+    el('reuseTest').disabled=!debug.supported(r.route)||!d.dataset?.id||!(d.points||[]).length;el('copyHistoryLink').disabled=!r.snapshot_ready;
     el('historyResults').innerHTML=`${results.metric_note?`<p class="notice">${esc(results.metric_note)}</p>`:''}${results.summary?`<p>所选${results.summary.selected}点；显式规则匹配${results.summary.rule_matched}点；未匹配${results.summary.rule_unmatched}点；待人工复核${results.summary.needs_review}点；识别不可用${results.summary.execution_unavailable||0}点。</p>`:''}${resultRows(detail)}`;
     el('historyRaw').textContent=JSON.stringify({record:r,definition:d,results},null,2);el('historyRename').value=r.label;el('historyTags').value=(r.tags||[]).join(', ');
     el('reviewPoint').innerHTML='<option value="">整次记录备注</option>'+(d.points||[]).map(p=>`<option value="${esc(p.id)}">${esc(p.label||p.id)}</option>`).join('');
@@ -115,6 +100,7 @@
     el('historyDialog').close();showView('process');await debug.openSource({route:record.route,run_id:'history-'+record.id,document:record.document_id},opts);
   }
   async function saveCurrent(){
+    if(!debug.supported(debug.context().route))return;
     el('saveSnapshot').disabled=true;
     try{const source=debug.context();const r=await requestJson(api+'history',{method:'POST',body:{...source,label:el('snapshotLabel').value.trim()||'识别过程快照 · '+new Date().toLocaleString('zh-CN')}});debug.toast('完整历史已保存');await loadHistory();await showDetail(r.id);}
     catch(e){debug.error(debug.describeError(e));}finally{controls();}
@@ -136,22 +122,22 @@
     finally{if(sameDetail())el('saveReview').disabled=false;}
   }
   async function saveDataset(){
+    if(!debug.supported(debug.context().route))return;
     el('saveDataset').disabled=true;
     try{const points=JSON.parse(el('datasetJson').value);const d=await requestJson(api+'datasets',{method:'POST',body:{name:el('datasetName').value,source:debug.context(),points,open_development:el('datasetOpen').checked}});el('datasetSaveStatus').textContent='已保存新数据集版本：'+d.id;await loadDatasets(d.id);}
     catch(e){el('datasetSaveStatus').textContent=e.message;debug.error(debug.describeError(e));}finally{el('saveDataset').disabled=false;}
   }
   document.querySelector('.debug-view-switch').onclick=e=>{const b=e.target.closest('[data-view]');if(b)showView(b.dataset.view);};
-  el('dataset').onchange=()=>{selected=new Set((selectedDataset()?.points||[]).map(p=>p.id));renderPoints();sourceChanged();};
-  el('testSource').onchange=sourceChanged;
-  el('testModel').onchange=()=>{el('testAllowExternal').checked=false;testEndpoint();controls();};
+  el('dataset').onchange=()=>{selected=new Set((selectedDataset()?.points||[]).map(p=>p.id));renderPoints();};
+  el('testSource').onchange=controls;
   el('testPoints').onchange=e=>{if(e.target.classList.contains('point-check')){if(e.target.checked)selected.add(e.target.value);else selected.delete(e.target.value);controls();}};
   el('pointSearch').oninput=renderPoints;el('selectPoints').onclick=()=>{for(const box of el('testPoints').querySelectorAll('.point-check'))selected.add(box.value);renderPoints();};el('clearPoints').onclick=()=>{selected.clear();renderPoints();};
-  el('testMode').onchange=el('testAllowExternal').onchange=controls;el('runTest').onclick=runTest;el('reloadDatasets').onclick=()=>loadDatasets();
+  el('runTest').onclick=runTest;el('reloadDatasets').onclick=()=>loadDatasets();
   let historyContextRoute=debug.context().route;
   window.addEventListener('debugrecordstatechange',controls);
   el('saveSnapshot').onclick=saveCurrent;window.addEventListener('debugcontextchange',()=>{
-    sourceChanged();const route=debug.context().route;
-    if(route!==historyContextRoute){historyContextRoute=route;el('historyRoute').value=route;historyOffset=0;if(!el('historyView').hidden)loadHistory();}
+    controls();const route=debug.context().route;
+    if(route!==historyContextRoute){historyContextRoute=route;el('historyRoute').value=debug.supported(route)?route:'';historyOffset=0;if(!el('historyView').hidden)loadHistory();}
   });window.addEventListener('debughistorychange',()=>loadHistory());
   el('historyRoute').onchange=()=>{historyOffset=0;loadHistory();};el('reloadHistory').onclick=loadHistory;el('searchHistory').onclick=()=>{historyOffset=0;loadHistory();};el('historySearch').onkeydown=e=>{if(e.key==='Enter'){historyOffset=0;loadHistory();}};
   el('historyPrev').onclick=()=>{historyOffset=Math.max(0,historyOffset-15);loadHistory();};el('historyNext').onclick=()=>{historyOffset+=15;loadHistory();};
@@ -168,7 +154,7 @@
   };
   el('closeHistory').onclick=()=>el('historyDialog').close();el('historyDialog').addEventListener('close',()=>{detailGeneration++;});el('openHistoryProcess').onclick=()=>detail&&openProcess(detail.record);
   el('copyHistoryLink').onclick=async()=>{if(!detail)return;const url=new URL(location.href);url.search=new URLSearchParams({route:detail.record.route,run:'history-'+detail.record.id,stage:'input'});try{await navigator.clipboard.writeText(url.href);debug.toast('已复制独立历史链接');}catch(_){debug.error('复制未获浏览器允许，可使用单独打开后的地址');}};
-  el('reuseTest').onclick=async()=>{if(!detail)return;const old=detail;el('historyDialog').close();showView('tests');await loadDatasets(old.definition.dataset.id);const current=selectedDataset();if(current?.dataset_hash!==old.definition.dataset_hash){debug.error('数据集定义已变化，请核对当前预期后重新选择；没有自动套用旧选择');return;}let ids=old.definition.points.map(p=>p.id);if(el('reuseScope').value==='pending')ids=(old.results.rows||[]).filter(r=>r.rule_status!=='matched'||r.historical_review_bound&&!r.historical_review.complete).map(r=>r.point_id);if(el('reuseScope').value==='local_fail'){const latest=new Map((old.reviews||[]).filter(r=>r.point_id).map(r=>[r.point_id,r.verdict]));ids=ids.filter(id=>latest.get(id)==='fail');}selected=new Set(ids);if(!ids.length)debug.toast('该范围没有检查点，请重新选择');if(old.definition.settings){el('testCalls').value=old.definition.settings.max_calls;el('testConcurrency').value=old.definition.settings.model_concurrency;el('testOcr').value=old.definition.settings.ocr_pages||0;}if(old.definition.model_profile_id)el('testModel').value=old.definition.model_profile_id;el('testScope').value=old.definition.scope||'whole_input';el('testMode').value='saved';if(old.record.snapshot_ready){await debug.openSource({route:old.record.route,run_id:'history-'+old.record.id,document:old.record.document_id});el('testSource').value='current';}else el('testSource').value='dataset';el('testLabel').value=old.record.label+' · 重测';el('testAllowExternal').checked=false;renderPoints();};
+  el('reuseTest').onclick=async()=>{if(!detail)return;const old=detail;el('historyDialog').close();showView('tests');await loadDatasets(old.definition.dataset.id);const current=selectedDataset();if(current?.dataset_hash!==old.definition.dataset_hash){debug.error('数据集定义已变化，请核对当前预期后重新选择；没有自动套用旧选择');return;}let ids=old.definition.points.map(p=>p.id);if(el('reuseScope').value==='pending')ids=(old.results.rows||[]).filter(r=>r.rule_status!=='matched'||r.historical_review_bound&&!r.historical_review.complete).map(r=>r.point_id);if(el('reuseScope').value==='local_fail'){const latest=new Map((old.reviews||[]).filter(r=>r.point_id).map(r=>[r.point_id,r.verdict]));ids=ids.filter(id=>latest.get(id)==='fail');}selected=new Set(ids);if(!ids.length)debug.toast('该范围没有检查点，请重新选择');if(old.record.snapshot_ready){await debug.openSource({route:old.record.route,run_id:'history-'+old.record.id,document:old.record.document_id});el('testSource').value='current';}else el('testSource').value='dataset';el('testLabel').value=old.record.label+' · 重测';renderPoints();};
   el('historyResults').onclick=e=>{const b=e.target.closest('button');if(!b||!detail)return;if(b.dataset.reviewPoint){el('reviewPoint').value=b.dataset.reviewPoint;el('reviewVerdict').value='pending';el('reviewNote').focus();}if(b.dataset.evidencePoint){const row=detail.results.rows.find(r=>r.point_id===b.dataset.evidencePoint);openProcess(detail.record,{targetStage:row.candidate_fact_ids.length?'facts':'units',q:row.candidate_fact_ids[0]||'',page:row.input_pages[0]||0});}};
   el('saveReview').onclick=saveReview;el('saveDataset').onclick=saveDataset;el('fillPointTemplate').onclick=()=>{el('datasetJson').value=JSON.stringify([{id:'p001',label:'示例：检查高度字段',pages:[1],expected:{field:'高度',value:'12',unit:'m'},checks:[{field:'field',op:'contains',value:'高度'},{field:'value',op:'equals',value:'12'},{field:'unit',op:'equals',value:'m'}],require_evidence:true}],null,2);};
   window.addEventListener('beforeunload',()=>clearTimeout(pollTimer));

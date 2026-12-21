@@ -3,10 +3,12 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
+from unittest.mock import patch
 
 from slopekg.DSHscan.gateway import dump
 from slopekg.DSHscan.pipeline import validate_outputs, load, sha
 from slopekg.DSHscan import checkpoints as cp
+from slopekg.models.prompts import FormFeedback
 
 
 class PageCheckpointTests(TestCase):
@@ -110,6 +112,16 @@ class PageCheckpointTests(TestCase):
         self.assertEqual(len(self.checkpoint()['pages']),2)
         self.facts[1]['evidence']['quote']='changed'
         self.assertIsNone(self.resume())
+
+    def test_field_guidance_reaches_only_the_offending_fact(self):
+        self.facts[1]['item_key'] = 'not-a-repeat'
+        self.write(self.ws)
+        with patch.object(FormFeedback, 'ITEM_SCOPE', '逐条核对 {原文}'):
+            checked = validate_outputs(self.ws, self.manifest, self.calls)
+        matches = [e for e in checked['errors'] if '逐条核对 {原文}' in e]
+        self.assertEqual(len(matches), 1)
+        self.assertIn('f2', matches[0])
+        self.assertEqual([f['id'] for f in checked['facts'] if matches[0] in f['validation_errors']], ['f2'])
 
     def test_invalid_typed_value_only_blocks_its_own_and_linked_pages(self):
         self.facts[-1].update(value=72)

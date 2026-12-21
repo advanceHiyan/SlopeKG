@@ -6,6 +6,7 @@ import re
 import urllib.error
 import urllib.request
 
+from .prompts import Agent
 from .model_client import CompatibleVisionClient, ModelError, _provider_opener
 
 
@@ -54,7 +55,7 @@ def read_page(profile, root, png):
     payload = {'model': profile.model, 'stream': False,
                profile.token_parameter: profile.max_output_tokens,
                'messages': [{'role': 'user', 'content': [
-                   {'type': 'text', 'text': 'OCR:'},
+                   {'type': 'text', 'text': Agent.OCR_REQUEST},
                    {'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,'+base64.b64encode(png).decode('ascii')}}]}],
                **profile.request_options}
     client = CompatibleVisionClient(profile, root)
@@ -75,4 +76,4 @@ def read_page(profile, root, png):
     return {'text': content, 'model': profile.model, 'usage': result.get('usage', {}),
             'requested_max_output_tokens': json.loads(request.data)[profile.token_parameter],
             'reading_mode': 'ocr', 'image_viewed': False,
-            'limitation': 'OCR 转写未经人工核对；文字模型未直接查看原图，不推断勾选、图形或不明表格关系。'}
+            'limitation': Agent.OCR_LIMITATION}

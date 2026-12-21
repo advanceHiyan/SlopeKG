@@ -85,18 +85,40 @@ class SlopeLibraryTests(unittest.TestCase):
         fact=lib.detail(self.paths,binding_id=source['id'])['sources'][0]['snapshot']['object']['facts'][0]
         self.assertEqual(fact['admission'],'withheld');self.assertEqual(len(fact['issues']),2)
 
-    def test_document_visual_and_knowledge_objects_are_adapted(self):
-        for route in ('visual','document','knowledge'):
+    def test_document_objects_are_adapted(self):
+        run=self.run_data('document.pdf',route='document')
+        doc=run['documents'][0]
+        doc.pop('objects')
+        doc['facts'][0]['object']='另一边坡'
+        self.assertEqual(lib.ingest(self.paths,run)['status'],'stored')
+        self.assertEqual(len(lib.catalog(self.paths)['slopes']),0)
+        self.assertEqual(len(lib.catalog(self.paths)['unassigned']),1)
+
+    def test_retired_results_cannot_create_a_new_intake_or_be_relabelled(self):
+        for route in ('knowledge','visual','multimodal'):
             with self.subTest(route=route):
                 run=self.run_data(route+'.pdf',route=route)
-                doc=run['documents'][0];doc.pop('objects')
-                doc['facts'][0]['object']='另一边坡'
-                if route=='knowledge':
-                    doc['entities']=[{'id':'e1','name':'另一边坡','kind':'entity'}]
-                    doc['facts'][0]['entity_id']='e1'
-                self.assertEqual(lib.ingest(self.paths,run)['status'],'stored')
-        self.assertEqual(len(lib.catalog(self.paths)['slopes']),0)
-        self.assertEqual(len(lib.catalog(self.paths)['unassigned']),3)
+                with self.assertRaises(ValueError):
+                    lib.ingest(self.paths,run)
+                with self.assertRaises(ValueError):
+                    lib.ingest(self.paths,run,route='document')
+                with self.assertRaises(ValueError):
+                    lib.ingest_saved(self.paths,{'route':route,'run':'live'})
+
+    def test_retired_snapshot_keeps_bound_evidence_but_does_not_offer_new_review(self):
+        from slopekg.library import slope_form
+        run=self.run_data()
+        sid=lib.ingest(self.paths,run)['snapshots'][0]['id']
+        self.confirm_first()
+        # Simulate an already bound snapshot from before retirement, without a legacy writer.
+        with lib.database(self.paths) as db:
+            db.execute("UPDATE snapshots SET route='knowledge', payload=json_set(payload,'$.route','knowledge') WHERE id=?",(sid,))
+        detail=lib.detail(self.paths,snapshot_id=sid)
+        self.assertFalse(detail['document']['can_review'])
+        self.assertTrue(detail['sources'][0]['identity_ready'])
+        self.assertTrue(lib.page_image(self.paths,run['documents'][0]['source_sha256'],1).startswith(b'\x89PNG'))
+        with self.assertRaisesRegex(ValueError,'重新识别'):
+            slope_form.handle(self.paths,dict(operation='preview',snapshot_id=sid))
 
     def test_slope_under_project_keeps_child_scope_and_photo_is_not_a_slope(self):
         run=self.run_data();doc=run['documents'][0]
@@ -137,13 +159,11 @@ class SlopeLibraryTests(unittest.TestCase):
             self.assertFalse(lib.database_path(self.paths).exists())
             self.assertNotIn('slope_library',pipeline.run(recognizer='agent',prepare_only=True))
 
-    def test_basic_recognition_keeps_graph_and_explicit_intake_only(self):
+    def test_basic_recognition_keeps_explicit_intake_only(self):
         self.run_data()
         result=DemoPipeline(self.paths).run(ocr_pages=0)
         self.assertEqual(result['workflow'], 'recognition_to_library')
-        self.assertTrue(self.paths.graph_json.is_file())
         self.assertTrue(self.paths.evaluation_json.is_file())
-        self.assertTrue(self.paths.completeness_json.is_file())
         self.assertFalse((self.paths.output_dir / 'risk').exists())
         self.assertEqual(result['slope_library']['status'],'not_stored')
         receipt = lib.ingest_saved(self.paths, {'route':'basic','run':'live'})

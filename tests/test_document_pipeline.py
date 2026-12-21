@@ -15,7 +15,7 @@ from slopekg.document_scan.document_contract import (
 )
 from slopekg.document_scan.document_pipeline import DocumentPipeline, extraction_batches
 from slopekg.document_scan.document_settings import DocumentSettings
-from slopekg.visual_scan.visual_contract import ContractError
+from slopekg.recognition.page_evidence import ContractError
 from slopekg.pipeline import DemoPipeline
 from slopekg.server import SlopeKGHandler
 from slopekg.document_scan.document_workflow import repair_source_links, wire_claim, audit_index, audit_rows
@@ -186,7 +186,7 @@ class DocumentContracts(unittest.TestCase):
             p=paths.root/'config/models';p.mkdir(parents=True)
             (p/'test.json').write_text(json.dumps({'name':'test','model':'fixture','base_url':'https://fixture.invalid',
                 'credential_endpoint':'https://fixture.invalid','api_key_file':'.secrets/unused-fixture.txt'}))
-            with patch('slopekg.document_scan.document_service.run_document_recognition',return_value={'marker':'fourth'}):
+            with patch('slopekg.document_scan.document_service.run_document_recognition',return_value={'marker':'document'}):
                 self.assertEqual(DemoPipeline(paths).run(recognizer='document',input_pdfs=['x'],model_profile='x')['route']['id'],'document')
             with patch('slopekg.server.PATHS',paths):
                 body={'recognizer':'document','input_pdfs':['sample.pdf'],'model_profile':'test'}

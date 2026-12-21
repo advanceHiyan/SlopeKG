@@ -1,5 +1,5 @@
 const assert=require('node:assert/strict');
-const {readFile,mkdir,readdir}=require('node:fs/promises');
+const {readFile,readdir}=require('node:fs/promises');
 const path=require('node:path');
 const {before,after,test}=require('node:test');
 const {chromium}=require('playwright');
@@ -8,14 +8,14 @@ before(async()=>{browser=await chromium.launch({headless:true,channel:process.pl
 after(async()=>{await browser?.close();});
 const key='a'.repeat(64),full='完整输入\n<script>unsafe()</script>\n'+'长文本'.repeat(10000);
 const stages=[['input','输入与参数'],['pages','逐页覆盖'],['ocr','OCR识别原文'],['units','原文与表格'],['chunks','分块与归属'],['entities','对象目录'],['calls','大模型输入输出'],['gates','校验与拒绝'],['facts','最终候选'],['errors','错误与缺口']].map(([id,label])=>({id,label,help:'查看实际保存记录'}));
-async function workspace(t){
+async function workspace(t,{navigation=false}={}){
   const page=await browser.newPage({viewport:{width:1600,height:1050}}),errors=[],requests=[];
   const state={fail:false,stale:false,changed:false,records:[],reviews:[],recordRows:null,pageFailure:false,slowPage:0};
-  const dataset={id:'ds_'+'b'.repeat(24),name:'匿名开放数据集 <img src=x>',dataset_hash:'dataset-v1',note:'仅开放开发点',source:{route:'knowledge',run_id:'live',document:'doc',source_name:'anonymous.pdf',input_pages:2},points:[{id:'p1',label:'高度12m',pages:[1],expected:{value:'12'},checks:[{field:'value',op:'equals',value:'12'}]},{id:'p2',label:'另一个检查点',pages:[2],expected:{value:'9'},checks:[]}]};
+  const dataset={id:'ds_'+'b'.repeat(24),name:'匿名开放数据集 <img src=x>',dataset_hash:'dataset-v1',note:'仅开放开发点',source:{route:'document',run_id:'live',document:'doc',source_name:'anonymous.pdf',input_pages:2},points:[{id:'p1',label:'高度12m',pages:[1],expected:{value:'12'},checks:[{field:'value',op:'equals',value:'12'}]},{id:'p2',label:'另一个检查点',pages:[2],expected:{value:'9'},checks:[]}]};
   const details=new Map();
   function createRecord(body,snapshot=false){
     const id='h_'+String(state.records.length+1).padStart(24,'0'),points=snapshot?[]:dataset.points.filter(p=>body.point_ids.includes(p.id));
-    const record={id,label:body.label,route:'knowledge',mode:snapshot?'snapshot':body.mode,status:'completed',created_at:'2026-11-02T09:00:00Z',snapshot_ready:true,document_id:'doc',source_name:'anonymous.pdf',selected_points:points.length,progress:100,processing_status:'partial'};
+    const record={id,label:body.label,route:'document',mode:snapshot?'snapshot':body.mode,status:'completed',created_at:'2026-11-02T09:00:00Z',snapshot_ready:true,document_id:'doc',source_name:'anonymous.pdf',selected_points:points.length,progress:100,processing_status:'partial'};
     const rows=points.map(p=>({point_id:p.id,label:p.label,rule_status:p.id==='p1'?'matched':'needs_review',original_pages:p.pages,input_pages:p.pages,candidate_fact_ids:['f1'],pipeline_admitted_fact_ids:[],note:'显式规则与语义复核分开',historical_review_bound:false}));
     const detail={record,definition:{dataset,dataset_hash:'dataset-v1',points},results:{rows,summary:{selected:rows.length,rule_matched:rows.filter(p=>p.rule_status==='matched').length,rule_unmatched:0,needs_review:rows.filter(p=>p.rule_status==='needs_review').length,execution_unavailable:0},metric_note:'不是准确率'},reviews:[]};
     state.records.unshift(record);details.set(id,detail);return record;
@@ -42,14 +42,22 @@ async function workspace(t){
     }
     if(p==='/api/recognition-debug/history/compare')return route.fulfill({json:state.snapshotComparison?{same_dataset_version:false,has_test_results:false,changed_points:0,note:'过程快照未定义测试点',rows:[]}:{same_dataset_version:true,has_test_results:true,changed_points:1,note:'定义版本一致',rows:[{point_id:'p1',changed:true}]}});
     if(p==='/api/recognition-debug/history/export')return route.fulfill({contentType:'application/zip',headers:{'Content-Disposition':'attachment; filename="test-record.zip"'},body:Buffer.from('ZIP test fixture')});
-    if(p==='/api/recognition-debug/catalog')return route.fulfill({json:{route:url.searchParams.get('route'),run_id:'live',runs:[{id:'live',label:'当前生产记录'},{id:'open-g359',label:'开放施工图'},...state.records.map(r=>({id:'history-'+r.id,label:r.label}))],documents:[{id:'doc',name:'匿名资料.pdf',pages:3},{id:'doc2',name:'another-document.pdf',pages:3}],stages:url.searchParams.get('route')==='basic'?stages.filter(s=>!['calls','chunks','entities','gates'].includes(s.id)):stages,status:'partial',implementation_status:'current'}});
+    if(p==='/api/recognition-debug/catalog'){
+      const method=url.searchParams.get('route'),run_id=url.searchParams.get('run');
+      (state.catalogs??=[]).push({method,run_id});
+      const archived=['knowledge','visual'].includes(method);
+      const runs=archived&&!state.wrongRecord?[{id:run_id,label:'历史结果'}]:
+        [{id:'live',label:'当前生产记录'},{id:'open-document-survey',label:'开放勘察'},...state.records.map(r=>({id:'history-'+r.id,label:r.label}))];
+      return route.fulfill({json:{route:method,run_id,runs,documents:[{id:'doc',name:'匿名资料.pdf',pages:3},{id:'doc2',name:'another-document.pdf',pages:3}],
+        stages:method==='basic'?stages.filter(s=>!['calls','chunks','entities','gates'].includes(s.id)):stages,status:'partial',implementation_status:'current'}});
+    }
     if(p==='/api/recognition-debug'){
       requests.push(url.searchParams.toString());
       if(state.slowRecordsDoc===url.searchParams.get('document'))await new Promise(resolve=>setTimeout(resolve,350));
       const customRows=state.recordRowsByDocument?.[url.searchParams.get('document')]||state.recordRows;
       if(customRows){const start=Number(url.searchParams.get('offset'));return route.fulfill({json:{rows:customRows.slice(start,start+25),count:customRows.length,offset:start,note:'匿名分页记录',snapshot:'fixed'}});}
       const stage=url.searchParams.get('stage');
-      const rows=stage==='calls'?[{id:key,stage:'knowledge_synthesize',status:'failed',prompt_chars:full.length,input_saved:true,raw_exchange_saved:true,pages:[2]}]:stage==='ocr'?[{id:'ocr1',source:'ocr',page:2,bbox:[.1,.2,.6,.3],text:state.changed?'OCR changed':'OCR原文 <img src=x onerror=unsafe()>',status:'pending'}]:[{id:'input',page:1,text:'输入与设置',status:'prepared'}];
+      const rows=stage==='calls'?[{id:key,stage:'document_extract',status:'failed',prompt_chars:full.length,input_saved:true,raw_exchange_saved:true,pages:[2]}]:stage==='ocr'?[{id:'ocr1',source:'ocr',page:2,bbox:[.1,.2,.6,.3],text:state.changed?'OCR changed':'OCR原文 <img src=x onerror=unsafe()>',status:'pending'}]:[{id:'input',page:1,text:'输入与设置',status:'prepared'}];
       return route.fulfill({json:{rows,count:rows.length,offset:0,note:'完整记录正文不截断',snapshot:'fixed'}});
     }
     if(p==='/api/recognition-debug/call'&&state.requestOnly)return route.fulfill({json:{cache_key:key,input:{system:'fixture',prompt:'fixture'},cache:{status:'failed',error:'No response'},exchange:{attempts:[{request:{model:'fixture'},response:null}]},notes:['已保存请求正文，但未收到或未保存供应商回复。']}});
@@ -61,11 +69,11 @@ async function workspace(t){
       if(Number(url.searchParams.get('page'))===state.slowPage)await new Promise(resolve=>setTimeout(resolve,350));
       return route.fulfill({contentType:'image/png',body:Buffer.from(url.searchParams.get('document')==='doc2'?'iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAADUlEQVR4nGNgYPgPRAAFAgH/wSuWnwAAAABJRU5ErkJggg==':'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1sAAAAASUVORK5CYII=','base64')});
     }
-    if(p==='/api/recognition/profiles')return route.fulfill({json:{profiles:['fixture','deepseek-knowledge','deepseek'].map(id=>({id,name:'匿名测试模型',model:'fixture',endpoint:'https://example.invalid'}))}});
+    if(p==='/api/recognition/profiles')return route.fulfill({json:{defaults:{document:'deepseek-knowledge'},profiles:['fixture','deepseek-knowledge','deepseek'].map(id=>({id,name:'匿名测试模型',model:'fixture',endpoint:'https://example.invalid'}))}});
     if(p==='/api/recognition/documents')return route.fulfill({json:{documents:[{path:'anonymous.pdf'}]}});
     if(p==='/api/pipeline/jobs'&&req.method()==='POST'){requests.push(req.postDataJSON());return route.fulfill({status:202,json:{id:'job'}});}
     if(p==='/api/pipeline/jobs/latest')return route.fulfill({json:{status:'completed',progress:100,message:'本地准备完成'}});
-    if(p.startsWith('/web/')){const f=path.basename(p);return route.fulfill({contentType:f.endsWith('.js')?'text/javascript':f.endsWith('.css')?'text/css':'text/html',body:f.endsWith('.js')&&!['api.js','recognition-debug.js','recognition-debug-tests.js'].includes(f)?'':await readFile(path.join(__dirname,'../../web',f))});}
+    if(p.startsWith('/web/')){const f=path.basename(p);return route.fulfill({contentType:f.endsWith('.js')?'text/javascript':f.endsWith('.css')?'text/css':'text/html',body:f.endsWith('.js')&&!['api.js','recognition-debug.js','recognition-debug-tests.js',navigation&&'navigation.js',navigation&&'recognition-library-link.js'].includes(f)?'':await readFile(path.join(__dirname,'../../web',f))});}
     return route.fulfill({status:404,body:'not found'});
   });
   await page.goto('http://slopekg.test/web/recognition-debug.html');await page.locator('.record-card').waitFor();
@@ -100,9 +108,7 @@ test('OCR stage, source locations, search and safe rendering work on desktop and
   await page.locator('#search').fill('OCR');await page.waitForFunction(()=>document.querySelector('#recordNote').textContent.includes('不截断'));
   await page.locator('#page').fill('2');await page.locator('#filter').click();
   await page.waitForTimeout(400);assert(requests.some(r=>typeof r==='string'&&r.includes('page=2')&&r.includes('q=OCR')));
-  const out=path.join(__dirname,'../../outputs/20261102_识别调试工作台验证');await mkdir(out,{recursive:true});
-  await page.screenshot({path:path.join(out,'调试页_桌面.png'),fullPage:true});
-  await page.setViewportSize({width:390,height:844});await page.screenshot({path:path.join(out,'调试页_手机.png'),fullPage:true});
+  await page.setViewportSize({width:390,height:844});
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
 });
 test('full model prompt, exact request and invalid raw reply are inspectable and downloadable',async t=>{
@@ -112,18 +118,20 @@ test('full model prompt, exact request and invalid raw reply are inspectable and
   assert(contents.some(s=>s.includes('393216')));assert(contents.some(s=>s.includes('原始回复 {bad JSON <script>')));
   assert.equal(await page.locator('#callBody script,#callBody img').count(),0);
   const download=page.waitForEvent('download');await page.locator('#downloadCall').click();assert.match((await download).suggestedFilename(),/model-exchange/);
-  const out=path.join(__dirname,'../../outputs/20261102_识别调试工作台验证');await page.screenshot({path:path.join(out,'模型完整输入输出.png')});
   await page.locator('#closeCall').click();assert.equal(await page.locator('#callDialog').isVisible(),false);
 });
 test('new task requires external consent and carries complete input capture flag',async t=>{
   const {page,requests}=await workspace(t);await page.locator('#launchPanel summary').click();
   assert.equal(await page.locator('#recordInputs').isChecked(),true);assert.equal(await page.locator('#start').isDisabled(),true);
   await page.locator('#prepare').click();await page.waitForFunction(()=>!document.querySelector('#prepare').disabled);
-  let posts=requests.filter(r=>typeof r==='object');assert.equal(posts[0].allow_external,false);assert.equal(posts[0].prepare_only,true);assert.equal(posts[0].knowledge_settings.record_model_inputs,true);
+  let posts=requests.filter(r=>typeof r==='object');assert.equal(posts[0].allow_external,false);assert.equal(posts[0].prepare_only,true);assert.equal(posts[0].document_settings.record_model_inputs,true);
   await page.locator('#allow').check();await page.locator('#start').click();await page.waitForFunction(()=>!document.querySelector('#prepare').disabled);
   posts=requests.filter(r=>typeof r==='object');assert.equal(posts[1].allow_external,true);
-  await page.locator('#route').selectOption('visual');await page.locator('#allow').check();await page.locator('#start').click();await page.waitForFunction(()=>!document.querySelector('#prepare').disabled);
-  posts=requests.filter(r=>typeof r==='object');assert.equal(posts[2].visual_settings.record_model_inputs,true);assert.equal('ocr_pages' in posts[2].visual_settings,false);
+  assert.equal(posts[1].recognizer,'document');
+  await page.locator('#allow').check();await page.locator('#model').selectOption('deepseek');
+  assert.equal(await page.locator('#allow').isChecked(),false);
+  assert.equal(await page.locator('#start').isDisabled(),true);
+  assert.equal(requests.filter(r=>typeof r==='object').length,2);
 });
 test('pinned comparison detects changed records and failed refresh clears stale contents',async t=>{
   const {page,state}=await workspace(t);await page.locator('[data-stage=ocr]').click();await page.locator('[data-locate]').waitFor();
@@ -142,9 +150,8 @@ test('selected dataset checkpoints create a durable record with a separate resul
   assert.match(await page.locator('#historyResults').textContent(),/所选1点/);assert.match(await page.locator('#historyResults').textContent(),/显式规则匹配/);
   assert.equal(await page.locator('.test-result').count(),1);
   const download=page.waitForEvent('download');await page.locator('#exportHistory').click();assert.match((await download).suggestedFilename(),/\.zip$/);
-  await page.screenshot({path:path.join(__dirname,'../../outputs/20261102_测试点与历史记录验证/测试点结果_桌面.png')});
   await page.locator('#reuseTest').click();await page.waitForFunction(()=>document.querySelector('#testSource').value==='current');
-  assert.equal(await page.locator('#testMode').inputValue(),'saved');assert.equal(await page.locator('.point-check:checked').count(),1);
+  assert.equal(await page.locator('#testMode').count(),0);assert.equal(await page.locator('.point-check:checked').count(),1);
 });
 
 test('history keeps local review notes and can reopen one full process independently',async t=>{
@@ -155,16 +162,20 @@ test('history keeps local review notes and can reopen one full process independe
   await page.locator('#openHistoryProcess').click();await page.waitForFunction(()=>document.querySelector('#run').value.startsWith('history-h_'));
   await page.waitForURL(/run=history-h_/);assert.equal(await page.locator('#processView').isVisible(),true);
   await page.locator('[data-view=history]').click();await page.locator('[data-detail]').waitFor();assert.match(await page.locator('#historyList').textContent(),/归属问题 · 已复核/);
-  await page.setViewportSize({width:390,height:844});await page.screenshot({path:path.join(__dirname,'../../outputs/20261102_测试点与历史记录验证/历史记录_手机.png'),fullPage:true});
+  await page.setViewportSize({width:390,height:844});
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
 });
 
-test('fresh dataset recognition requires consent and sends no expected answers in the request',async t=>{
-  const {page,requests}=await workspace(t);await page.locator('[data-view=tests]').click();await page.locator('.point-check').first().waitFor();await page.locator('#testMode').selectOption('recognize');
-  assert.equal(await page.locator('#runTest').isDisabled(),true);await page.locator('#testAllowExternal').check();await page.locator('#runTest').click();
+test('dataset checks use saved results only and never send launch settings or expected answers',async t=>{
+  const {page,requests}=await workspace(t);
+  await page.locator('[data-view=tests]').click();await page.locator('.point-check').first().waitFor();
+  assert.equal(await page.locator('#testMode,#testModelControls,#testAllowExternal').count(),0);
+  await page.locator('#runTest').click();
   await page.waitForFunction(()=>document.querySelector('#historyTitle').textContent.includes('匿名开放'));
-  const body=requests.find(r=>typeof r==='object'&&r.mode==='recognize');assert.equal(body.allow_external,true);assert.equal(body.scope,'whole_input');assert.deepEqual(body.point_ids,['p1','p2']);
-  assert.equal('expected' in body,false);assert.deepEqual(body.settings,{max_calls:64,model_concurrency:6,ocr_pages:0});
+  const body=requests.find(r=>typeof r==='object'&&r.mode==='saved');
+  assert.deepEqual(Object.keys(body).sort(),['dataset_id','label','mode','point_ids','source']);
+  assert.deepEqual(body.source,{route:'document',run_id:'live',document:'doc'});
+  assert.deepEqual(body.point_ids,['p1','p2']);
 });
 
 test('two saved tests can be selected for checkpoint comparison',async t=>{
@@ -188,10 +199,11 @@ test('three methods switch steps and launch scope without mixing local and model
   const {page,requests}=await workspace(t);
   await page.locator('#launchPanel summary').click();
   await page.locator('.method-explanation summary').click();
-  await page.locator('[data-route=visual]').click();
-  assert.equal(await page.locator('#model').inputValue(),'deepseek');
-  assert.equal(await page.locator('#ocrLabel').isVisible(),false);
-  assert.match(await page.locator('#allowText').textContent(),/页面图像/);
+  assert.deepEqual(await page.locator('[data-route]').evaluateAll(list=>list.map(x=>x.dataset.route).sort()),['agent','basic','document']);
+  await page.locator('[data-route=agent]').click();
+  assert.equal(await page.locator('#launchPanel').isVisible(),false);
+  assert.equal(await page.locator('#agentLaunch a').getAttribute('href'),'./pdf-ingestion.html?new=1');
+  assert.equal(await page.locator('#agentLaunch').isVisible(),true);
   await page.locator('[data-route=basic]').click();
   await page.waitForFunction(()=>!document.querySelector('[data-stage=calls]'));
   assert.equal(await page.locator('#modelLaunch').isVisible(),false);
@@ -201,52 +213,72 @@ test('three methods switch steps and launch scope without mixing local and model
   await page.waitForFunction(()=>!document.querySelector('#start').disabled);
   const body=requests.filter(r=>typeof r==='object').at(-1);
   assert.deepEqual(body,{recognizer:'basic',ocr_pages:0,ocr_device:'auto',reuse_parsed:true});
-  await page.locator('[data-route=knowledge]').click();
+  await page.locator('[data-route=document]').click();
   assert.equal(await page.locator('#model').inputValue(),'deepseek-knowledge');
   assert.equal(await page.locator('#allow').isChecked(),false);
-  assert.equal(await page.locator('#ocrLabel').isVisible(),true);
-  assert.match(await page.locator('#allowText').textContent(),/不发送原页图像/);
+  assert.equal(await page.locator('#modelLaunch').isVisible(),true);
+  assert.match(await page.locator('#allowText').textContent(),/原文和页面图像/);
 });
 
 test('leaving, browser back and reentering debug restore method, source and step',async t=>{
-  const {page}=await workspace(t);
-  await page.locator('#route').selectOption('visual');
-  await page.locator('#run').selectOption('open-g359');
+  const {page}=await workspace(t,{navigation:true});
+  await page.locator('#route').selectOption('document');
+  await page.locator('#run').selectOption('open-document-survey');
   await page.locator('[data-stage=ocr]').click();
   await page.locator('.record-card').waitFor();
-  await page.locator('.site-nav a[href="./graph.html"]').click();
-  assert.equal(await page.locator('.site-nav .nav-debug').count(),1);
+  await page.locator('.app-more summary').click();
+  await page.locator('.app-more a[href="./data-status.html"]').click();
+  assert.equal(await page.locator('.app-more a[href="./recognition-debug.html"]').count(),1);
   await page.goBack();await page.locator('[data-stage=ocr][aria-current=step]').waitFor();
-  assert.equal(await page.locator('#route').inputValue(),'visual');
-  assert.equal(await page.locator('#run').inputValue(),'open-g359');
-  await page.locator('.site-nav a[href="./graph.html"]').click();
-  await page.locator('.nav-debug').click();
+  assert.equal(await page.locator('#route').inputValue(),'document');
+  assert.equal(await page.locator('#run').inputValue(),'open-document-survey');
+  await page.locator('.app-more summary').click();
+  await page.locator('.app-more a[href="./data-status.html"]').click();
+  await page.locator('.app-more summary').click();
+  await page.locator('.app-more a[href="./recognition-debug.html"]').click();
   await page.locator('[data-stage=ocr][aria-current=step]').waitFor();
-  assert.equal(await page.locator('#route').inputValue(),'visual');
-  assert.equal(await page.locator('#run').inputValue(),'open-g359');
+  assert.equal(await page.locator('#route').inputValue(),'document');
+  assert.equal(await page.locator('#run').inputValue(),'open-document-survey');
 });
 
-test('every main page has one visible debug entrance in the same position, including after scroll on mobile',async t=>{
-  const page=await browser.newPage();t.after(()=>page.close());
-  const root=path.join(__dirname,'../../web');let count=0;
+test('every main page exposes recognition debug through the shared menu, including after scroll on mobile',async t=>{
+  const page=await browser.newPage({viewport:{width:1600,height:1050}});t.after(()=>page.close());
+  const root=path.join(__dirname,'../../web');
+  const checked=new Set();
   await page.route('**/*',async route=>{
     const f=path.basename(new URL(route.request().url()).pathname);
-    return route.fulfill({contentType:f.endsWith('.css')?'text/css':f.endsWith('.js')?'text/javascript':'text/html',body:f.endsWith('.js')?'':await readFile(path.join(root,f))});
+    if(!/\.(html|css)$/.test(f) && f!=='navigation.js')return route.fulfill({status:204});
+    return route.fulfill({contentType:f.endsWith('.css')?'text/css':f.endsWith('.js')?'text/javascript':'text/html',body:await readFile(path.join(root,f))});
   });
   for(const f of await readdir(root)){
-    if(!f.endsWith('.html'))continue;
-    if(!(await readFile(path.join(root,f),'utf8')).includes('<nav class="site-nav"'))continue;
-    await page.goto('http://slopekg.test/web/'+f);count++;
-    assert.equal(await page.locator('.site-nav .nav-debug').count(),1,f);
-    assert.equal(await page.locator('.site-nav a').first().textContent(),'识别调试',f);
+    // The map has its own masthead and feedback redirects to an external form.
+    if(!f.endsWith('.html') || ['field.html','feedback.html'].includes(f))continue;
+    if(!(await readFile(path.join(root,f),'utf8')).includes('navigation.js'))continue;
+    await page.goto('http://slopekg.test/web/'+f);
+    checked.add(f);
+    const more=page.locator('.app-more > summary');
+    const debug=page.locator('.app-nav a[href="./recognition-debug.html"]');
+    assert.equal(await more.textContent(),'后台管理',f);
+    assert.equal(await debug.count(),1,f);
+    assert.equal(await debug.textContent(),'识别调试',f);
+    await more.click();
+    assert.ok(await debug.isVisible(),f);
+    await more.click();
+    if(f==='rules.html'){
+      assert.equal(await page.title(),'规则与专业分析 · SlopeKG');
+      assert.equal(await page.locator('.app-nav a[aria-current="page"]').textContent(),'规则库');
+    }
     await page.setViewportSize({width:390,height:844});
     await page.evaluate(()=>window.scrollTo(0,document.body.scrollHeight));
-    const box=await page.locator('.nav-debug').boundingBox();
-    assert(box.x>=0&&box.x+box.width<=390&&box.y>=0&&box.y+box.height<=844,f);
+    await page.locator('.app-menu-toggle').click();
+    await more.click();
+    const box=await debug.boundingBox();
+    assert(box&&box.x>=0&&box.x+box.width<=390&&box.y>=0&&box.y+box.height<=844,f);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true,f);
     await page.setViewportSize({width:1600,height:1050});
   }
-  assert(count>=15,"all existing main pages must be checked");
+  assert(checked.size>=15,"all existing main pages must be checked");
+  for(const f of ['rules.html','slope-library.html','pdf-ingestion.html','slope-review.html'])assert(checked.has(f),f);
 });
 
 
@@ -362,13 +394,53 @@ test('audit: old record actions disappear immediately while a different document
   assert.equal(state.imageRequests.some(r=>r.document==='doc2'&&r.page==='2'),false);
 });
 
-test('audit: changing the test model invalidates previous external-call consent',async t=>{
-  const {page}=await workspace(t);await page.locator('[data-view=tests]').click();
-  await page.locator('.test-point').first().waitFor();await page.locator('#testMode').selectOption('recognize');
-  await page.locator('#testAllowExternal').check();assert.equal(await page.locator('#runTest').isDisabled(),false);
-  await page.locator('#testModel').selectOption('deepseek');
-  assert.equal(await page.locator('#testAllowExternal').isChecked(),false);
-  assert.equal(await page.locator('#runTest').isDisabled(),true);
+test('retired task and snapshot links show only the requested result without new work or intake',async t=>{
+  const {page,state,requests}=await workspace(t,{navigation:true});
+  state.recordRows=[{id:'f1',text:'已保存的原文',evidence:[{physical_page:2}]}];
+  for(const [route,run] of [['knowledge','job-k'],['visual','history-h_000000000000000000000001']]){
+    await page.goto('http://slopekg.test/web/recognition-debug.html?'+new URLSearchParams({route,run,stage:'facts'}));
+    await page.locator('.record-card').waitFor();
+    assert.equal(await page.locator('#route').inputValue(),route);
+    assert.equal(await page.locator('#route option[disabled]').count(),1);
+    assert.deepEqual(await page.locator('#run option').evaluateAll(list=>list.map(x=>x.value)),[run]);
+    assert.equal(await page.locator('#archiveNotice').isVisible(),true);
+    assert.equal(await page.locator('#launchPanel, #agentLaunch, .snapshot-controls, #recognitionLibraryBridge').evaluateAll(list=>list.every(x=>x.hidden)),true);
+    assert.equal(await page.locator('#start').isDisabled(),true);
+    await page.locator('#sourceImage').waitFor();
+    assert.equal(state.imageRequests.at(-1).route,route);assert.equal(state.imageRequests.at(-1).run,run);
+    assert.equal(state.imageRequests.at(-1).page,'2');
+    await page.locator('[data-view=tests]').click();await page.locator('.point-check').first().waitFor();
+    assert.equal(await page.locator('#runTest').isDisabled(),true);
+    assert.equal(await page.locator('.dataset-editor').isVisible(),false);
+  }
+  assert.equal(requests.filter(r=>typeof r==='object').length,0);
+  await page.locator('[data-view=process]').click();await page.locator('#route').selectOption('basic');
+  await page.locator('#recognitionLibraryBridge').waitFor();
+  assert.equal(await page.locator('#route option[disabled]').count(),0);
+  assert.equal(await page.locator('#archiveNotice').isVisible(),false);
+});
+
+test('retired, unknown and missing task links never fall back to an unrelated live result',async t=>{
+  const {page,state,requests}=await workspace(t,{navigation:true});
+  state.catalogs=[];requests.length=0;
+  for(const query of ['route=knowledge','route=visual&run=live','route=visual&run=open-sample','route=multimodal&run=job-v']){
+    await page.goto('http://slopekg.test/web/recognition-debug.html?'+query);
+    await page.locator('#historyView').waitFor();
+    assert.equal(await page.locator('#archiveNotice').isVisible(),true);
+    assert.equal(await page.locator('#route').inputValue(),'');
+    assert.equal(await page.locator('#start').isDisabled(),true);
+    assert.equal(await page.locator('#recognitionLibraryBridge a[href]').count(),0);
+  }
+  assert.deepEqual(state.catalogs,[]);
+  state.wrongRecord=true;
+  await page.goto('http://slopekg.test/web/recognition-debug.html?route=knowledge&run=job-missing');
+  await page.locator('#error').waitFor();
+  assert.match(await page.locator('#error').textContent(),/历史任务不可用/);
+  state.wrongRecord=false;
+  await page.goto('http://slopekg.test/web/recognition-debug.html?route=visual&run=job-v&document=missing');
+  await page.locator('#error').waitFor();
+  assert.match(await page.locator('#error').textContent(),/没有保存指定的资料/);
+  assert.equal(requests.length,0);
 });
 
 test('audit: a failed history detail read cannot retain another record export or raw data',async t=>{

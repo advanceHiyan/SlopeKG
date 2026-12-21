@@ -10,9 +10,10 @@ from typing import Any
 from .config import PATHS, DemoPaths
 from .core.storage import discover_pdf_files, ensure_dir, read_jsonl, read_json, write_json
 from .core.task_state import ACTIVE, execution, alive
+from .recognition.recognition_routes import normalize_recognizer
 
 class PipelineJobManager:
-    def __init__(self, pipeline: Any, *, completion_message: str = "PDF解析、信息抽取和图谱生成已完成", namespace='recognition') -> None:
+    def __init__(self, pipeline: Any, *, completion_message: str = "PDF解析和信息抽取已完成", namespace='recognition') -> None:
         self.pipeline = pipeline
         self.completion_message = completion_message
         self.lock = threading.Lock()
@@ -30,6 +31,8 @@ class PipelineJobManager:
             if self.jobs: self.latest_id = max(self.jobs, key=lambda k:self.jobs[k]['created_at'])
 
     def start(self, options: dict[str, Any], *, trigger: str = "manual") -> tuple[dict[str, Any], bool]:
+        if "recognizer" in options:
+            normalize_recognizer(options["recognizer"])
         if self.state_dir:
             from .library.deletion import guard, check_writes
             with guard(self.pipeline.paths):
@@ -85,21 +88,6 @@ class PipelineJobManager:
             self._update(job_id, status="running", started_at=datetime.now().isoformat(timespec="seconds"))
             options = self.get(job_id)["options"]  # type: ignore[index]
             state = self.pipeline.run(progress_callback=on_progress, **options)
-            if (isinstance(getattr(self.pipeline, 'paths', None), DemoPaths)
-                    and state.get('recognizer') in {'knowledge', 'visual', 'multimodal'}
-                    and state.get('settings', {}).get('record_model_inputs')):
-                from .debug.debug_history import save_snapshot
-                from pathlib import Path
-                route = 'knowledge' if state['recognizer'] == 'knowledge' else 'visual'
-                archives, archive_errors = [], []
-                for document in state.get('documents', []):
-                    try:
-                        saved = save_snapshot(self.pipeline.paths, route=route, run_id='live',
-                            document=document['id'], label=Path(document['path']).name + ' · ' + datetime.now().strftime('%m-%d %H:%M:%S'))
-                        archives.append(saved['id'])
-                    except Exception as exc:
-                        archive_errors.append(str(exc) if isinstance(exc, (ValueError, OSError)) else type(exc).__name__)
-                self._update(job_id, debug_history_ids=archives, debug_history_errors=archive_errors)
             now = datetime.now().isoformat(timespec="seconds")
             status = state.get("processing_status", "completed")
             if not self.get(job_id).get('run_id'):
@@ -111,10 +99,9 @@ class PipelineJobManager:
             library = state.get('slope_library') or {}
             if library.get('status') in {'failed', 'partial'} and status == 'completed':
                 status = 'partial'
-            # Knowledge / Visual facts and receipts belong to the paginated API,
-            # not every 900ms job poll or an in-memory JSON copy.
+            # Job polling returns summaries. Full records stay in the route's own result API.
             result=({k:state.get(k) for k in ('recognizer','route','processing_status','summary','precision','recall','metric_note','slope_library')}
-                    if state.get('recognizer') in {'multimodal', 'visual', 'knowledge', 'document', 'agent'} else state)
+                    if state.get('recognizer') in {'document', 'agent'} else state)
             self._update(
                 job_id,
                 status=status,

@@ -15,7 +15,7 @@ from slopekg.library.attribute_contract import (
 from slopekg.document_scan.document_contract import consolidate, extract_claims, reconcile
 from slopekg.document_scan.document_pipeline import extraction_batches, fits
 from slopekg.document_scan.document_settings import DocumentSettings
-from slopekg.document_scan import document_prompts
+from slopekg.models.prompts import Document as document_prompts
 from slopekg.document_scan.document_workflow import wire_claim, audit_index, apply_review
 from slopekg.library.slope_library import basic_documents, normalize_objects
 from slopekg.core.storage import write_jsonl

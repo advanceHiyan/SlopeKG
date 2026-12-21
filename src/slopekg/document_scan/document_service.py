@@ -1,10 +1,10 @@
-"""Independent fourth-route service, with explicit model-send authorization over HTTP."""
+"""Whole-document recognition service, with explicit model-send authorization over HTTP."""
 from pathlib import Path
 from .document_pipeline import DocumentPipeline
 from .document_settings import DocumentSettings
 from ..models.model_client import ModelProfile, CompatibleVisionClient
 from ..core.pipeline_lock import pipeline_run_guard
-from ..recognition.recognition import visual_job_options
+from ..recognition.recognition import model_job_options
 from ..core.storage import read_json
 from ..core.provenance import version_status
 
@@ -21,13 +21,11 @@ def run_document_recognition(paths,*,input_pdfs,model_profile,review_profile=Non
 
 
 def document_job_options(paths,body):
-    if any(k in body for k in ('visual_settings','knowledge_settings')):raise ValueError('整读不能混用其他路线设置')
     from ..models.settings import bindings, resolve
     chosen = body.get('model_profile') or bindings(paths.root)['document']
     resolve(paths.root, 'document', chosen)
-    options=visual_job_options(paths,{**body,'model_profile':chosen,'visual_settings':{}})
+    options=model_job_options(paths,{**body,'model_profile':chosen})
     if body.get('review_profile'): resolve(paths.root, 'document', body['review_profile'])
-    options.pop('visual_settings')
     limits=body.get('document_settings',{})
     if not isinstance(limits,dict) or set(limits)-{'max_calls','model_concurrency','record_model_inputs'}:
         raise ValueError('网页仅接受调用上限、并发及记录开关')

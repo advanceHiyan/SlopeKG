@@ -10,7 +10,6 @@ from datetime import datetime, timezone, date
 from hashlib import sha256
 import json
 import math
-import re
 from typing import Any, Callable
 from urllib.parse import urlencode
 from uuid import uuid4
@@ -60,38 +59,16 @@ def run_workflow_checks(
         checks.append({"id": key, "label": label, "status": status, "detail": detail})
 
     def documents():
-        inventory, graph = get("/api/documents"), get("/api/graph")
+        inventory = get("/api/documents")
         rows = inventory["rows"]
         if not rows:
             raise WaitingForData("尚无主流程PDF，未验证解析版本")
         require(inventory["count"] == len(rows), "PDF目录计数不一致")
         require(all(r["parsed"] and not r["stale"] for r in rows), "有新增或变更PDF尚未解析")
-        sources = graph.get("meta", {}).get("pipeline", {}).get("source_documents", [])
-        require(len(sources) == len(rows), "活动图谱的来源文档数量与当前目录不一致")
-        require({s["file_name"] for s in sources} == {r["file_name"] for r in rows}, "活动图谱与当前PDF集合不一致")
-        require(all(s.get("sha256") for s in sources), "活动图谱缺少来源校验和")
         parsed = get("/api/parsed/documents")["rows"]
         expected = {r["file_name"]: r.get("source_sha256") for r in parsed}
-        require(all(expected.get(s["file_name"]) == s["sha256"] for s in sources), "活动图谱与逐页解析版本不同")
+        require(all(expected.get(r["file_name"]) for r in rows), "PDF缺少解析校验和")
         return {"pdfs": len(rows), "source_version_checked": True}
-
-    def graph_and_completeness():
-        graph = get("/api/graph")
-        nodes, edges = graph["nodes"], graph["edges"]
-        if not nodes:
-            raise WaitingForData("尚无活动图谱，未验证档案和完整性")
-        ids = {n["id"] for n in nodes}
-        require(len(ids) == len(nodes), "图谱有重复实体编号")
-        require(all(e["source"] in ids and e["target"] in ids for e in edges), "图谱关系指向不存在的实体")
-        slopes = {n["id"] for n in nodes if n["type"] == "Slope"}
-        require(slopes, "图谱尚未发现边坡")
-        listed = get("/api/slopes")
-        require(listed["count"] == len(slopes) and {r["id"] for r in listed["rows"]} == slopes, "边坡档案与图谱不一致")
-        completeness = get("/api/completeness")
-        require(len(completeness["reports"]) == len(slopes) and {r["slope_id"] for r in completeness["reports"]} == slopes, "完整性报告漏项或多项")
-        sid = sorted(slopes)[0]
-        require(get("/api/slopes/" + sid)["slope"]["id"] == sid, "单边坡档案无法追溯")
-        return {"nodes": len(nodes), "edges": len(edges), "slopes": len(slopes)}
 
     def rules():
         library = get("/api/rules/library")
@@ -106,9 +83,7 @@ def run_workflow_checks(
             raise WaitingForData("尚无图片证据目录")
         require(catalog["count"] == len(assets), "图片目录计数不一致")
         require(quality["summary"]["assets"] == len(assets), "图片目录与质量报告计数不一致")
-        attached = {n["id"] for n in get("/api/graph")["nodes"] if n.get("props", {}).get("asset_catalog_member")}
         valid = {a["id"] for a in assets if a.get("validation_status") == "valid"}
-        require(attached == valid, "有效图片目录与活动图谱不一致")
         samples = {}
         for asset in assets:
             if asset.get("validation_status") == "valid":
@@ -116,7 +91,7 @@ def run_workflow_checks(
         for asset in samples.values():
             data = get_bytes("/" + asset["href"])
             require(sha256(data).hexdigest() == asset["sha256"], "图片下载与目录校验和不一致")
-        return {"catalog_assets": len(assets), "valid_in_graph": len(valid), "download_samples": len(samples),
+        return {"catalog_assets": len(assets), "valid_assets": len(valid), "download_samples": len(samples),
                 "excluded_historical_caches": quality["summary"].get("stale_pdf_evidence_excluded", 0)}
 
     def monitoring():
@@ -200,42 +175,32 @@ def run_workflow_checks(
                 count += len(component["predictions"])
         return {"sources": len(payload["sources"]), "component_forecasts": count, "deployment_ready": False, "risk_eligible": False}
 
-    def report(kind, endpoint, marker):
+    def monitoring_report():
+        kind, endpoint = "监测", "/api/export/monitoring"
         if post_json is None:
             raise WaitingForData("未开启导出核查；使用 --exports 会生成独立测试报告")
-        if kind == "监测" and not get("/api/monitoring/catalog").get("series"):
+        if not get("/api/monitoring/catalog").get("series"):
             raise WaitingForData("监测未导入，不能核查离线监测报告")
-        if kind != "监测" and not get("/api/graph").get("nodes"):
-            raise WaitingForData("图谱未生成，不能核查离线报告")
         result = post_json(endpoint, {"file_name": "流程核查_" + kind + "_" + uuid4().hex[:12]})
         raw = get_bytes(result["download_url"])
         require(len(raw) == result["bytes"], "导出文件大小与接口不一致")
         html = raw.decode("utf-8")
-        if marker == "monitoring":
-            require("window.MONITORING_OFFLINE=" in html, "监测报告缺少离线数据")
-            require("src=\"./monitoring.js\"" not in html, "监测报告仍依赖外部脚本")
-        else:
-            match = re.search(fr'<script id="{marker}" type="application/json">([\s\S]*?)</script>', html)
-            require(match is not None, "报告缺少嵌入数据")
-            embedded = json.loads(match.group(1))
-            require({n["id"] for n in embedded["graph"]["nodes"]} == {n["id"] for n in get("/api/graph")["nodes"]}, "离线图谱与在线版本不一致")
+        require("window.MONITORING_OFFLINE=" in html, "监测报告缺少离线数据")
+        require("src=\"./monitoring.js\"" not in html, "监测报告仍依赖外部脚本")
         info = {"kind": kind, "file_name": result["file_name"], "download_url": result["download_url"], "bytes": len(raw), "sha256": sha256(raw).hexdigest()}
         exports.append(info)
         return info
 
-    check("documents", "PDF目录到活动图谱版本", documents)
-    check("graph", "图谱、档案和完整性报告一致性", graph_and_completeness)
+    check("documents", "PDF目录与解析版本", documents)
     check("rules", "规则资料目录", rules)
-    check("assets", "页面证据目录与图谱", assets)
+    check("assets", "页面证据目录", assets)
     check("monitoring", "会昌回放、原值查询与八表来源", monitoring)
     check("history", "历史巡查检索与近期接口隔离", history)
     check("baseline", "原值实验来源、时间窗口和公平计分", baseline)
-    for kind, endpoint, marker in [("图谱", "/api/export/standalone", "slopekg-data"),
-                                   ("监测", "/api/export/monitoring", "monitoring")]:
-        check("export_" + marker, kind + "离线报告", lambda k=kind, e=endpoint, m=marker: report(k, e, m))
+    check("export_monitoring", "监测离线报告", monitoring_report)
 
     def unchanged():
-        paths = [p for p in ("/api/documents", "/api/graph", "/api/rules/library", "/api/monitoring/catalog", "/api/inspections/history/catalog", "/api/monitoring/baseline") if p in cache]
+        paths = [p for p in ("/api/documents", "/api/rules/library", "/api/monitoring/catalog", "/api/inspections/history/catalog", "/api/monitoring/baseline") if p in cache]
         require(paths, "没有取得可核对版本的输入")
         require(all(fingerprint(get_json(p)) == fingerprint(cache[p]) for p in paths), "检查期间数据版本发生变化，请待更新完成后重跑")
         return {"input_sha256": {p: fingerprint(cache[p]) for p in paths}}

@@ -13,7 +13,7 @@ from .trace import trace_snapshot
 from .pipeline import AgentPipeline, sha, selection_matches
 from .settings import AgentSettings, VERSION
 from ..core.pipeline_lock import pipeline_run_guard
-from ..recognition.recognition import visual_job_options
+from ..recognition.recognition import model_job_options
 from ..core.storage import read_json
 
 
@@ -69,7 +69,7 @@ def resume_inputs(paths, run):
 
 
 def agent_job_options(paths, body):
-    if any(k in body for k in ('visual_settings','knowledge_settings','document_settings','review_profile')):
+    if any(k in body for k in ('document_settings','review_profile')):
         raise ValueError('自主 Agent 使用独立设置，不接受其他路线或复核模型设置')
     resume = body.get('resume_run')
     if 'resume_run' in body:
@@ -81,8 +81,8 @@ def agent_job_options(paths, body):
     from ..models.settings import bindings, resolve
     chosen = body.get('model_profile') or bindings(paths.root)['agent']
     resolve(paths.root, 'agent', chosen)
-    options = visual_job_options(paths, {**body,'model_profile':chosen,'visual_settings':{}})
-    options.pop('visual_settings'); options.pop('review_profile')
+    options = model_job_options(paths, {**body,'model_profile':chosen})
+    options.pop('review_profile')
     limits = body.get('agent_settings', {})
     if not isinstance(limits,dict) or set(limits)-{'max_calls','timeout_seconds','record_model_inputs','task_instruction','archive_sheets'}:
         raise ValueError('无效自主识别设置')
@@ -169,8 +169,14 @@ def agent_runs(paths):
         except CleanupPending:pass
     rows=[]
     for run in sorted(found.values(),key=lambda r:r.get('started_at',''),reverse=True):
+        summary = _summary(run)
+        # One audit row per recognized worksite, available before library intake.
+        if run.get('processing_status') == 'completed' and isinstance(run.get('site_review'), list):
+            summary['recognized_slopes'] = len(run['site_review'])
+        elif run.get('processing_status') == 'completed' and run.get('local_archive_only'):
+            summary['recognized_slopes'] = 0
         rows.append({k:run.get(k) for k in ('run_id','started_at','finished_at','processing_status','elapsed_seconds','resumed_from')} |
-            {'summary':_summary(run),'title':'、'.join(d.get('name',d.get('id','')) for d in run.get('documents',[])) or '准备资料中', 'library_counts':saved.get(run['run_id'])})
+            {'summary':summary,'title':'、'.join(d.get('name',d.get('id','')) for d in run.get('documents',[])) or '准备资料中', 'library_counts':saved.get(run['run_id'])})
     return {'runs':rows,'latest_id':latest.get('run_id')}
 
 
@@ -336,7 +342,7 @@ def recognition_store(paths, run_id):
             if f['kind'] != 'native_text_auxiliary_not_ground_truth': continue
             p = _safe_location(root/'workspace'/f['path'], paths.root)
             if not p.is_relative_to((root/'workspace/inputs').resolve()): raise ValueError('辅助文字路径越界')
-            if sha(p) != f['sha256']: raise ValueError('第五路输入文字发生变化')
+            if sha(p) != f['sha256']: raise ValueError('智能识别输入文字发生变化')
             doc['units'].append({'id': f['path'], 'page': f['physical_page'], 'text': p.read_text(encoding='utf-8-sig')})
         doc['pages'] = [{'page': p} for p in doc['selection']['selected_pages']]
     return run, root

@@ -17,7 +17,8 @@ from scripts import run_pipeline
 
 class IndependentRepairTests(unittest.TestCase):
     def test_upload_preserves_selected_options_and_rejects_bad_options_before_saving(self):
-        for options,valid in [(None,True), ('{"ocr_pages":0,"ocr_device":"cpu","ocr_workers":2,"ocr_batch_size":3,"force_ocr":true}',True), ('"bad"',False), ('{"ocr_device":"invalid"}',False), ('{"ocr_pages":null}',False)]:
+        for options,valid in [(None,True), ('{"ocr_pages":0,"ocr_device":"cpu","ocr_workers":2,"ocr_batch_size":3,"force_ocr":true}',True), ('"bad"',False), ('{"ocr_device":"invalid"}',False), ('{"ocr_pages":null}',False),
+                              *[(json.dumps({'recognizer':route}),False) for route in ('visual','multimodal','knowledge')]]:
             with self.subTest(options=options), tempfile.TemporaryDirectory() as directory:
                 paths=workspace_paths(Path(directory))
                 field='' if options is None else f'--boundary\r\nContent-Disposition: form-data; name="options"\r\n\r\n{options}\r\n'

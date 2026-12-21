@@ -32,10 +32,8 @@ class DemoPaths:
     root: Path = ROOT
     raw_dir: Path = RAW_DIR
     output_dir: Path = OUTPUT_DIR
-    # PDF 解析侧车、图谱与前端发布数据：可由输入重建，但重建前仍要核查引用及活动任务。
+    # PDF 解析侧车与基读数据：可由输入重建，但重建前仍要核查引用及活动任务。
     parsed_dir: Path = OUTPUT_DIR / "parsed"
-    graph_dir: Path = OUTPUT_DIR / "graph"
-    web_data_dir: Path = OUTPUT_DIR / "web" / "data"
     assets_dir: Path = OUTPUT_DIR / "assets"
     # 候选抽取结果与规则库，不是可无条件丢弃的通用缓存。
     extracted_dir: Path = OUTPUT_DIR / "extracted"
@@ -46,13 +44,6 @@ class DemoPaths:
     web_dir: Path = WEB_DIR
     attribute_dictionary_file: Path = ATTRIBUTE_DICTIONARY_FILE
 
-    @property
-    def graph_json(self) -> Path:
-        return self.web_data_dir / "demo_graph.json"
-
-    @property
-    def basic_graph_json(self) -> Path:
-        return self.web_data_dir / "basic_graph.json"
 
     @property
     def state_json(self) -> Path:
@@ -66,9 +57,6 @@ class DemoPaths:
     def schema_json(self) -> Path:
         return self.output_dir / "schema.json"
 
-    @property
-    def completeness_json(self) -> Path:
-        return self.output_dir / "completeness.json"
 
     @property
     def interfaces_json(self) -> Path:

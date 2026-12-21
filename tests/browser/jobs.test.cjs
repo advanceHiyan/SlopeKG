@@ -15,7 +15,7 @@ async function jobPage(t, kind, failure, initialStatus = 'running') {
   t.after(async () => { await page.close(); assert.deepEqual(errors, []); });
   const state = { polls: 0, status: initialStatus };
   const prefix = kind === 'rules' ? '/api/rules/jobs' : '/api/pipeline/jobs';
-  const job = () => ({ id: 'sample', status: state.status, progress: state.status === 'completed' ? 100 : 10, message: 'sample', options: kind === 'visual' ? {recognizer:'visual'} : {}, result: {}, ...state.extra });
+  const job = () => ({ id: 'sample', status: state.status, progress: state.status === 'completed' ? 100 : 10, message: 'sample', options: {}, result: {}, ...state.extra });
   await page.route('**/*', async route => {
     const pathname = new URL(route.request().url()).pathname;
     if (pathname === prefix + '/latest') return route.fulfill({ json: job() });
@@ -35,7 +35,7 @@ async function jobPage(t, kind, failure, initialStatus = 'running') {
     }
     return route.fulfill({ status: 404, body: 'Not found' });
   });
-  await page.goto(`http://slopekg.test/web/${kind === 'rules' ? 'rule-sources' : kind === 'visual' ? 'visual-recognition' : 'basic-recognition'}.html`);
+  await page.goto(`http://slopekg.test/web/${kind === 'rules' ? 'rule-sources' : 'basic-recognition'}.html`);
   return { page, state };
 }
 
@@ -73,32 +73,6 @@ test('PDF upload sends the selected settings including zero OCR pages', async t 
   await page.locator('#uploadOnlyBtn').click();
   await page.waitForFunction(() => document.querySelector('#jobStatus').textContent === '已完成');
   assert.deepEqual([selected.ocr_pages, selected.ocr_device, selected.ocr_workers, selected.ocr_batch_size, selected.force_ocr], [0, 'cpu', 2, 3, true]);
-});
-
-test('partial visual processing shows saved results and stops polling', async t => {
-  const { page, state } = await jobPage(t, 'visual', 0);
-  state.nextStatus = 'partial';
-  state.extra = { stage: 'visual_partial', message: '部分区域未完成', options: { recognizer: 'multimodal' }, result: { summary: { facts: 5, verified_model: 2, pending: 3 } } };
-  await page.waitForFunction(() => document.querySelector('#jobStatus').textContent === '部分完成');
-  assert.match(await page.locator('#jobDetails').textContent(), /待核对 3 条/);
-  const polls = state.polls;
-  await page.waitForTimeout(1100);
-  assert.equal(state.polls, polls);
-});
-
-test('PDF evidence links carry only valid physical page numbers', async t => {
-  const page = await browser.newPage();
-  t.after(() => page.close());
-  const source = await readFile(path.join(__dirname, '../../web/app.js'), 'utf8');
-  await page.addScriptTag({ content: source.slice(0, source.lastIndexOf('main().catch')) });
-  const links = await page.evaluate(() => [49, '50', -1, 1.5, null].map(page => {
-    const box = document.createElement('div');
-    box.innerHTML = evidenceItem({ source_file: '边坡 设计.pdf', page, kind: 'source', text: '原文' });
-    return box.querySelector('a').getAttribute('href');
-  }));
-  assert.match(links[0], /#page=49$/); assert.match(links[1], /#page=50$/);
-  for (const href of links.slice(2)) assert.doesNotMatch(href, /#page=/);
-  assert.ok(links[0].includes(encodeURIComponent('边坡 设计.pdf')));
 });
 
 test('archived rule sources show saved pages without offering extraction', async t => {

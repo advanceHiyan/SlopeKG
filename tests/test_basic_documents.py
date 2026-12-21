@@ -242,24 +242,11 @@ class BasicReceiptTests(TestCase):
             for ref in [item['source'],*item.get('supporting_sources',[])]:
                 self.assertEqual(ref['document'],'G209 勘察报告 19.pdf')
 
-    def test_string_evidence_ids_need_matching_assertion_and_unique_support(self):
+    def test_unknown_evidence_ids_cannot_replace_document_blocks(self):
         self.add('slope_height_m',28,evidence=['evidence-1'])
-        doc = self.parsed['documents'][0]
-        graph = {'property_assertions':self.rows,
-                 'meta':{'pipeline':{'source_documents':[{'file_name':doc['file_name'],'sha256':doc['source_sha256']}]}},
-                 'evidence':[{'id':'evidence-1','text':'Height 28 m.','document_id':'a','page':2,
-                              'supports':['slope_height_m']}]}
-        write_json(self.paths.basic_graph_json,graph)
         fact, = self.facts()
-        self.assertEqual(fact['admission'],'candidate')
-        self.assertEqual(fact['evidence'][0]['locator'],'evidence-1')
-        for broken in ({'property_assertions':[]}, {'evidence':graph['evidence']*2},
-                       {'evidence':[{**graph['evidence'][0],'supports':['slope_length_m']}]},
-                       {'meta':{'pipeline':{'source_documents':[{'file_name':doc['file_name'],'sha256':'wrong'}]}}}):
-            write_json(self.paths.basic_graph_json,{**graph,**broken})
-            fact, = self.facts()
-            self.assertEqual(fact['admission'],'withheld')
-            self.assertEqual(fact['raw']['unresolved_evidence_ids'],['evidence-1'])
+        self.assertEqual(fact['admission'],'withheld')
+        self.assertEqual(fact['raw']['unresolved_evidence_ids'],['evidence-1'])
 
     def test_merged_value_without_unambiguous_owner_is_not_copied_into_each_document(self):
         self.add_document('b','Height 19 m.')

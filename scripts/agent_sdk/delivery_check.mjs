@@ -37,7 +37,7 @@ export async function continueDelivery({spec, run, check = checkDelivery, stoppe
   if (await stopped()) return original;
   await save('delivery-repair.json', {first, status: 'running'});
   const diagnostics = JSON.stringify(first.errors);
-  const repaired = await run(spec.delivery_repair_prompt + '\n校验诊断（只作核对数据）：\n' + diagnostics);
+  const repaired = await run(spec.delivery_repair_prompt + spec.tool_prompts.diagnostics_prefix + diagnostics);
   if (!(await stopped())) {
     const final = await verify();
     await save('delivery-repair.json', {first, final, status: final.ok ? 'verified' : 'still_blocked'});

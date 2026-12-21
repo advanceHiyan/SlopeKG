@@ -159,7 +159,8 @@
     const changes=count('new'), conflicts=count('conflict'), same=count('same'), kept=count('kept'), attached=count('attached');
     const location=[group.route_code,group.location,group.side,group.scope].filter(s=>s && !name(group).includes(s)).join(' · ');
     const destination=group.problem?'归属待确认':group.slope_id?'补充已有档案':'新建档案';
-    const summary=[changes&&`新增 ${changes}`,conflicts&&`有差异 ${conflicts}`,same&&`相同 ${same}`,kept&&`未提及 ${kept}`,attached&&`已采用 ${attached}`,gaps.length&&`未填成 ${gaps.length}`].filter(Boolean).join(' · ');
+    const summary=[attached&&`已采用 ${attached}`,attached && group.available && changes+same && `尚可补充 ${changes+same} 项`,
+      changes&&`新增 ${changes}`,conflicts&&`有差异 ${conflicts}`,same&&`相同 ${same}`,kept&&`未提及 ${kept}`,gaps.length&&`未填成 ${gaps.length}`].filter(Boolean).join(' · ');
     const reference=group.identity_source?.length ?
       evidence('归属依据',group.identity_source,name(group)+' · 位置') :
       group.sample_source?.length ? evidence('资料原页',group.sample_source,name(group)+' · 资料原页') : '';
@@ -215,7 +216,10 @@
     });
     const message=[blocked && `${blocked} 处归属待确认`,unused && `未勾选 ${unused} 项`,
       held && `${held} 项差异不采用`,gaps && `${gaps} 项未填成`].filter(Boolean).join(' · ');
-    return {skipped,message};
+    return {skipped,message,count:unused+held};
+  }
+  function selectionSummary(adopted) {
+    return `<p><strong>本次采用 ${adopted} 项、跳过 ${exclusions().count} 项</strong></p>`;
   }
   function omissionsHTML() {
     const {skipped,message}=exclusions();
@@ -359,8 +363,10 @@
     return changes+(other.length>6?`<details><summary>查看新增及补依据的 ${other.length} 项</summary>${list}</details>`:list);
   }
   function ask() {
-    if (busy || stale || !plan().length) return;
-    $('summary').innerHTML=plan().map(({group,accepted,added,supported,replacements})=>
+    const active=plan();
+    if (busy || stale || !active.length) return;
+    $('summary').innerHTML=selectionSummary(active.reduce((n,p)=>n+p.accepted.length,0))+
+      active.map(({group,accepted,added,supported,replacements})=>
       `<article><strong>${esc(name(group))}</strong>
       <p>${group.slope_id?'补充 '+esc(group.slope_name || '已有档案'):'新建档案'} · 新增 ${added} 项 · 补依据 ${supported} 项 · 替换 ${replacements.length} 项</p>
       ${confirmationRows(accepted,replacements)}</article>`).join('')+
@@ -376,9 +382,10 @@
     $('notices').hidden=true;
     $('jumpBox').hidden=true;
     $('receipt').hidden=false;
-    $('receipt').innerHTML=`<h2>${esc(result.message || '已保存到档案。')}</h2>`+
+    const adopted=result.slopes.reduce((n,s)=>n+Number(s.added)+Number(s.supported)+Number(s.replaced),0);
+    $('receipt').innerHTML=`<h2>${esc(result.message || '已保存到档案。')}</h2>`+selectionSummary(adopted)+
       result.slopes.map(s=>`<article class="card"><h3>${esc(s.name)}</h3>
-        <p>本次采用 ${Number(s.added)+Number(s.supported)+Number(s.replaced)} 项 · 新增 ${esc(s.added)} 项 · 补依据 ${esc(s.supported)} 项 · 替换 ${esc(s.replaced)} 项</p>
+        <p>新增 ${esc(s.added)} 项 · 补依据 ${esc(s.supported)} 项 · 替换 ${esc(s.replaced)} 项</p>
         ${s.kept?`<p>原有 ${esc(s.kept)} 项值未变${s.supported?'（含只补依据的项）':''}。</p>`:''}
         <div class="result-actions">
           <a class="button" href="${esc(dossierURL(s.id))}">查看或修改档案</a>
@@ -428,6 +435,15 @@
   }
   function start() {
     backLink();
+    const archived=window.SlopeKGNav?.archivedResult?.(input.route,input.run_id,input.document_id);
+    if (archived) {
+      status('该识别方法已停用，原有档案依据仍可查阅。');
+      const a=document.createElement('a');
+      a.href=window.SlopeKGNav.withReturn(archived);
+      a.textContent='查看历史记录 →';
+      $('documents').append(a);
+      return;
+    }
     if (!input.snapshot_id && !input.run_id) {
       status('没有指定待核对的识别资料，请从识别结果或资料库打开。',true);
       return;

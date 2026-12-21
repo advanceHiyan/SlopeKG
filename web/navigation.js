@@ -28,16 +28,16 @@
     ['rules.html', '规则库'],
   ];
   const moreLinks = [
-    ['overview.html', '项目总览与导出'],
+    ['overview.html', '项目总览'],
+    ['knowledge-graph.html', '知识图谱'],
     ['data-status.html', '数据与接口'],
     ['recognition-debug.html', '识别调试'],
   ];
   // A document title may contain a project or uploaded file name.
   const pageLabels = new Map([...links, ...moreLinks,
     ['slope-review.html', '核对入库'], ['overview.html', '项目总览'], ['settings.html', '设置'],
-    ['basic-recognition.html', '基读'], ['knowledge-recognition.html', '知联'],
-    ['document-recognition.html', '整读'], ['visual-recognition.html', '视读'],
-    ['graph.html', '关系图谱'], ['slopes.html', '边坡档案'],
+    ['basic-recognition.html', '基读'], ['document-recognition.html', '整读'],
+    ['slopes.html', '边坡档案'],
     ['assets.html', '资料资产'], ['formulas.html', '公式'], ['rule-sources.html', '规则来源'],
     ['inspection-history.html', '巡检记录'], ['monitoring.html', '监测'], ['monitoring-baseline.html', '监测基线'],
   ]);
@@ -59,14 +59,22 @@
   const returnTo = localPage(params.get('return_to') || '');
   const methods = [
     ['basic', 'basic-recognition.html', '基读 Basic'],
-    ['knowledge', 'knowledge-recognition.html', '知联 Knowledge（暂时归档）'],
-    ['visual', 'visual-recognition.html', '视读 Visual（暂时归档）'],
     ['document', 'document-recognition.html', '整读 Document'],
     ['agent', 'pdf-ingestion.html', '智能识别'],
   ];
   const methodLabels = Object.fromEntries(methods.map(([id, , label]) => [id, label]));
   const currentMethod = methods.find(([, file]) => file === page)?.[0];
-  window.SlopeKGNav = { localPage, withReturn, returnTo, methodLabels, currentMethod };
+  // Stored route IDs can still name a source or deletion target, never a new task.
+  const archivedMethods = {knowledge:'知联', visual:'视读'};
+  function archivedResult(route, run, documentId) {
+    if (!run || !route || Object.hasOwn(methodLabels, route)) return '';
+    if (!Object.hasOwn(archivedMethods, route) || run==='live' || run.startsWith('open-'))
+      return './recognition-debug.html?route=&tab=history';
+    const query = new URLSearchParams({route,run,stage:'facts'});
+    if (documentId) query.set('document',documentId);
+    return './recognition-debug.html?' + query;
+  }
+  window.SlopeKGNav = { localPage, withReturn, returnTo, methodLabels, currentMethod, archivedMethods, archivedResult };
   const oldBack = document.getElementById('recognitionBack');
   let header = document.querySelector('.site-header');
   if (!header) { header = document.createElement('header'); header.className = 'site-header'; document.body.prepend(header); }
@@ -126,12 +134,6 @@
         a.setAttribute('aria-current', 'page');
       }
       methodNav.append(a);
-    }
-    if (['knowledge', 'visual'].includes(currentMethod)) {
-      const notice = document.createElement('p');
-      notice.className = 'notice';
-      notice.textContent = '此方法已归档，历史记录仍可查看。新资料建议使用智能识别。';
-      methodNav.after(notice);
     }
   }
   function closeOutside(event) {

@@ -108,6 +108,65 @@ class ModelSettingsTests(unittest.TestCase):
             coverage['pages'][0]['image_viewed']=True;atomic(root/'outputs/coverage.json',coverage)
             self.assertTrue(validate_outputs(root,manifest,[event])['errors'])
 
+    def test_prompt_directory_points_to_comments_and_matches_the_review_guide(self):
+        import re
+        import subprocess
+        import sys
+        import tokenize
+        from slopekg.models import prompts
+
+        source = Path(prompts.__file__).resolve()
+        guide = prompts.__doc__.split('章节速查', 1)[1].split('从哪里调用', 1)[0]
+        sections = re.findall(r'\b\d{2}[A-Z]?\b', guide)
+        self.assertTrue(sections)
+        self.assertEqual(len(sections), len(set(sections)))
+        with source.open('rb') as stream:
+            comments = {t.start[0]: t.string for t in tokenize.tokenize(stream.readline)
+                        if t.type == tokenize.COMMENT}
+        index = subprocess.check_output([sys.executable, '-I', '-B', '-X', 'utf8', str(source)],
+                                        encoding='utf8').splitlines()
+        self.assertEqual([row.split()[0] for row in index], sections)
+        for row in index:
+            label, line = row.rsplit(f'{source}:', 1)
+            self.assertIn('§' + label.strip(), comments[int(line)])
+
+    def test_edited_prompt_reaches_both_sdk_modes_and_keeps_user_input_literal(self):
+        import fitz
+        from slopekg.models.prompts import Agent, AGENT_TOOLS
+        from slopekg.DSHscan.settings import AgentSettings
+        from slopekg.DSHscan.form_audit import DELIVERY_SHAPE
+
+        with TemporaryDirectory() as td:
+            root = Path(td)
+            fixture(root)
+            pdf = root/'fixture.pdf'
+            with fitz.open() as doc:
+                doc.new_page().insert_text((30, 30), 'OFFLINE')
+                doc.save(pdf)
+            # Intercept at launch. Neither an installed SDK nor credentials are required.
+            atomic(root/'.private/agent-runtime/runtime.json', {'node': str(pdf), 'modules': str(root)})
+            settings = AgentSettings(task_instruction='  追加 {fact_format} {quote_source}  ')
+            for mode, system in [('vision', 'IMAGE_SYSTEM'), ('text', 'TEXT_SYSTEM')]:
+                with self.subTest(mode=mode), patch.object(Agent, system, '测试身份'), \
+                        patch.object(Agent, 'FORM_TASK', '测试填表 {quote_source}'), \
+                        patch.dict(AGENT_TOOLS, {'read_text':'测试工具'}), \
+                        patch('slopekg.DSHscan.pipeline.AgentGateway') as host, \
+                        patch('slopekg.DSHscan.pipeline.subprocess.Popen', side_effect=OSError('intercept')):
+                    gateway = host.return_value.__enter__.return_value
+                    gateway.url, gateway.secret = 'http://127.0.0.1:1', 'fixture'
+                    task = AgentPipeline(workspace_paths(root), root/f'config/models/{mode}.json', settings=settings)
+                    result = task.run([pdf], preflight_only=True)
+                    self.assertIn('intercept', result['errors'])
+                    control = Path(result['run_directory'])/'control'
+                    spec = json.loads((control/'launch.json').read_text(encoding='utf-8'))
+                    self.assertEqual(spec['system_prompt'], '测试身份')
+                    self.assertEqual(spec['tool_prompts']['read_text'], '测试工具')
+                    self.assertEqual(spec['delivery_repair_prompt'], Agent.DELIVERY_REPAIR)
+                    self.assertTrue(spec['task_prompt'].endswith(settings.task_instruction.strip()))
+                    self.assertIn('测试填表 ' + (' OCR 转写' if mode=='text' else '原文'), spec['task_prompt'])
+                    self.assertIn('、'.join(DELIVERY_SHAPE['facts']), spec['task_prompt'])
+                    self.assertTrue((control/'source/src/slopekg/models/prompts.py').is_file())
+
     def test_text_prepare_freezes_ocr_contract_without_model_calls(self):
         import fitz
         with TemporaryDirectory() as td:

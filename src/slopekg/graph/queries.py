@@ -6,7 +6,6 @@ from datetime import datetime
 from typing import Any
 from ..config import PATHS, DemoPaths
 from ..library.manual import merged_rule_library
-from .schema import build_completeness
 from ..core.storage import ensure_dir, read_json, read_jsonl
 from ..basic_scan.parsers import file_sha256
 
@@ -95,15 +94,6 @@ def empty_rule_library() -> dict[str, Any]:
     }
 
 
-def current_graph(paths: DemoPaths = PATHS) -> dict[str, Any]:
-    """Return the independent generated graph without consulting the dossier store."""
-    return read_json(paths.graph_json, {"nodes": [], "edges": [], "evidence": []})
-
-
 def current_rule_library(paths: DemoPaths = PATHS) -> dict[str, Any]:
     base = read_json(paths.rules_json, empty_rule_library())
     return merged_rule_library(base, paths=paths)
-
-
-def current_completeness(paths: DemoPaths = PATHS) -> dict[str, Any]:
-    return build_completeness(current_graph(paths))

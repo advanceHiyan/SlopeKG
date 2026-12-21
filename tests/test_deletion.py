@@ -10,7 +10,7 @@ from slopekg.library import deletion as delete, slope_library as lib
 from slopekg.core.storage import write_json, read_json
 from slopekg.core.task_state import execution, reconcile_run
 from slopekg.jobs import PipelineJobManager
-from tests.support import workspace_paths, sample_graph
+from tests.support import workspace_paths
 from tests.test_agent_library_intake import agent_fixture
 
 
@@ -57,6 +57,18 @@ class DeletionTests(unittest.TestCase):
         self.assertFalse((self.paths.output_dir/'jobs/recognition/job.json').exists())
         self.assertFalse(delete.catalog(self.paths)['items'])
         self.assertFalse(list((self.paths.output_dir/'maintenance/pending').glob('*')))
+
+    def test_retired_job_only_follows_its_own_run_and_keeps_the_shared_pdf(self):
+        jobs=self.paths.output_dir/'jobs/recognition'
+        for route in ('document','visual'):
+            self.run_data('same',route=route)
+            write_json(jobs/(route+'.json'),{'id':route,'run_id':'same','status':'completed',
+                       'options':{'recognizer':'multimodal' if route=='visual' else route}})
+        self.remove(delete.ref('task','same','visual'))
+        self.assertFalse((jobs/'visual.json').exists())
+        self.assertTrue((jobs/'document.json').is_file())
+        self.assertTrue(self.pdf.exists())
+        self.assertEqual([r['target'] for r in delete._task_rows(self.paths)], [delete.ref('task','same','document')])
 
     def test_stored_task_blocks_then_source_slope_task_delete_without_orphans(self):
         run=self.run_data();receipt=lib.ingest(self.paths,run)
@@ -138,11 +150,9 @@ class DeletionTests(unittest.TestCase):
         self.assertTrue(Path(run['run_directory']).exists())
 
     def test_graph_only_slope_is_never_a_deletion_target(self):
-        write_json(self.paths.graph_json,sample_graph())
         self.assertFalse(lib.catalog(self.paths)['slopes'])
         with self.assertRaises(KeyError):
             delete.preview(self.paths, delete.ref('slope','s1'))
-        self.assertEqual(read_json(self.paths.graph_json), sample_graph())
 
     def test_pending_plan_for_another_database_stops_before_files_are_removed(self):
         run = self.run_data()
@@ -210,7 +220,6 @@ class DeletionTests(unittest.TestCase):
         from slopekg.jobs import PdfDirectoryWatcher
         from unittest.mock import Mock
         write_json(self.paths.basic_state_json,{'built_at':'basic-test','recognizer':'basic'})
-        write_json(self.paths.graph_json,{'nodes':[],'edges':[]})
         self.remove(delete.ref('task','basic-test','basic'))
         manager=Mock();watcher=PdfDirectoryWatcher(manager,paths=self.paths)
         for _ in range(4):self.assertFalse(watcher.check_once())
@@ -228,7 +237,6 @@ class DeletionTests(unittest.TestCase):
         self.remove(delete.ref('slope','s1'))
 
     def batch_fixture(self):
-        write_json(self.paths.graph_json,sample_graph())
         with lib.database(self.paths) as db:
             db.execute("INSERT INTO slopes(id,name,created_at) VALUES('s1','第一处','today')")
             db.execute("INSERT INTO slopes(id,name,created_at) VALUES('s2','第二处','today')")
@@ -245,15 +253,12 @@ class DeletionTests(unittest.TestCase):
         self.assertEqual(delete.execute(self.paths,{'target':target,'revision':plan['revision']})['status'],'complete')
         self.assertEqual(delete.blocked_ids(self.paths,'slope'),{'s1','s2'})
         self.assertEqual(lib.catalog(self.paths)['slopes'],[])
-        self.assertEqual(read_json(self.paths.graph_json), sample_graph())
         self.assertEqual(set(read_json(self.paths.manual_dir/'slope_overrides.json')['records']), {'s1','s2','keep'})
         self.assertTrue(self.pdf.exists())
 
     def test_batch_retry_cannot_target_independent_materialized_data(self):
         target=self.batch_fixture();self.remove(target)
-        write_json(self.paths.graph_json,sample_graph())
         with self.assertRaises(KeyError):delete.preview(self.paths,target)
-        self.assertEqual(read_json(self.paths.graph_json), sample_graph())
         self.assertEqual(lib.catalog(self.paths)['slopes'],[])
 
     def test_batch_blocks_all_when_one_slope_has_patrol_reference(self):
