@@ -4,7 +4,7 @@ import unittest
 
 from slopekg.library import deletion, slope_attributes as attrs, slope_library as lib
 from tests import test_slope_map as maps, test_subject_dossiers as fixture
-from tests.test_slope_form import SITE, NEXT, fact
+from tests.test_slope_form import SITE, NEXT, fact, assign
 
 
 class SupplementalFlows(unittest.TestCase):
@@ -32,7 +32,7 @@ class SupplementalFlows(unittest.TestCase):
         exact=self.field(sid,'slope_height_m',2800,unit='cm')
         self.assertEqual(exact['normalized_value'],dict(value='28.00',unit='m'))
 
-    def test_b_project_and_drill_coordinates_cannot_make_an_endpoint(self):
+    def test_b_manual_endpoint_requires_all_three_typed_fields_and_never_parses_notes(self):
         for basis in ['项目中心坐标', '钻孔 ZK1', '导线控制点 A', '边坡起点',
                       '钻孔 ZK1 WGS84 109, 31；边坡起点', '边坡起点 WGS84 110.1, 31.1；钻孔 ZK1']:
             with self.subTest(origin=basis):
@@ -41,7 +41,7 @@ class SupplementalFlows(unittest.TestCase):
                     self.record(sid,'start_coordinate.'+field,value,
                                 source={'kind':'manual','basis':basis+' WGS84 110.1, 31.2'})
                     result=next(r for r in self.get() if r['id']==sid)
-                    if basis.endswith('边坡起点') and field=='crs':
+                    if field=='crs':
                         self.assertEqual(result['points'],[{'kind':'start','lng':110.1,'lat':31.2,'crs':'WGS84'}])
                     else:
                         self.assertFalse(result['points'])
@@ -94,7 +94,7 @@ class SupplementalFlows(unittest.TestCase):
         self.field(sid,'deformation_signs','墙段沉降长度30 m',fact_scope={'subject':{'part_raw':'挡墙'}},
                    subject_id=wall['subject_id'])
         with self.assertRaises(attrs.AttributeConflict):
-            self.field(sid,'facility_damages.exists',False,fact_scope={'subject':{'part_raw':'整坡'}})
+            self.field(sid,'facility_damages.exists',False,fact_scope={'scope_kind':'whole','subject':{'part_raw':'整坡'}})
         rows={r['field_code']:r for r in attrs.view(self.paths,sid)['adopted_records']}
         self.assertEqual(rows['facility_damages.items.severity']['subject_id'],wall['subject_id'])
         self.assertEqual(rows['facility_dimensions']['normalized_value'],{'range':['3','5'],'unit':'m'})
@@ -109,7 +109,8 @@ class SupplementalFlows(unittest.TestCase):
         first,second=(r['id'] for r in ids)
         plan=deletion.preview(self.paths,deletion.ref('slope',first))
         self.assertTrue(plan['allowed'],plan.get('blockers'))
-        self.commit(self.show(self.make('supporting',sites)))
+        support=self.show(self.make('supporting',sites))
+        self.commit(assign(self,assign(self,support,first),second,1))
         manual=self.field(first,'remarks','保留的人工备注')
         with self.assertRaisesRegex(ValueError,'变化'):
             deletion.execute(self.paths,{'target':deletion.ref('slope',first),'revision':plan['revision']})

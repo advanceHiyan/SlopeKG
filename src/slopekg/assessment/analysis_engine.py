@@ -35,53 +35,52 @@ class Cancelled(Exception):
 
 
 def parse_report(body, catalog):
-    """Accept explanatory free text too. Unknown sections are preserved for review."""
-    # Keep section labels on Word sources clickable, including citations such as [N2 §5.1].
-    body = re.sub(r'\[(N\d+)(?=\s+(?:§|表|第))([^\]\n]*)\]',r'[\1:1]\2',body)
-    rules = {r['method']:r['title'] for r in catalog}
-    headings = list(re.finditer(r'(?m)^##(?!#)\s*([^\n]+)', body))
+    """Only a declared section code assigns a method. Keep all other headings and prose."""
+    rules = {r['method']: r['title'] for r in catalog}
+    headings = list(re.finditer(r'(?m)^##(?!#)[ \t]*([^\n]*)', body))
     summary = body[:headings[0].start()].strip() if headings else body.strip()
     findings = []
-    for i,m in enumerate(headings):
+    for i, heading in enumerate(headings):
         end = headings[i+1].start() if i+1 < len(headings) else len(body)
-        title = m[1].strip(' #*')
-        codes = re.match(r'[\[【]([^\]】]+)[\]】]\s*(.*)', title)
+        title = heading[1].strip(' #*')
+        method = 'other'
+        codes = re.match(r'(?:\[([^\]]+)\]|【([^】]+)】)\s*(.*)', title)
         if codes:
-            keys = [k for k in re.split(r'[,，/、+\s]+',codes[1]) if k in rules]
-            if keys:
-                title = codes[2].strip(' ：:·—-*') or '、'.join(rules[k] for k in keys)
-        else:
-            keys = [k for k in rules if re.search(r'(?<![a-z0-9_])'+re.escape(k)+r'(?![a-z0-9_])',title)]
-        method = (keys[0] if len(keys)==1 else 'other') if keys else next(
-            (k for k,v in rules.items() if v in title), 'other')
-        text = body[m.end():end].strip()
-        if i==0 and not summary and method=='other' and re.search('摘要|概览|主要发现|核心判断|重要结论|结论先行|核心结论',title):
-            summary=text
-            continue
+            keys = re.split(r'[,，/、+\s]+', (codes[1] or codes[2]).strip())
+            if len(keys) == 1 and keys[0] in rules:
+                method = keys[0]
+                title = codes[3].strip(' ：:·—-*') or rules[method]
+        text = body[heading.end():end].strip()
         findings.append(dict(method=method, title=title, body=text, refs=references(text)))
-    return summary,findings
+    return summary, findings
 
 
 def require_body(summary, findings):
-    """Reject empty delivery, not a style of reasoning. A short free-text judgment counts."""
-    for text in [summary, *(f.get('body') for f in findings)]:
-        for line in (text or '').splitlines():
-            # A heading, citation or acknowledgment alone is not an analysis.
-            line = re.sub(r'\[(?:[DN]\d+(?::\d+(?:[-～]\d+)?)?|[FAUC]\d+)\]', '', line)
-            plain = re.sub(r'[\W_]+', '', line).lower()
-            if not plain or re.fullmatch(
-                r'(?:好的?|了解|明白|已?收到(?:资料|材料|请求|任务)?|已阅|ok|'
-                r'(?:专业分析|分析)(?:报告|结果|完成|已完成)?|摘要|结论先行|核心结论|结论|'
-                r'(?:共|本次)?(?:0|零)(?:个|条|项)?(?:有效)?(?:发现|结论|分项)|'
-                r'(?:有效)?(?:发现|结论|分项)(?:数量|数)?为?0(?:个|条|项)?|'
-                r'(?:暂?无|没有|未提供)(?:有效)?(?:发现|结论|正文|摘要)?|待补充|null|none|findings|summary)+', plain):
-                continue
-            return
-    raise ModelError('模型未交付有效的专业分析正文，未给出摘要或分项判断。请重新分析。')
+    """Validate non-empty content without classifying the model's words."""
+    if not any((text or '').strip() for text in [summary, *(f.get('body') for f in findings)]):
+        raise ModelError('模型未交付专业分析正文。')
 
 
-def references(text):
-    return list(dict.fromkeys(re.findall(r'\[((?:[DN]\d+:\d+|[FAUC]\d+))\]', text)))
+# A citation in prose must have its own brackets. A range cannot change series or document.
+_CITATION = re.compile(
+    r'\[(?P<prefix>[DN][1-9][0-9]*:|[DNFAUC])(?P<start>[1-9][0-9]*)'
+    r'(?:[-～–—](?P=prefix)?(?P<stop>[1-9][0-9]*))?\]')
+
+
+def references(text, pattern=_CITATION):
+    found = {}
+    for match in pattern.finditer(text):
+        if not match['stop']:
+            found[match[0][1:-1]] = None
+            continue
+        # Do not expand unbounded ranges in arbitrary report text.
+        if max(len(match['start']), len(match['stop'])) > 10:
+            continue
+        start, stop = int(match['start']), int(match['stop'])
+        if start <= stop < start + 10_000:
+            for number in range(start, stop + 1):
+                found[match['prefix'] + str(number)] = None
+    return list(found)
 
 
 def _page_overview(mat):
@@ -106,23 +105,28 @@ def _page_overview(mat):
                 yield Analysis.SCAN_INDEX.format(key=key, page=start+1), stream.getvalue()
 
 
-def _locator(ref):
-    # Preserve the accompanying table or figure name separately from the clickable page.
-    text = str(ref).strip('[] ')
-    match = re.match(r'([DN]\d+:\d+|[FAUC]\d+)(?:\s+|[，、(（]|$)',text)
-    return match[1] if match else text
+def _locators(ref):
+    """The structured refs array also accepts unbracketed IDs and page locators."""
+    text = str(ref).strip()
+    keys = references(text)
+    if keys:
+        return keys
+    page = re.fullmatch(r'([DN]\d+:\d+)(?:\s+|[，、(（]).+', text)
+    return [page[1]] if page else references('[' + text + ']') or [text]
 
 
 def _ref_ok(key, mat, ids):
     if key in mat.records or key in ids or key in mat.sources:
         return True
     doc,_,num=key.partition(':')
-    return doc in mat.sources and num.isdigit() and 1<=int(num)<=mat.sources[doc]['pages']
+    return doc in mat.sources and num.isdecimal() and len(num)<=10 and 1<=int(num)<=mat.sources[doc]['pages']
 
 
 class Investigation:
+    materials_type = Materials
+
     def __init__(self, paths, book, api, method='', progress=None):
-        self.mat=Materials(paths,book)
+        self.mat=self.materials_type(paths,book)
         self.api=api
         self.method=method
         self.progress=progress or (lambda **change: None)
@@ -204,7 +208,7 @@ class Investigation:
             if key not in tools():
                 raise ValueError(Analysis.UNKNOWN_METHOD)
             locators=args.get('refs') or []
-            refs=[_locator(v) for v in locators]
+            refs=[r for v in locators for r in _locators(v)]
             unknown=[r for r in refs if not _ref_ok(r,self.mat,self.refs)]
             result=compute(key,args['inputs'])
             if unknown or not refs:

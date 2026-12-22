@@ -146,18 +146,8 @@ def extract_claims(answer,blocks,groups,document_id):
 
 
 FORM_FIELDS = ('field_code','item_key','subject_type','owner_group_id','stage','scenario','mode',
-               'symbol','namespace','gap_reason','value_text')
-
-
-def _value_supported(row, evidence):
-    value = row['value']
-    if type(value) is bool:
-        word = row.get('value_text')
-        if word not in (('是','有') if value else ('否','无')):
-            return False
-        value = word
-    values = value if isinstance(value,list) else [value]
-    return all(any(literal_supported(str(v),e['quote']) for e in evidence) for v in values)
+               'symbol','namespace','gap_reason','value_text','scope_kind','condition_key','station_system',
+               'calculation_unit','parameter_kind','topic','method','measure_kind')
 
 
 def _extract_claims(answer,blocks,groups,document_id):
@@ -168,6 +158,9 @@ def _extract_claims(answer,blocks,groups,document_id):
         for key in FORM_FIELDS:
             if key in raw and not isinstance(raw[key], str):
                 raise ContractError('Invalid optional claim field: ' + key)
+        if 'measurement' in raw and (not isinstance(raw['measurement'],dict)
+                or not all(isinstance(v,str) for v in raw['measurement'].values())):
+            raise ContractError('Invalid measurement')
         if raw['role'] not in {'observed','computed','requirement','design','judgement','unknown','meta','method','citation'}:
             raise ContractError('Invalid statement role')
         value = raw.get('value')
@@ -187,7 +180,11 @@ def _extract_claims(answer,blocks,groups,document_id):
                              'source_ids':b['source_ids'],'source_type':b['source_type']})
         if not evidence:errors.append('missing_source_evidence')
         cited='\n'.join(e['quote'] for e in evidence)
-        if not _value_supported(raw,evidence):errors.append('value_not_literal_in_evidence')
+        for v in values:
+            if (type(v) in (int, float) or isinstance(v,str) and re.fullmatch(r'[+−-]?\d+(?:\.\d+)?',v)):
+                if not any(literal_supported(str(v),e['quote']) for e in evidence):
+                    errors.append('value_not_literal_in_evidence')
+                    break
         dimensionless = raw['unit']=='1' and raw.get('field_code') in ('stability.factor','stability.requirement')
         if raw['unit'] and not dimensionless and (not raw['unit_basis'] or normalized(raw['unit_basis']) not in normalized(cited)):
             errors.append('unit_basis_not_in_evidence')
@@ -204,11 +201,7 @@ def _extract_claims(answer,blocks,groups,document_id):
                 errors.append('invalid_parent_evidence');continue
             parent_evidence.append({'block_id':b['id'],'quote':quote,'page':b['page'],'bbox':b['bbox'],
                 'source_ids':b['source_ids'],'source_type':b['source_type']})
-        if parent and not any(normalized(parent) in normalized(e['quote']) for e in parent_evidence):errors.append('parent_not_in_evidence')
-        owners=[g for g in groups if g['id'] in raw['group_ids'] and g['kind']=='object']
-        if raw['subject'] and owners and not parent and all(
-                normalized(raw['subject']) not in {normalized(n) for n in [g['name'],*g.get('aliases',[])]} for g in owners):
-            errors.append('parent_not_explicit')
+        if parent and not parent_evidence:errors.append('missing_parent_evidence')
         identity_scope=[raw.get('owner_group_id') or sorted(raw['group_ids']),parent]
         item={**raw,'document_id':document_id,'evidence':evidence,'quality_issues':errors,
               'parent_subject':parent,'parent_evidence':parent_evidence,
@@ -237,13 +230,11 @@ def reconcile(answer,claims,blocks,groups,document_id):
             updated=_extract_claims({'claims':[{**old,'evidence':old['evidence']+additional}]},blocks,groups,document_id)['claims'][0]
             r['rechecked_evidence']={k:updated[k] for k in ('evidence','quote','quality_issues')}
         correction=r.get('correction',{})
-        allowed={'subject','parent_subject','parent_evidence','scope','role','condition','time','unit_basis',*FORM_FIELDS}
+        allowed={'subject','parent_subject','parent_evidence','scope','role','condition','time','unit_basis','measurement',*FORM_FIELDS}
         if not isinstance(correction,dict) or set(correction)-allowed:raise ContractError('Invalid review correction fields')
         if correction:
             old=original[r['claim_id']]
             updated=_extract_claims({'claims':[{**old,**correction,'evidence':old['evidence']+additional}]},blocks,groups,document_id)['claims'][0]
-            if 'subject' in correction and not any(normalized(updated['subject']) in normalized(e['quote']) for e in updated['evidence']+updated['parent_evidence']):
-                updated['quality_issues'].append('corrected_subject_not_in_evidence')
             updated['object']=updated['subject']
             r['rechecked_claim']={k:updated[k] for k in (*allowed,'object','subject_key','evidence','quote','quality_issues') if k in updated}
     additions=extract_claims({'claims':object_rows(answer,'additions'),'unresolved':[]},blocks,groups,document_id)
@@ -251,57 +242,12 @@ def reconcile(answer,claims,blocks,groups,document_id):
         'issues':answer.get('issues',[]),'repair_requests':answer.get('repair_requests',[])}
 
 
-def _value_sources(row):
-    """Source positions carrying the value, excluding supplementary headers."""
-    evidence = row.get('evidence', [])
-    matched = [e for e in evidence if _value_supported(row,[e])]
-    return matched or evidence
-
-
 def _source_identity(row):
     # Classification and generated list keys are not the identity of a fact.
     # Distinct source rows must survive even when their values are identical.
     positions = {(str(e.get('page', '')), e.get('block_id', ''), normalized(e.get('quote', '')))
-                 for e in _value_sources(row)}
+                 for e in row.get('evidence', [])}
     return tuple(sorted(positions)) if positions else (('unlocated', str(row.get('id', ''))),)
-
-
-def _supported_item_key(row):
-    key = str(row.get('item_key', '')).strip()
-    if not key or any(normalized(key) == normalized(row.get(k, '')) for k in ('value', 'unit', 'subject')):
-        return None
-    return key if any(literal_supported(key, e.get('quote', '')) for e in _value_sources(row)) else None
-
-
-def _distinct_source_items(left, right):
-    """Only unambiguous source identifiers can separate parallel list records.
-
-    An arbitrary generated key, a value reused as a key, or a whole-table quote
-    containing both keys cannot suppress a possible conflict. This is a lexical
-    identity check, not an approval of the model's ownership interpretation.
-    """
-    a, b = (_supported_item_key(row) for row in (left, right))
-    if not a or not b or normalized(a) == normalized(b):
-        return False
-    for row, own, other in ((left, a, b), (right, b, a)):
-        quotes = [e.get('quote', '') for e in _value_sources(row)]
-        if not any(literal_supported(own, q) for q in quotes) or any(literal_supported(other, q) for q in quotes):
-            return False
-    return True
-
-
-def _repeat_field(left, right, fields):
-    """A known collection is not a single-valued slot for the whole slope."""
-    code = left.get('field_code')
-    if not code or code != right.get('field_code'):
-        return False
-    for row in (left, right):
-        if (row.get('attribute_mapping_review') == 'conflict'
-                or 'attribute_mapping_conflict' in row.get('quality_issues', [])
-                or any(c.get('field_code') not in ('', code) for c in row.get('classification_candidates', []))):
-            return False
-    spec = fields.get(code, {})
-    return bool(spec.get('selectable') and (spec.get('repeat_path') or spec.get('data_type', '').startswith('array<')))
 
 
 def _flag(row, issue, reason):
@@ -313,11 +259,12 @@ def _classification(row):
     return {k: row.get(k, '') for k in ('id', 'field', 'field_code', 'item_key')}
 
 
-def consolidate(claims, attribute_contract=None):
+def consolidate(claims):
+    """Fold only duplicate claims. The dossier compares values after ownership and units are known."""
     result=[]; seen={}
-    fields = {f['code']: f for f in (attribute_contract or {}).get('fields', [])}
     dimensions = ('document_id','subject_key','subject','subject_type','kind','field','unit','scope','time',
-                  'condition','role','target','stage','mode','symbol','scenario')
+                  'condition','role','target','stage','mode','symbol','scenario','scope_kind','condition_key','station_system',
+                  'namespace','calculation_unit','parameter_kind','topic','method','measure_kind','measurement')
     for raw in claims:
         key=(tuple(normalized(raw.get(k,'')) for k in dimensions), normalized(raw.get('value','')), _source_identity(raw))
         if key in seen:
@@ -342,21 +289,6 @@ def consolidate(claims, attribute_contract=None):
         item['duplicate_claim_ids']=[]
         item['classification_candidates']=deepcopy(raw.get('classification_candidates') or [_classification(raw)])
         seen[key]=item;result.append(item)
-    buckets=defaultdict(list)
-    for row in result:
-        buckets[tuple(normalized(row.get(k,'')) for k in dimensions)].append(row)
-    for rows in buckets.values():
-        for i, left in enumerate(rows):
-            for right in rows[i+1:]:
-                if normalized(left['value']) != normalized(right['value']) and not _distinct_source_items(left, right):
-                    a, b = _supported_item_key(left), _supported_item_key(right)
-                    same_item = bool(a and b and normalized(a) == normalized(b))
-                    unknown_repeat = _repeat_field(left, right, fields) and not same_item
-                    for row in (left, right):
-                        if unknown_repeat:
-                            _flag(row, 'repeat_identity_requires_review', 'repeat_record_association_requires_review')
-                        else:
-                            _flag(row, 'possible_conflict', 'parallel_values_require_review')
     # Preserve explicit parent claims but never let a self/cyclic hierarchy be
     # promoted by a supported model review or by consolidation.
     parents=defaultdict(set)

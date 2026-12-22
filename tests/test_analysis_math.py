@@ -166,6 +166,8 @@ class ProfessionalMethods(unittest.TestCase):
 
     def test_gb14_rock_and_soil(self):
         self.assertEqual(compute('gb14', example('gb14'))['value'], '强发育')
+        malformed = dict(example('gb14'), erosion='有流土掉块')
+        self.assertEqual(compute('gb14', malformed)['status'], 'invalid_input')
         for height in (2, 4):
             data = dict(material='滨海堆积', groundwater=True, height_m=height,
                         erosion='有流土', deformation='上部有轻微变形')
@@ -242,6 +244,11 @@ class ProfessionalMethods(unittest.TestCase):
         stats = summarize_series(rows)['intermediates']['分量统计']
         self.assertEqual(stats['单日雨量值']['已记录日雨量合计'], 7)
         self.assertEqual(stats['累计雨量值']['变化量'], 5)
+        rows = [dict(time=s['time'], fields={'非单日雨量备注': [s['value']], '单日雨量值': [1,2]})
+                for s in samples]
+        stats = summarize_series(rows)['intermediates']['分量统计']
+        self.assertNotIn('已记录日雨量合计', stats['非单日雨量备注'])
+        self.assertEqual(stats['单日雨量值 第2分量']['已记录日雨量合计'], 2*len(samples))
 
     def test_warning_thresholds(self):
         for a, b, level in [(59, 59, '未达蓝色'), (60, 60, '蓝'), (75, 0, '蓝'), (70, 70, '黄'),
@@ -313,7 +320,8 @@ class ProfessionalMethods(unittest.TestCase):
     def test_archive_calc(self):
         def archive(code, value, scenario='natural', part='全坡', **kwargs):
             return dict(record_id=code, field_code=code, normalized_value=value, fact_scope={
-                'subject': {'part_raw': part}, 'scenario': {'code': scenario}}, **kwargs)
+                'role':'computed','subject': {'part_raw': part}, 'scenario': {'code': scenario, 'raw':scenario,'status':'known'}},
+                slope_id='s', subject_id='m', source=kwargs.get('source', {'source_hash':'doc'}))
         records = [archive('slope_gradient', {'unit': '°', 'range': [50, 85]}),
                    archive('slope_gradient', {'unit': '°', 'value': 72}, part='危岩体'),
                    archive('hazard_site.type', ['崩塌']), archive('material.cohesion', {'unit': 'kPa', 'value': 100}),
@@ -325,9 +333,59 @@ class ProfessionalMethods(unittest.TestCase):
         records.append(archive('monitoring.measurement', {'value': '16', 'unit': 'mm'},
                                source={'quote': '缝宽累计变形量达1.6cm'}))
         records[-1]['fact_scope']['observation_time'] = {'raw': '2015年2月8日至2015年5月4日'}
+        self.assertFalse(any(r['method']=='monitor' for r in archive_calcs(records)))
+        records[-1]['fact_scope']['measurement'] = {'type':'累计', 'start':'2015-02-08'}
         results = {r['method']: r['result'] for r in archive_calcs(records)}
         self.assertAlmostEqual(results['monitor']['value'], 16 / 85)
         self.assertEqual(results['materials']['value'], dict(c_kpa=100, phi_deg=30))
+
+    def test_measurements_use_reading_type_not_quoted_words(self):
+        def reading(kind, value, quote, start='2024-03-01', end='2024-03-11', baseline=''):
+            return dict(record_id=kind, field_code='monitoring.measurement',
+                        normalized_value=dict(value=value, unit='mm'), source={'quote':quote},
+                        fact_scope=dict(measurement=dict(type=kind,start=baseline),
+                                        observation_time=dict(start=start,end=end)))
+        quote = '期末绝对缝宽20 mm，累计变化量为2 mm。'
+        for words in (quote, '缝宽共增加2 mm。', '2 mm'):
+            with self.subTest(words=words):
+                output = archive_calcs([reading('绝对',20,words),reading('增量',2,words)])
+                self.assertEqual([r['refs'] for r in output],[['增量']])
+                self.assertEqual(output[0]['result']['value'],.2)
+        for row in [reading('',20,quote),reading('绝对',20,quote),reading('累计',2,quote,end=''),
+                    reading('累计',2,quote,baseline='2024-03-02'),reading('增量',2,quote,end='2024-02-29')]:
+            self.assertFalse(archive_calcs([row]))
+        cumulative=reading('累计',2,quote,start='2024-03-11',baseline='2024-03-01')
+        self.assertEqual(archive_calcs([cumulative])[0]['result']['value'],.2)
+
+    def test_materials_require_a_single_matching_context(self):
+        def material(name, section, v, weather='24h暴雨', **qualifiers):
+            code,unit=('material.cohesion','kPa') if name=='c' else ('material.friction_angle','°')
+            return dict(record_id=name+section, slope_id='s', subject_id='m', item_key='滑带土',
+                        source=dict(source_hash='doc',snapshot_id='snap'), field_code=code,
+                        normalized_value=dict(value=v,unit=unit),
+                        fact_scope=dict(subject=dict(part_raw='滑带土'), calculation_unit=section,
+                                        role='computed',stage='current',scope_kind='local',
+                                        scenario=dict(raw=weather,code='storm',status='known'),**qualifiers))
+        c1,p1=material('c','1-1',4), material('p','1-1',13.5)
+        c2,p2=material('c','2-2',8), material('p','2-2',17)
+        self.assertEqual([r['result']['value'] for r in archive_calcs([c1,p1,c2,p2])],
+                         [dict(c_kpa=4,phi_deg=13.5),dict(c_kpa=8,phi_deg=17)])
+        for p in (p2, material('p','1-1',17,'72h暴雨'), material('p','1-1',17,related_subjects=['a','b']),
+                  material('p','1-1',17,method='A'),material('p','1-1',17,parameter_kind='残剪'),
+                  dict(p1,issues=['changed']),dict(p1,admissible=False),dict(p1,assessment_eligible=False),
+                  dict(p1,source=dict(source_hash='another')),dict(p1,subject_id='other'),dict(p1,subject_id=None)):
+            with self.subTest(p=p):
+                self.assertEqual(archive_calcs([c1,p]),[])
+        self.assertFalse(archive_calcs([c1,c1,p1]))
+        self.assertFalse(archive_calcs([dict(c1,subject_id=None),dict(p1,subject_id=None)]))
+        c1['fact_scope']['parameter_kind']='c1'
+        p1['fact_scope']['parameter_kind']='p1'
+        self.assertFalse(archive_calcs([c1,p1]))
+        c1['fact_scope']['topic']=p1['fact_scope']['topic']='T-1'
+        result,=archive_calcs([c1,p1])
+        self.assertIn('24h暴雨',result['title'])
+        self.assertIn('1-1',result['title'])
+        self.assertIn('T-1',result['title'])
 
     def test_landslide_annex_archive_end_to_end(self):
         values = dict(slope_height_m=7, slope_gradient=8, slope_structure='逆向坡', geologic_structure='块状结构',

@@ -26,6 +26,42 @@ async function portalPage(t, payloads) {
   return page;
 }
 
+test('旧报告的两种网址都定位同一份报告，查规则再选用不会启动新任务',async t=>{
+  const stored={slope_id:'s2',slope_name:'二号坡',id:'saved',status:'complete',summary:'保留的报告',
+    findings:[{method:'movement',title:'坡体变形',body:'已有变形。'}]};
+  const page=await portalPage(t,{
+    '/api/professional/rules':{rules:[{method:'movement',title:'坡体变形',route:'变形',source:'条文',tools:[],related:[],criteria:[]}]},
+    '/api/attribute-dictionary':{compiled_contract:{fields:[]}},
+    '/api/professional/slopes':{slopes:[{id:'s1',name:'一号坡'},{id:'s2',name:'二号坡'}]},
+    '/api/professional/analyses':{items:[{...stored,id:'latest'},stored]},
+    '/api/professional/analysis':request=>({...stored,id:new URL(request.url()).searchParams.get('id')})
+  });
+  page.setDefaultTimeout(5000);
+  const writes=[];
+  page.on('request',req=>{if(req.method()==='POST')writes.push(req.url());});
+  for(const link of ['?slope_id=s2&id=saved#analysis','#analysis?slope_id=s2&id=saved']){
+    if(link.startsWith('#')){
+      await page.goto('http://slopekg.test/web/rules.html#movement');
+      await page.locator('[data-choose-method=movement]').waitFor();
+    }
+    await page.goto('http://slopekg.test/web/rules.html'+link);
+    await page.locator('.ra-summary').waitFor();
+    assert.equal(page.url(),'http://slopekg.test/web/analysis.html?slope_id=s2&id=saved');
+    assert.equal(await page.locator('#ra-history').inputValue(),'saved');
+  }
+  for(const width of [921,761,390]){
+    await page.setViewportSize({width,height:840});
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'width '+width);
+  }
+  await page.getByRole('link',{name:'查看规则'}).click();
+  await page.locator('[data-choose-method=movement]').click();
+  await page.locator('#ra-setup:not([hidden])').waitFor();
+  await page.locator('.ra-summary').waitFor();
+  assert.equal(await page.locator('#ra-method').inputValue(),'movement');
+  assert.equal(await page.locator('#ra-history').inputValue(),'saved');
+  assert.deepEqual(writes,[]);
+});
+
 test('an old archive bookmark opens the current dossier directly without a second editor',async t=>{
   const identity={slope_id:'s1',name:'G344 梅子沟',revision:1,attributes:{route_code:'G344'},history:[]};
   const slope={id:'s1',name:identity.name,identity};
@@ -183,7 +219,7 @@ test('the three active recognition methods share names, selection and the agent 
   page.setDefaultTimeout(5500);
   await page.goto('http://slopekg.test/web/overview.html');
   assert.deepEqual(await page.locator('.app-nav > a').allTextContents(),
-    ['查边坡', '识别任务', '边坡资料库', '规则库']);
+    ['查边坡', '识别任务', '边坡资料库', '规则库', '专业分析']);
   await page.locator('.app-nav').getByRole('link', { name: '识别任务', exact: true }).click();
   await page.getByRole('heading',{name:'最新资料'}).waitFor();
   await page.locator('#history [data-run="saved-task"]').click();

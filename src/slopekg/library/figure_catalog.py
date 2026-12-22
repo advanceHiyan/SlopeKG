@@ -1,6 +1,5 @@
 """Reconcile declared figure regions with PDF image placements, without reading pixels."""
 from collections import defaultdict
-import re
 
 import fitz
 
@@ -127,58 +126,3 @@ def photo_preview_box(page, assets, index):
     entries = [(i, item) for i, item in enumerate(assets) if item.get('page') == asset['page']]
     aligned, _ = _reconcile(page, entries)
     return aligned.get(index, asset['bbox'])
-
-
-def suggest_case_figures(db, document, sources, identity_cache):
-    """Decorate the read-only document view. Never infer ownership from a PDF bookmark."""
-    from .field_report import same_range
-    from .slope_identity import from_label, normalized, profile, source_identity
-
-    by_id = {s['id']: s for s in sources}
-    ranges = defaultdict(list)
-    for case in document['slope_groups']:
-        position = from_label(case['label'])
-        if 'start_station_m' in position:
-            ranges[position['start_station_m'], position['end_station_m']].append(case)
-    for stations, cases in ranges.items():
-        # One interval can include multiple slopes (e.g. upper and lower sites).
-        if len(cases) != 1:
-            continue
-        case = cases[0]
-        primary = by_id.get(case['id'])
-        if not primary or primary['identity_issues']:
-            continue
-        version = primary['snapshot']
-        if version['id'] != document['id'] or not version['figures']:
-            continue
-        # source_identity reads the latest root. Never borrow that identity when
-        # the user has opened an older snapshot of the same source.
-        root = case['group_id'] or case['id']
-        latest = db.execute('''SELECT r.snapshot_id FROM records r JOIN snapshots s ON s.id=r.snapshot_id
-                               WHERE r.binding_id=? ORDER BY s.created_at DESC,r.rowid DESC LIMIT 1''',
-                            (root,)).fetchone()
-        if not latest or latest[0] != document['id']:
-            continue
-        observed = source_identity(db, primary, identity_cache)
-        attrs = observed['attributes']
-        if observed['conflicts'] or stations != (attrs.get('start_station_m'), attrs.get('end_station_m')):
-            continue
-        if primary['slope_id']:
-            master = profile(db, primary['slope_id'])['attributes']
-            if not primary['identity_ready'] or stations != (master.get('start_station_m'), master.get('end_station_m')):
-                continue
-            attrs = {**master, **attrs}
-        candidates = []
-        for index, asset in enumerate(version['figures']):
-            if asset.get('kind') == _EMBEDDED or asset.get('slope_binding', 'unconfirmed') != 'unconfirmed':
-                continue
-            caption = normalized(asset.get('caption'))
-            if asset.get('kind') == 'drawing':
-                # A parenthesized multi-part drawing number can contain a segment
-                # that resembles a county route. Keep standalone road names.
-                caption = re.sub(r'\([A-Z]{2,}(?:-[A-Z]*\d+){2,}(?:,第\d+页)?\)', '', caption)
-            if (re.search(r'K\d+\+\d+(?:\.\d+)?[-~—至–]K?\d+\+\d+', caption)
-                    and same_range(caption, attrs)):
-                candidates.append(index)
-        if candidates:
-            case['figure_indices'] = candidates

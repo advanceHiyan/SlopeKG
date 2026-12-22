@@ -17,7 +17,7 @@ def _group(row):
     position, when, stage, _ = attrs._position(row)
     source = row['source']
     return (row['slope_id'], source.get('source_hash'), source.get('snapshot_id'),
-            position, when, stage, scope.get('mode'), scope.get('section'),
+            position, attrs._part(row), scope.get('scope_kind'), when, stage, scope.get('mode'), scope.get('section'),
             attrs._unit_group(row), tuple(sorted(scope['report_time'].items())))
 
 
@@ -38,21 +38,13 @@ def _receipt(title, rows, inputs, value, message, **details):
 
 
 def object_label(row, subjects):
-    """A whole-slope archive binding does not make a local coefficient global."""
+    """Use only declared ownership. The parameter name cannot supply an object."""
     scope = row['fact_scope']
     subject = scope.get('subject') or {}
     sid = row.get('subject_id') or subject.get('subject_id')
     named = subjects.get(sid) or (subject.get('part_raw') or '').strip()
     if named:
         return named
-    definition = ' '.join(filter(None, (scope.get('parameter_kind'), row.get('field_label'),
-                                        row.get('field_code'))))
-    for term, name in (('危岩', '危岩体'), ('崩塌体', '崩塌体'), ('滑坡体', '滑坡体'),
-                       ('滑体', '滑体'), ('块体', '块体'), ('挡墙', '挡墙')):
-        if term in definition:
-            return f'{name}（单体未注明）'
-    if '崩塌稳定' in definition:
-        return '崩塌防治（单体未注明）'
     if sid or scope.get('scope_kind') == 'local':
         return '局部对象（单体未注明）'
     return '整坡' if scope.get('scope_kind') == 'whole' else '对象未注明'
@@ -61,7 +53,8 @@ def object_label(row, subjects):
 def _description(row, subjects):
     scope = row['fact_scope']
     obj = object_label(row, subjects)
-    return ' · '.join(str(s) for s in (obj, scope.get('calculation_unit'), scope.get('mode')) if s)
+    parts = (obj, scope['subject'].get('part_raw'), scope.get('calculation_unit'), scope.get('mode'))
+    return ' · '.join(dict.fromkeys(filter(None, parts)))
 
 
 def compare(data):
@@ -71,12 +64,13 @@ def compare(data):
     requirements = []
     for row in data['rows']:
         code = row['field_code']
-        if not code.startswith('stability.') or row['issues'] or not row['admissible']:
+        if (not code.startswith('stability.') or row['issues'] or not row['admissible']
+                or row.get('assessment_eligible') is False):
             continue
         if code == 'stability.requirement':
             requirements.append(row)
         if code in ('stability.factor', 'stability.conclusion'):
-            key = (_group(row), _scenario(row), row['item_key'])
+            key = (_group(row), attrs._position(row)[3], row['item_key'])
             (factors if code == 'stability.factor' else conclusions)[key].append(row)
 
     output = []
@@ -101,10 +95,12 @@ def compare(data):
             verdict = None
             refs = [row]
             # A source can omit the method on the conclusion when it is the same unique table row.
-            if len(group) == 1 and len(conclusions[key]) == 1:
+            if (scope['scenario']['status'] == 'known' and row['source'].get('source_hash')
+                    and len(group) == 1 and len(conclusions[key]) == 1):
                 other = conclusions[key][0]
                 other_method = other['fact_scope'].get('method')
-                if not other_method or other_method == method:
+                if (other['fact_scope']['scenario']['status'] == 'known'
+                        and (not other_method or other_method == method)):
                     refs.append(other)
                     verdict = other['raw_value']
                     del conclusions[key]
@@ -127,8 +123,7 @@ def compare(data):
         # Compare different named conditions. No inference that e.g. 暴雨 = 非正常工况Ⅰ.
         conditions = defaultdict(list)
         for row in group:
-            sc = row['fact_scope']['scenario']
-            conditions[sc['code'] if sc['code'] not in ('', 'other') else sc['raw']].append(row)
+            conditions[attrs._position(row)[3]].append(row)
         unique = [rows[0] for rows in conditions.values() if len(rows) == 1]
         unique.sort(key=lambda r: (r['fact_scope']['scenario']['code'] == 'storm', _scenario(r)))
         for left, right in combinations(unique, 2):

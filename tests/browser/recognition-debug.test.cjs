@@ -264,9 +264,10 @@ test('every main page exposes recognition debug through the shared menu, includi
     await more.click();
     assert.ok(await debug.isVisible(),f);
     await more.click();
-    if(f==='rules.html'){
-      assert.equal(await page.title(),'规则与专业分析 · SlopeKG');
-      assert.equal(await page.locator('.app-nav a[aria-current="page"]').textContent(),'规则库');
+    if(f==='rules.html'||f==='analysis.html'){
+      const label=f==='rules.html'?'规则库':'专业分析';
+      assert.equal(await page.title(),label+' · SlopeKG');
+      assert.equal(await page.locator('.app-nav a[aria-current="page"]').textContent(),label);
     }
     await page.setViewportSize({width:390,height:844});
     await page.evaluate(()=>window.scrollTo(0,document.body.scrollHeight));
@@ -278,7 +279,7 @@ test('every main page exposes recognition debug through the shared menu, includi
     await page.setViewportSize({width:1600,height:1050});
   }
   assert(checked.size>=15,"all existing main pages must be checked");
-  for(const f of ['rules.html','slope-library.html','pdf-ingestion.html','slope-review.html'])assert(checked.has(f),f);
+  for(const f of ['rules.html','analysis.html','slope-library.html','pdf-ingestion.html','slope-review.html'])assert(checked.has(f),f);
 });
 
 

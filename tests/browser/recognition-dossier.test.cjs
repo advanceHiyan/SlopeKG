@@ -348,10 +348,9 @@ test('saved dossier supports manual attributes, supplement and field view',async
 test('primary review link has readable contrast and archived pages are not hidden by the mobile toolbar',async t=>{
   const p=await recognition(t,'tab=library',{workspace:{pages:[{document_id:'d3',name:'工程图.pdf',page:1,path:'archive/d3/p1.png',archived_sheet:true}]}});
   const css=web('agent-workspace.css');
-  const palette=new Map(Array.from(css.matchAll(/(--[\w-]+):\s*(#[\da-f]+)\b/gi),m=>[m[1],m[2]]));
-  const style=p.w.document.createElement('style');
-  style.textContent=css.replace(/var\((--[\w-]+)\)/g,(value,key)=>palette.get(key)||value);
-  p.w.document.head.append(style);
+  const themes=p.w.document.createElement('style');
+  themes.textContent=web('theme.css');
+  p.w.document.head.append(themes);
   function luminance(rgb){
     const channels=rgb.match(/[\d.]+/g).map(Number);
     assert.equal(channels[3]??1,1);
@@ -360,8 +359,17 @@ test('primary review link has readable contrast and archived pages are not hidde
       return sum+[.2126,.7152,.0722][i]*(x<=.04045?x/12.92:((x+.055)/1.055)**2.4);
     },0);
   }
-  const s=p.w.getComputedStyle(p.$(review));
-  const a=luminance(s.color),b=luminance(s.backgroundColor);
-  assert.ok((Math.max(a,b)+.05)/(Math.min(a,b)+.05)>=4.5);
+  // JSDOM does not resolve custom properties in the rendered button.
+  const palettes=[...themes.sheet.cssRules].filter(rule=>rule.style?.getPropertyValue('--theme-name'));
+  assert.ok(palettes.length>=4);
+  for (const rule of palettes) {
+    const style=p.w.document.createElement('style');
+    style.textContent=css.replace(/var\((--[\w-]+)\)/g,(value,key)=>rule.style.getPropertyValue(key)||value);
+    p.w.document.head.append(style);
+    const s=p.w.getComputedStyle(p.$(review));
+    const a=luminance(s.color),b=luminance(s.backgroundColor);
+    assert.ok((Math.max(a,b)+.05)/(Math.min(a,b)+.05)>=4.5,rule.selectorText);
+    style.remove();
+  }
   assert.equal(p.$('.summary-context [data-source]').classList.contains('text-button'),false);
 });

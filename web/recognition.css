@@ -1,7 +1,7 @@
 .recognition-card { margin-top: 16px; }
 .recognition-controls { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 14px; }
 .recognition-controls label { display: grid; gap: 6px; font-size: 13px; }
-.recognition-controls select, .recognition-controls input { min-height: 36px; border: 1px solid var(--line); border-radius: 6px; padding: 6px 9px; background: white; max-width: 100%; }
+.recognition-controls select, .recognition-controls input { min-height: 36px; border: 1px solid var(--control-line); border-radius: 6px; padding: 6px 9px; background: var(--panel); max-width: 100%; }
 .recognition-controls input { width: 120px; }
 .recognition-files { max-height: 230px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
 .recognition-file { display: flex; gap: 10px; align-items: center; padding: 10px; border-bottom: 1px solid var(--line); font-size: 13px; }

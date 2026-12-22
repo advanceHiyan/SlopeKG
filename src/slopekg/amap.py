@@ -1,11 +1,11 @@
 """本机高德 JS API 配置。仅为地图样式、地名查询和坐标转换附加安全密钥。"""
 from contextlib import closing
 from http.client import HTTPException, HTTPSConnection
-from ipaddress import ip_address
 import re
 from urllib.parse import parse_qsl, urlencode
 
 from .core.storage import read_json, write_json
+from .core.local_settings import local_settings_request as _local
 
 
 CONFIG = "/api/amap/config"
@@ -16,18 +16,6 @@ UPSTREAMS = {
     "/v3/assistant/coordinate/convert": "restapi.amap.com",
 }
 MAX_RESPONSE = 4 * 1024 * 1024
-
-
-def _local(handler):
-    host = handler.headers.get("Host", "").lower()
-    port = handler.server.server_port
-    suffix = f":{port}" if port != 80 else ""
-    origin = handler.headers.get("Origin")
-    # Same-origin GETs, including JSONP, commonly have no Origin header.
-    return (ip_address(handler.client_address[0]).is_loopback
-            and host in {name + suffix for name in ("localhost", "127.0.0.1", "[::1]")}
-            and handler.headers.get("Sec-Fetch-Site", "same-origin") == "same-origin"
-            and (origin == "http://" + host or (not origin and handler.command == "GET")))
 
 
 def _credentials(data):

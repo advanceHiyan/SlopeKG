@@ -129,7 +129,7 @@ def _bookmarks(pdf):
         # PDF outline labels are navigation hints only. Never infer which
         # slope owns a sheet or borrow a neighbouring page's title.
         title = title.split('|:*|', 1)[0].strip()
-        if number > 0 and re.search(r'图|[Kk]\s*\d+\s*\+', title) and not title.lower().endswith('.pdf'):
+        if number > 0 and title:
             result.setdefault(number, set()).add(title)
     return {p: titles.pop() for p, titles in result.items() if len(titles) == 1}
 

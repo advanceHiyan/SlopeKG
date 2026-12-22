@@ -48,7 +48,9 @@ class SourceTests(unittest.TestCase):
         extra = self.make('extra', {SITE: [fact('slope_length_m', 120, 'm'),
                                             fact('@gap', 'context', role='citation', gap_reason='missing')]})
         foreign = self.make('foreign', {NEXT: [fact('slope_height_m', 99, 'm')]})
-        self.commit(self.show(extra, foreign))
+        preview = self.show(extra, foreign)
+        index = next(i for i, group in enumerate(preview['groups']) if 'K10+000' in group['name'])
+        self.commit(forms.assign(self, preview, sid, index))
         book = SourceBook(self.paths, sid)
         data = book.context()
         json.dumps(data)
@@ -120,22 +122,61 @@ class SourceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             book.monitoring('s')
 
-    def test_unbound_rock_coefficients_keep_local_scope(self):
+    def test_stability_scope_uses_only_the_declared_object(self):
         from slopekg.assessment.analysis_stability import _description
         scope = dict(subject=dict(part_raw=''), scope_kind='whole', parameter_kind='危岩稳定性系数')
-        row = dict(subject_id=None, field_code='stability.factor', fact_scope=scope)
-        self.assertEqual(_description(row, {}), '危岩体（单体未注明）')
-        scope['parameter_kind'] = ''
-        row['field_label'] = '危岩体稳定性系数'
-        self.assertEqual(_description(row, {}), '危岩体（单体未注明）')
-        scope['subject']['part_raw'] = '东侧'
-        self.assertEqual(_description(row, {}), '东侧')
-        self.assertEqual(_description(dict(row, subject_id='w'), {'w':'危岩 W2'}), '危岩 W2')
-        scope['subject']['part_raw'] = ''
-        row['field_label'] = '稳定系数'
+        row = dict(subject_id=None, field_code='stability.factor', field_label='挡墙', fact_scope=scope)
         self.assertEqual(_description(row, {}), '整坡')
         scope['scope_kind'] = 'unknown'
-        self.assertNotIn('整坡', _description(row, {}))
+        self.assertEqual(_description(row, {}), '对象未注明')
+        scope['scope_kind'] = 'local'
+        self.assertEqual(_description(row, {}), '局部对象（单体未注明）')
+        scope['subject']['part_raw'] = '东侧'
+        self.assertEqual(_description(row, {}), '东侧')
+        self.assertEqual(_description(dict(row, subject_id='w'), {'w':'危岩 W2'}), '危岩 W2 · 东侧')
+
+    def test_adopted_measurement_types_and_qualifiers_reach_first_handout(self):
+        from slopekg.assessment.analysis_math import archive_calcs
+        q = 'On March 11 final reading 20 mm and change 2 mm'
+        opt = dict(child='point1', kind='monitoring_point', item_key='p1',
+                   time='2025年3月1日至2025年3月11日', quote=q, role='observed')
+        increment = fact('monitoring.measurement', 2, 'mm', type='增量', **opt)
+        pdf = self.make('monitoring', {SITE: [increment]})
+        preview = self.show(pdf)
+        sid = self.commit(preview)['slopes'][0]['id']
+        book = SourceBook(self.paths, sid)
+        scalar, = book.context()['rows']
+        self.assertEqual(scalar['fact_scope']['measurement']['type'], '增量')
+        self.assertEqual(archive_calcs([scalar])[0]['result']['value'], .2)
+
+    def test_combined_adopted_remarks_and_all_citations_in_handout(self):
+        q1, q2, q3 = 'first measurement 42 m', 'second line of the same survey', 'other document 42 m'
+        doc = self.make('first', {SITE:[fact('slope_height_m', 42, 'm',
+            uncertainty='the first observation is approximate', printed=q1+'\n'+q2,
+            evidence=[dict(physical_page=1, quote=q1),dict(physical_page=1,quote=q2)])]})
+        sid = self.commit(self.show(doc))['slopes'][0]['id']
+        extra = self.make('second', {SITE:[fact('slope_height_m',42,'m',quote=q3,
+                                              uncertainty='measurement from a different period')]})
+        self.commit(forms.assign(self, self.show(extra), sid))
+        book = SourceBook(self.paths, sid)
+        data = book.context()
+        self.assertEqual(len(data['rows']),1)
+        self.assertEqual(len(data['recognition']),2)
+        self.assertEqual({r['adopted_record_id'] for r in data['recognition']},{data['rows'][0]['record_id']})
+        material = Materials(self.paths,book)
+        handout = material.handout()
+        section, = [s for s in material.sections if s.startswith('A1 ')]
+        self.assertIn(section,handout)
+        payload = json.loads(section[section.index('{'):])
+        for key in ('references','supporting_sources','recognition'):
+            self.assertEqual(payload[key], material.index['A1'][key])
+        self.assertEqual(payload['recognition'],material.records['A1']['recognition'])
+        self.assertNotIn('recognition',data['rows'][0])
+        self.assertEqual([ref['quote'] for ref in payload['references']], [q1,q2])
+        self.assertEqual(payload['supporting_sources'][0]['references'][0]['quote'], q3)
+        self.assertNotEqual(payload['document'], payload['supporting_sources'][0]['document'])
+        self.assertEqual({detail['uncertainty'] for detail in payload['recognition']},
+                         {'the first observation is approximate','measurement from a different period'})
 
     def test_stability_verdict_and_change_only_for_like_cases(self):
         def row(i, value, scenario, raw, code='factor'):
@@ -155,6 +196,15 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(by_refs['f1', 'f2']['value'], -.22)
         self.assertEqual(by_refs['f2', 'v2']['intermediates']['conclusion'], '欠稳定')
         self.assertEqual(by_refs['r1',]['value'], 1.30)
+        storm2 = deepcopy(second)
+        storm2['record_id'] = 'f3'
+        storm2['fact_scope']['scenario'].update(key='72h', raw='72h暴雨')
+        second_day = deepcopy(second)
+        second_day['fact_scope']['scenario'].update(key='24h', raw='24h暴雨')
+        separated = compare(dict(rows=[first,second_day,storm2], subjects=[]))
+        self.assertEqual(sum('before' in r['inputs'] for r in separated),3)
+        second_day['fact_scope']['subject']['part_raw'] = '另一侧'
+        self.assertFalse(any('before' in r['inputs'] for r in compare(dict(rows=[first,second_day],subjects=[]))))
         for key, change in [('', dict(subject_id='other')), ('', dict(issues=['stale'])),
                             ('source', dict(snapshot_id='other')), ('fact_scope', dict(mode='倾倒')),
                             ('fact_scope', dict(calculation_unit='other')), ('fact_scope', dict(method='other')),

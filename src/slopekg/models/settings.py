@@ -6,6 +6,8 @@ import re
 import threading
 
 from .model_client import ModelProfile
+from . import deepseek_keys
+from ..core.local_settings import local_settings_request
 
 TASKS = {
     'agent': ('智能识别', 'deepseek-knowledge-max', 'tools'),
@@ -54,6 +56,7 @@ def resolve(root, task, selected=None):
 def catalog(root):
     models = []
     with LOCK:
+        keys = deepseek_keys.public(root)
         for path in sorted((Path(root)/'config/models').glob('*.json')):
             data = json.loads(path.read_text(encoding='utf-8-sig'))
             issue = ''
@@ -65,15 +68,17 @@ def catalog(root):
                 safe = {k: data.get(k) for k in ('name','model','base_url','token_parameter','max_output_tokens')}
                 eligible = []; issue = str(exc)
             key = (Path(root)/data.get('api_key_file','')).resolve()
+            shared = data.get('api_key_file') == deepseek_keys.DEFAULT_FILE and deepseek_keys.official(data.get('base_url'))
             models.append({**safe, **{k:data.get(k,v) for k,v in {
                 'kind':'llm','input_modalities':['text','image'],'supports_tools':safe.get('supports_tools',False),
                 'context_window':1000000,'output_budget':'fixed','allow_private_http':False}.items()},
                 'id':path.stem, 'enabled':data.get('enabled',True),
-                'credential_configured':bool(data.get('api_key_env') or
+                'deepseek_shared':shared,
+                'credential_configured':bool(keys['active']) if shared else bool(data.get('api_key_env') or
                     (key.is_relative_to((Path(root)/'.secrets').resolve()) and key.is_file())),
                 'tasks':eligible,'error':issue})
         assigned = bindings(root)
-        return {'models':models,'bindings':assigned,'tasks':[
+        return {'models':models,'deepseek_keys':keys,'bindings':assigned,'tasks':[
             {'id':k,'name':row[0],'requires':row[2],'model':assigned[k]} for k,row in TASKS.items()]}
 
 
@@ -87,7 +92,9 @@ def atomic(path, value):
 def save(root, body):
     if not isinstance(body, dict): raise ValueError('无效设置')
     with LOCK:
-        if body.get('operation') == 'bindings':
+        if body.get('operation') in ('deepseek_add', 'deepseek_switch', 'deepseek_rename', 'deepseek_delete'):
+            deepseek_keys.change(root, body)
+        elif body.get('operation') == 'bindings':
             new = body.get('bindings')
             if not isinstance(new, dict) or set(new) != set(TASKS):
                 raise ValueError('请提交完整任务模型设置')
@@ -104,7 +111,12 @@ def save(root, body):
             merged = {**old, **data}
             key = body.get('api_key', '')
             if not isinstance(key, str) or (key and any(c.isspace() for c in key)): raise ValueError('密钥格式无效')
-            if old and old['base_url'].rstrip('/') != merged.get('base_url','').rstrip('/') and not key:
+            official = deepseek_keys.official(merged.get('base_url'))
+            if official and key:
+                raise ValueError('请在「DeepSeek 官方密钥」中新增并切换，不能覆盖已有密钥')
+            if official and (not old or not deepseek_keys.official(old.get('base_url'))):
+                merged.update(api_key_file=deepseek_keys.DEFAULT_FILE, api_key_env='', api_key_field='')
+            if old and not official and old['base_url'].rstrip('/') != merged.get('base_url','').rstrip('/') and not key:
                 raise ValueError('更换发送地址时请重新填写该地址的 API Key')
             merged['credential_endpoint'] = merged.get('base_url','')
             if key:
@@ -128,10 +140,22 @@ def save(root, body):
 def route(handler, parsed, paths):
     if parsed.path != '/api/settings/models': return False
     try:
+        local = local_settings_request(handler)
         if handler.command == 'GET': result = catalog(paths.root)
-        elif handler.command == 'POST': result = save(paths.root,handler.read_json_body())
+        elif handler.command == 'POST':
+            body = handler.read_json_body()
+            if str(body.get('operation')).startswith('deepseek_') and (
+                    not local or
+                    handler.headers.get_content_type() != 'application/json'):
+                handler.write_json({'error':'请在运行服务的本机设置页管理 DeepSeek 密钥'}, status=403)
+                return True
+            result = save(paths.root,body)
         else: raise ValueError('不支持的操作')
+        if not local:
+            result.pop('deepseek_keys', None)
         handler.write_json(result)
-    except (ValueError, TypeError, OSError) as exc:
+    except OSError:
+        handler.write_json({'error':'无法读写模型设置，请检查服务账户权限'}, status=400)
+    except (ValueError, TypeError) as exc:
         handler.write_json({'error':str(exc)}, status=400)
     return True

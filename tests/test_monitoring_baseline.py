@@ -88,18 +88,23 @@ class TemporalBaselineTests(unittest.TestCase):
                 evaluate_component(sample_rows(), **kwargs)
 
 
+def prepare_pilot(paths):
+    source = paths.root / 'data/202610/监测数据/会昌'
+    source.mkdir(parents=True)
+    for name in PILOT_FILES:
+        header = ['序号', '设备名称', '时间', '数值']
+        rows = [[i, 'sensor', r['day'], r['components'][0]] for i, r in enumerate(sample_rows())]
+        write_sample(source / name, header, rows)
+    build_huichang_pilot(paths)
+    return source
+
+
 class PublishedBaselineTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.paths = workspace_paths(Path(temp.name))
-        self.source = self.paths.root / 'data/202610/监测数据/会昌'
-        self.source.mkdir(parents=True)
-        for name in PILOT_FILES:
-            header = ['序号', '设备名称', '时间', '数值']
-            rows = [[i, 'sensor', r['day'], r['components'][0]] for i, r in enumerate(sample_rows())]
-            write_sample(self.source / name, header, rows)
-        build_huichang_pilot(self.paths)
+        self.source = prepare_pilot(self.paths)
 
     def test_published_report_retains_source_refs_and_no_risk_or_deployment_claim(self):
         report = build_baseline_experiment(self.paths)
@@ -155,13 +160,17 @@ class PublishedBaselineTests(unittest.TestCase):
         report = build_baseline_experiment(self.paths)
         report['boundary'] = '</script><img src=x onerror=alert(1)>'
         self.paths.web_dir.mkdir()
-        for name in ('pages.css', 'monitoring.css', 'api.js', 'monitoring-baseline.html', 'monitoring-baseline.js'):
+        for name in ('theme.css', 'pages.css', 'monitoring.css', 'api.js', 'monitoring-baseline.html', 'monitoring-baseline.js'):
             shutil.copyfile(Path(__file__).resolve().parents[1] / 'web' / name, self.paths.web_dir / name)
         destination = self.paths.output_dir / 'report.html'
         with patch('slopekg.monitoring.monitoring_baseline.baseline_payload', return_value=report):
             export_baseline_report(destination, self.paths)
         content = destination.read_text(encoding='utf-8')
         self.assertIn('window.BASELINE_OFFLINE=', content)
-        self.assertNotIn('src="./monitoring-baseline.js"', content)
+        self.assertIn('--theme-name:', content)
+        self.assertNotIn('<script src=', content)
+        self.assertNotIn('<link ', content)
+        self.assertNotIn('class="site-header"', content)
+        self.assertIn('id="baselineChart"', content)
         self.assertNotIn(report['boundary'], content)
         self.assertIn('\\u003c/script>', content)

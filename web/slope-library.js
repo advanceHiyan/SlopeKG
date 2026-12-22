@@ -145,13 +145,11 @@
         <button type="button" class="library-danger" data-remove-kind="slope" data-remove-id="${esc(slope.id)}">删除边坡…</button>
       </details>`;
   }
-  function figures(file,active) {
+  function figures(file) {
     const list=file?.figures || [];
     if (!list.length) return '';
     const unclassified=f=>f.kind==='embedded_visual_unclassified' && (!f.slope_binding || f.slope_binding==='unconfirmed');
     const named=list.filter(f=>!unclassified(f)), others=list.filter(unclassified);
-    const related=(active?.figure_indices || []).map(i=>list[i]).filter(f=>
-      f?.caption && !unclassified(f) && (!f.slope_binding || f.slope_binding==='unconfirmed'));
     function links(rows) {
       return '<div class="figure-links">'+rows.map(f=>{
         const title=f.caption || (f.bookmark?'PDF 书签「'+f.bookmark+'」':f.kind==='drawing'?'图纸':'图片');
@@ -160,9 +158,8 @@
         return `<div><a target="_blank" rel="noopener" href="${esc(local(f.image_url))}">第 ${esc(f.page)} 页 · ${esc(title)}</a>${original}</div>`;
       }).join('')+'</div>';
     }
-    const associated=related.length?`<details data-case-figures><summary>图题与本处桩号相符（${related.length} 项，归属待核对）</summary>${links(related)}</details>`:'';
     const extra=others.length?`<details data-embedded-figures><summary>未分类的内嵌区域（${others.length} 项，可能含重复或碎片）</summary>${links(others)}</details>`:'';
-    return associated+`<details data-figure-catalog><summary>全文图片目录（${named.length?named.length+' 项':'仅有未分类区域'}）</summary>${links(named)}${extra}</details>`;
+    return `<details data-figure-catalog><summary>全文图片目录（${named.length?named.length+' 项':'仅有未分类区域'}）</summary>${links(named)}${extra}</details>`;
   }
   function originalValues(rows, title) {
     if (!rows.length) return '';
@@ -238,7 +235,7 @@
           <div class="page-links">${[...pages].sort(([a],[b])=>a-b).map(([p,url])=>
             `<button class="button secondary" data-page="${p}" data-image="${esc(url)}" type="button">第 ${p} 页</button>`).join('')}</div>
         </details>`:''}
-        ${figures(file,active)}
+        ${figures(file)}
       </section>
       <details class="library-manage"><summary>资料管理</summary>
         <button type="button" class="library-danger" data-remove-kind="source" data-remove-id="${esc(doc.id)}">删除这份资料…</button>
@@ -437,8 +434,6 @@
         `<input id="master-${code}" maxlength="200" placeholder="${hint}">`}</label>`;
     }).join('');
     for(const code of Object.keys(fields)) $('master-'+code).value=display(existing?.attributes || {},code) || '';
-    $('createIdentityDistinct').hidden=true;
-    $('createDistinctReason').required=false;
     $('identityError').textContent='';
     $('identityDialog').showModal();
   }
@@ -446,10 +441,6 @@
     e.preventDefault();
     if (identityBusy || !$('identityForm').reportValidity()) return;
     const body=profile ? {slope_id:profile.slope_id,revision:profile.revision} : {operation:'create'};
-    if (!profile && !$('createIdentityDistinct').hidden) {
-      body.distinct_reason=$('createDistinctReason').value.trim();
-      body.distinct_confirmed=!!body.distinct_reason;
-    }
     const attributes={};
     for (const code of Object.keys(fields)) {
       const value=$('master-'+code).value.trim();
@@ -474,10 +465,6 @@
       result=await requestJson(api+'/identity',{method:'POST',body});
     } catch (err) {
       $('identityError').textContent=err.message;
-      if (!profile && err.status===409 && /区分依据|同一边坡/.test(err.message)) {
-        $('createIdentityDistinct').hidden=false;
-        $('createDistinctReason').required=true;
-      }
       return;
     } finally {identityBusy=false;$('identityForm').inert=false;}
     $('identityDialog').close();
@@ -532,11 +519,6 @@
     $('cancelIdentity').onclick=()=>$('identityDialog').close();
     $('identityDialog').oncancel=e=>{if (identityBusy) e.preventDefault();};
     $('identityForm').onsubmit=save;
-    $('identityName').oninput=$('masterIdentityInputs').oninput=()=>{
-      $('createIdentityDistinct').hidden=true;
-      $('createDistinctReason').value='';
-      $('createDistinctReason').required=false;
-    };
     function chooseSite(id) {
       const doc=current.document;
       views.set(doc.id,id);

@@ -44,6 +44,12 @@ class MultimodalAssetTests(unittest.TestCase):
         self.assertEqual(assets[0]["source_page"], 16)
         self.assertEqual(assets[0]["origin"], "pdf_derived")
 
+    def test_asset_name_does_not_classify_photograph_or_chart(self):
+        root = case_root("unclassified_visual")
+        image = root / "现场巡查曲线-map-photo.jpg"
+        image.write_bytes(b"fixture")
+        self.assertEqual(discover_assets([root], root)[0]["subtype"], "unclassified_visual")
+
     def test_spatial_asset_reports_missing_metadata_without_guessing(self) -> None:
         root = case_root("missing_spatial_metadata")
         point_cloud = root / "sample.laz"

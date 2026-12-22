@@ -10,6 +10,14 @@ from tests.support import workspace_paths
 
 
 class HttpRouteTests(unittest.TestCase):
+    def setUp(self):
+        # POST dispatch takes a filesystem lock even when the job manager is mocked.
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        paths = patch("slopekg.server.PATHS", workspace_paths(Path(tmp.name)))
+        paths.start()
+        self.addCleanup(paths.stop)
+
     def handler(self, path):
         handler = object.__new__(SlopeKGHandler)
         handler.path = path
@@ -43,9 +51,8 @@ class HttpRouteTests(unittest.TestCase):
         handler.write_json.assert_called_once_with({"error": "unknown parsed table: unknown"}, status=HTTPStatus.NOT_FOUND)
 
     def test_missing_catalog_has_explicit_empty_state(self):
-        with tempfile.TemporaryDirectory() as directory, patch("slopekg.server.PATHS", workspace_paths(Path(directory))):
-            handler = self.handler("/api/multimodal/assets")
-            handler.do_GET()
+        handler = self.handler("/api/multimodal/assets")
+        handler.do_GET()
         handler.write_json.assert_called_once_with({"status": "not_generated", "count": 0, "assets": []})
 
     def test_foreign_origin_rejected_before_reading_mutation_body(self):

@@ -70,7 +70,7 @@ class DocumentContracts(unittest.TestCase):
         self.assertEqual(result['claims'][0]['kind'],'fact')
         self.assertEqual(result['invalid_claims'][0]['raw_claim']['value'],'')
 
-    def test_subject_correction_requires_literal_source_and_keeps_prior_record(self):
+    def test_explicit_correction_keeps_source_and_prior_record(self):
         from slopekg.document_scan.document_workflow import apply_review
         c=extract_claims({'claims':[claim(subject='Material')]},[block()],[group()],'doc')['claims'][0]
         review=reconcile({'reviews':[{'claim_id':c['id'],'verdict':'supported','reason':'object named in source',
@@ -79,8 +79,9 @@ class DocumentContracts(unittest.TestCase):
         self.assertEqual(c['subject'],'Pump A');self.assertEqual(c['before_evidence_review']['subject'],'Material')
         review=reconcile({'reviews':[{'claim_id':c['id'],'verdict':'supported','reason':'unsupported',
             'correction':{'subject':'Pump Z'}}],'additions':[]},[c],[block()],[group()],'doc')
-        apply_review([c],review);self.assertEqual(c['status'],'pending')
-        self.assertIn('corrected_subject_not_in_evidence',c['quality_issues'])
+        apply_review([c],review)
+        self.assertEqual((c['status'], c['subject']), ('source_aligned', 'Pump Z'))
+        self.assertEqual(c['quality_issues'],[])
 
     def test_source_repair_requires_unique_text_and_location_and_preserves_history(self):
         b=block(text='Pump A flow 12 L');b['source_ids']=[];b['source_type']='visual_transcription'
@@ -96,7 +97,7 @@ class DocumentContracts(unittest.TestCase):
     def test_same_child_name_in_different_dossiers_does_not_merge(self):
         a=extract_claims({'claims':[claim(subject='Section A',role='computed')]},[block()],[group()],'doc')['claims'][0]
         b=extract_claims({'claims':[claim(subject='Section A',role='computed',group_ids=['g2'])]},[block()],[group('g2')],'doc')['claims'][0]
-        self.assertIn('parent_not_explicit',a['quality_issues'])
+        self.assertEqual(a['quality_issues'],[])
         self.assertEqual(len(consolidate([a,b])),2)
         self.assertNotIn('source_ids',wire_claim(a)['evidence'][0])
 

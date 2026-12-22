@@ -16,6 +16,7 @@ from typing import Any
 
 from ..config import DemoPaths, PATHS
 from ..core.storage import read_json, write_json, verify_file_sha256
+from .offline_report import write_report
 
 
 SCHEMA_VERSION = "huichang-monitoring-2"
@@ -373,15 +374,5 @@ def export_monitoring_report(destination: Path, query: dict[str, list[str]], pat
     if not replay.get("series"):
         raise ValueError("尚未导入会昌监测样例")
     payload = {"catalog": catalog, "replay": replay, "graph": monitoring_graph(paths)}
-    encoded = json.dumps(payload, ensure_ascii=False, allow_nan=False).replace("<", "\\u003c").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
-    template = (paths.web_dir / "monitoring.html").read_text(encoding="utf-8")
-    css = (paths.web_dir / "pages.css").read_text(encoding="utf-8") + "\n" + (paths.web_dir / "monitoring.css").read_text(encoding="utf-8")
-    api = (paths.web_dir / "api.js").read_text(encoding="utf-8").replace("</script", "<\\/script")
-    js = (paths.web_dir / "monitoring.js").read_text(encoding="utf-8").replace("</script", "<\\/script")
-    template = template.replace('<link rel="stylesheet" href="./pages.css"/>', f"<style>{css}</style>")
-    template = template.replace('<link rel="stylesheet" href="./monitoring.css"/>', "")
-    template = template.replace('<script src="./api.js"></script><script src="./monitoring.js"></script>', f"<script>window.MONITORING_OFFLINE={encoded};</script><script>{api}</script><script>{js}</script>")
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    from ..core.storage import _atomic_write_text
-    _atomic_write_text(destination, template)
+    write_report(destination, paths.web_dir, "monitoring", "MONITORING_OFFLINE", payload)
     return {"status": "exported", "series": len(replay["series"]), "start": replay["start"], "end": replay["end"], "bytes": destination.stat().st_size, "risk_eligible": False}

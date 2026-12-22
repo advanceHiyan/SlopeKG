@@ -12,9 +12,8 @@ import uuid
 from urllib.parse import urlsplit
 
 from . import attribute_contract, attribute_journal, slope_library as lib
-from . import recognition_cells, slope_subjects
+from . import quantities, recognition_cells, slope_subjects
 from .fact_scope import normalize_fact_scope
-from .recognition_cells import part_key
 from .slope_identity import same_scope_since
 
 _REPORT_REASON = '现场人员提交，等待是否采用的决定'
@@ -35,14 +34,6 @@ def _text(value, label, limit=4000):
 
 def _actor(body):
     return _text(body.get('actor'), '录入或核对人', 100), _text(body.get('reason'), '记录依据')
-
-
-def _scope(value, slope_id):
-    scope = normalize_fact_scope(value or {}, object_id=slope_id)
-    owner = scope['subject']
-    if owner.get('part_raw') and not part_key(owner['part_raw']):
-        scope['scope_kind'] = 'whole'
-    return scope
 
 
 def _stored(db, slope_id):
@@ -314,20 +305,27 @@ def _key_text(raw):
     return re.sub(r'\s+', '', unicodedata.normalize('NFKC', raw or '')).casefold()
 
 
+def _part(row):
+    """Keep the owner's ID and the declared measurement location independent."""
+    scope = row['fact_scope']
+    if scope.get('scope_kind') == 'whole':
+        return ''
+    return _key_text(scope['subject']['part_raw'])
+
+
 def _position(row):
-    """Two reports can describe the same condition. Report date is provenance."""
+    """Report date and the wording of a declared load case are provenance."""
     scope = row['fact_scope']
     when = scope['observation_time']
-    part = scope['subject']['part_raw']
-    whole = scope.get('scope_kind')=='whole' or (part and not part_key(part))
-    where = row.get('subject_id') or ('@whole' if whole else part_key(part))
+    where = row.get('subject_id') or ('@whole' if scope.get('scope_kind') == 'whole' else _part(row))
     scenario = scope['scenario']
     code = scenario.get('code')
-    condition = (code if code and code == recognition_cells.explicit_scenario(scenario['raw'])
-                 else _key_text(scenario['raw']))
+    qualifier = _key_text(scenario.get('key'))
+    if code and code not in ('other', 'unknown', 'not_applicable'):
+        condition = (code, qualifier) if qualifier else code
+    else:
+        condition = qualifier or _key_text(scenario['raw'])
     moment = (when['precision'], when['start'], when['end']) if when['start'] else _key_text(when['raw'])
-    if condition == '现在工况':
-        condition = '现状工况'
     return where, moment, scope.get('stage') or 'unknown', condition
 
 
@@ -356,30 +354,11 @@ def _record_key(row):
     position = _position(row)
     key = '' if row.get('subject_id') or code.startswith('stability.') else _key_text(row.get('item_key'))
     axes = [_key_text(scope.get(k)) for k in ('mode','method','symbol','topic','parameter_kind','measure_kind')]
-    if code == 'facility_dimensions':
-        # Both paths (form and manual input) must agree on synonyms.
-        axis = recognition_cells.dimension(axes[4] or axes[5])
-        if axis and (not axes[5] or recognition_cells.dimension(axes[5]) == axis):
-            axes[4:6] = [axis, '']
-    if code == 'material.layer_thickness_m' and row.get('subject_id'):
-        # The subject identifies the material. A sublayer/position within
-        # that material is an independent axis, even under the same subject.
-        part = part_key(scope['subject']['part_raw'])
-        if part:
-            axes.append(part)
-    # Keep keys of unqualified cells stable. Source-local IDs have already
-    # been translated to physical owners by the time this key is computed.
+    if row.get('subject_id'):
+        # The same facility, material or other owner can have several parts.
+        axes.append(_part(row))
     if any(_unit_group(row)):
         axes.append(_unit_group(row))
-    # A narrative without a calculation context may have a source heading as
-    # its only topic. Never split comparable calculations by a table row id.
-    if (code == 'stability.conclusion' and not scope.get('topic') and not scope.get('method')
-            and not any(_unit_group(row)) and not scope.get('mode') and not scope['scenario'].get('raw')
-            and not scope.get('symbol') and not row.get('subject_id')
-            and not scope['subject'].get('part_raw')):
-        heading = _key_text(row.get('item_key'))
-        if heading and not re.fullmatch(r'(?:[a-z]*|表|行|第)?[\d._-]+(?:项|行|表)?', heading):
-            axes[3] = heading
     return lib.digest([code, key, position, scope.get('role') or 'unknown', *axes,
                        scope.get('measurement') or None, stat, statement])
 
@@ -406,6 +385,7 @@ def _check_cells(active, proposed, compiled):
                 where, moment, stage, scenario = _position(parent)
                 other, time, at_stage, situation = _position(child)
                 if ((where and where not in (other,'@whole') and where not in child.get('subject_ancestry',{}))
+                        or (where == other and _part(parent) and _part(parent) != _part(child))
                         or (moment,stage,scenario) != (time,at_stage,situation)
                         or any(p and p != c for p,c in zip(_unit_group(parent),_unit_group(child)))):
                     continue
@@ -429,7 +409,7 @@ def _view(paths, detail, entries, compiled, checks=None):
             previous = current.get(_record_key(row))
             if previous:
                 row['current_record_id'] = previous['record_id']
-        row['position_key'] = lib.digest([row.get('subject_id') or _key_text(row['item_key']), _position(row), _unit_group(row)])
+        row['position_key'] = lib.digest([row.get('subject_id') or _key_text(row['item_key']), _position(row), _part(row), _unit_group(row)])
         row['admissible'] = row['entry_kind']=='dossier' and row['status']=='adopted' and not row['issues']
         row['assessment_eligible'] = (row['admissible'] and row['collection_kind']=='attribute'
                                       and row['field_code']!='design_note' and row['fact_scope'].get('stage')!='design')
@@ -566,11 +546,7 @@ def _build_record(paths, body, detail, compiled, records, checks=None, *, photo=
         normalization = attribute_contract.normalize_value(spec, raw_value, unit)
         source = _source(paths, body.get('source'), detail, actor, checks)
         if source['kind'] == 'document_excerpt':
-            recognition_cells.check_evidence(spec,raw_value,unit,normalization['normalized_value'],
-                                             [r['quote'] for r in source['references']])
-        elif source['kind'] == 'field_observation':
-            recognition_cells.check_evidence(spec,raw_value,unit,normalization['normalized_value'],
-                                             [source['original_description']], observation=True)
+            quantities.check_excerpt(spec, raw_value, [r['quote'] for r in source['references']], unit)
     else:
         if unit:
             raise ValueError('附件与外链无需填写单位')
@@ -585,21 +561,15 @@ def _build_record(paths, body, detail, compiled, records, checks=None, *, photo=
     raw_scope = body.get('fact_scope')
     if spec['code']=='design_note' and isinstance(raw_scope or {},dict):
         raw_scope={**(raw_scope or {}),'stage':'design','role':'design'}
-    fact_scope = _scope(raw_scope, slope_id)
+    fact_scope = normalize_fact_scope(raw_scope or {}, object_id=slope_id)
     recognition_cells.check_scope(spec['code'], fact_scope)
     if fact_scope.get('related_subjects') or fact_scope.get('calculation_unit'):
-        labels = []
         if not body.get('candidate_reference'):
-            subjects = {s['id']:s['label'] for s in detail['subjects']}
-            for sid in fact_scope.get('related_subjects',[]):
-                if sid not in subjects:
-                    raise ValueError('组合成员必须属于本坡')
-                labels.append(subjects[sid])
+            subjects = {s['id'] for s in detail['subjects']}
+            if not subjects.issuperset(fact_scope.get('related_subjects', ())):
+                raise ValueError('组合成员必须属于本坡')
         if source['kind'] not in ('document_excerpt','field_observation'):
             raise ValueError('计算单元和组合成员须有原文或现场记录')
-        quotes = ([r['quote'] for r in source['references']] if source['kind']=='document_excerpt'
-                  else [source['original_description']])
-        recognition_cells.check_scope_quotes(fact_scope, quotes, labels)
     if source['kind'] == 'reference_registration' and fact_scope['observation_time']['precision'] != 'unknown':
         raise ValueError('引用登记时间不是现场观察时间；引用记录不提供工程观测结论')
     if source['kind'] == 'field_observation':
@@ -609,8 +579,8 @@ def _build_record(paths, body, detail, compiled, records, checks=None, *, photo=
                                               'end': source['observed_at'], 'precision': 'day'}
         elif observed['precision'] != 'day' or observed['start'] != source['observed_at'] or observed['end'] != source['observed_at']:
             raise ValueError('现场记录的观察日期与证据观察时段不一致')
-        if not fact_scope['subject']['part_raw']:
-            raise ValueError('现场记录须说明观察部位；整坡观察请明确填写整坡')
+        if not fact_scope['subject']['part_raw'] and fact_scope.get('scope_kind') != 'whole':
+            raise ValueError('现场记录须说明观察部位或选择整坡')
     item_key = body.get('item_key', '')
     if not isinstance(item_key, str):
         raise ValueError('重复项或部位标识须为文字')

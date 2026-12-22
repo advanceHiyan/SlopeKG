@@ -18,6 +18,7 @@ import urllib.parse
 import urllib.request
 
 from .model_limits import provider_output_ceiling, kimi_counts_input, KIMI_CONTEXT_TOKENS
+from . import deepseek_keys
 
 
 class ModelError(RuntimeError):
@@ -179,12 +180,21 @@ class CompatibleVisionClient:
                  token_counter: Callable[[dict], int] | None = None):
         self.profile, self.root, self.transport = profile, root.resolve(), transport
         self.token_counter = token_counter
+        self._deepseek_key_id = None
 
     def identity(self) -> dict:
         return self.profile.identity()
 
     def _key(self) -> str:
-        if self.profile.api_key_env:
+        if self.profile.api_key_file == deepseek_keys.DEFAULT_FILE:
+            if not deepseek_keys.official(self.profile.base_url):
+                raise ModelError('项目 DeepSeek 密钥仅可用于官方接口')
+            # Pin the selection across retries without retaining plaintext here.
+            try:
+                self._deepseek_key_id, value = deepseek_keys.selected(self.root, self._deepseek_key_id)
+            except (ValueError, OSError):
+                raise ModelError('无法读取 DeepSeek 密钥，请检查设置和服务账户') from None
+        elif self.profile.api_key_env:
             value = os.environ.get(self.profile.api_key_env, "").strip()
         else:
             path = (self.root / self.profile.api_key_file).resolve()

@@ -29,6 +29,9 @@ def route(handler, parsed, paths):
     action = parsed.path.removeprefix(prefix)
     try:
         query = parse_qs(parsed.query)
+        if action.startswith('chat/'):
+            from . import deep_sessions
+            return deep_sessions.route(handler, paths, action.removeprefix('chat/'), query)
         if action in ('analyses','analysis','analyze','note','cancel','remove'):
             from . import analysis_jobs as jobs
             if handler.command == 'GET' and action == 'analyses':

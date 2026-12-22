@@ -1,6 +1,8 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>基读识别 - SlopeKG</title><link rel="stylesheet" href="./pages.css"><link rel="stylesheet" href="./recognition.css"><link rel="stylesheet" href="./navigation.css"></head>
+<title>基读识别 - SlopeKG</title><link id="site-theme" rel="stylesheet" href="./theme.css">
+  <script src="./theme.js"></script>
+  <link rel="stylesheet" href="./pages.css?v=theme1"><link rel="stylesheet" href="./recognition.css?v=theme1"><link rel="stylesheet" href="./navigation.css?v=theme1"></head>
 <body class="portal-body"><header class="site-header"></header><main class="page-main">
 <nav class="method-nav" aria-label="识别方法"></nav><div class="page-heading"><h1>基读识别<span data-help="基读说明">在本地提取 PDF 文字、表格和扫描页，不调用大模型。解析结果会更新图谱。</span></h1><button id="refreshBtn" class="button secondary" type="button">刷新</button></div>
 <details open class="local-records" data-record-kinds="task" data-record-route="basic"><summary>识别任务</summary><div data-record-list role="region" aria-label="识别任务">正在读取…</div></details>
@@ -42,4 +44,4 @@
         <div class="card-title-row"><div><h2>PDF资料与解析状态</h2></div><span id="documentSummary" class="badge">加载中</span></div>
         <div class="table-wrap"><table class="data-table document-table"><thead><tr><th>文件</th><th>大小</th><th>类型 / 页数</th><th>逐页策略</th><th>抽取产物</th><th>状态</th></tr></thead><tbody id="documentRows"><tr><td colspan="6">加载中…</td></tr></tbody></table></div>
       </section>
-    <p id="artifactVersion" class="notice" aria-live="polite">正在核对成果版本…</p></main><script src="./navigation.js"></script><script src="./api.js"></script><script src="./recognition-job.js"></script><script src="./basic-recognition.js"></script><script src="./deletion.js"></script><script src="./record-actions.js"></script></body></html>
+    <p id="artifactVersion" class="notice" aria-live="polite">正在核对成果版本…</p></main><script src="./navigation.js?v=theme1"></script><script src="./api.js"></script><script src="./recognition-job.js"></script><script src="./basic-recognition.js"></script><script src="./deletion.js"></script><script src="./record-actions.js"></script></body></html>

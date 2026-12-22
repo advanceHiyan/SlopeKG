@@ -1,14 +1,8 @@
-"""Human-reviewed master identities; matching proposals never create masters.
-
-Source records and master IDs have separate lifecycles. These comparisons are
-identity hints, not engineering assessment rules or model confidence scores.
-"""
+"""Master identity is established by an explicit link or a scoped registry number."""
 import json
 import math
 import re
 import unicodedata
-from difflib import SequenceMatcher
-from functools import lru_cache
 
 
 class IdentityConflict(ValueError):
@@ -18,7 +12,7 @@ class IdentityConflict(ValueError):
 FIELDS = ('namespace', 'external_id', 'route_code', 'side', 'start_station_m', 'end_station_m',
           'start_station_raw', 'end_station_raw', 'station_system')
 LABELS = dict(zip(FIELDS, ('编号所属范围', '外部边坡编号', '路线', '左右侧', '起点桩号（米）', '终点桩号（米）', '起点原文', '终点原文', '里程体系')))
-MATCHING_VERSION = 'slope-identity-proposals/2'
+MATCHING_VERSION = 'slope-identity-explicit/3'
 
 
 def normalized(value):
@@ -33,23 +27,6 @@ def schema(db):
       CREATE TABLE IF NOT EXISTS slope_identity_events(
         id INTEGER PRIMARY KEY, slope_id TEXT NOT NULL REFERENCES slopes(id), at TEXT NOT NULL, payload TEXT NOT NULL);
     ''')
-
-
-def from_label(label):
-    text = normalized(label)
-    result = {}
-    roads = set(re.findall(r'(?<![A-Z0-9])[GSXY]\d{2,4}(?!\d)', text))
-    if len(roads) == 1:
-        result['route_code'] = roads.pop()
-    sides = {side for side in ('左', '右') if side in text}
-    if len(sides) == 1:
-        result['side'] = sides.pop()+'侧'
-    stations = re.findall(r'K(\d+)\+(\d+(?:\.\d+)?)', text)
-    if len(stations) == 2:
-        values = [int(k)*1000+float(m) for k, m in stations]
-        if values[0] <= values[1] and all(float(m) < 1000 for _, m in stations):
-            result.update(start_station_m=values[0], end_station_m=values[1])
-    return result
 
 
 def validate_attributes(value):
@@ -170,54 +147,6 @@ def save_profile(db, slope_id, body):
     return profile(db, slope_id)
 
 
-_SIDE_RANGE = re.compile(r'([GSXYCZ]\d{2,5})?K\d+\+\d{1,3}(?:\.\d+)?[-~—–至]K\d+\+\d{1,3}(?:\.\d+)?[、,。()·:]*([左右]侧)')
-
-
-def _same_range(text, attrs):
-    location = from_label(text)
-    return (all(key in location and location[key] == attrs.get(key) for key in ('start_station_m', 'end_station_m'))
-            and all(road == normalized(attrs.get('route_code')) for road in re.findall(r'[GSXYCZ]\d{2,5}', text)))
-
-
-def _side_references(obj, attrs):
-    """Only this object's original excerpts may raise a warning. Never infer an adopted side."""
-    rows = set()
-    for fact in obj.get('facts', []):
-        raw = fact.get('raw', {})
-        if (raw.get('field_code') != 'side' or fact.get('issues')
-                or fact.get('attribute_mapping_status') == 'conflict'):
-            continue
-        for ref in fact.get('evidence') or []:
-            page, quote = ref.get('physical_page') or ref.get('page'), str(ref.get('quote') or '').strip()
-            if type(page) is not int or page < 1 or not quote:
-                continue
-            text = normalized(quote)
-            sides = set(re.findall('[左右]侧', text))
-            if len(sides) != 1 or re.search('左右侧|两侧|双侧|对侧', text):
-                continue
-            if re.search(r'K\d+\+', text):
-                if not _same_range(text, attrs):
-                    continue
-            elif any(road != normalized(attrs.get('route_code')) for road in re.findall(r'[GSXYCZ]\d{2,5}', text)):
-                continue
-            rows.add((page, sides.pop(), quote))
-    return rows
-
-
-@lru_cache(maxsize=8)
-def _side_pages(verified_pdf, route, start, end):
-    """Use native text only, on demand after a conflict. Cache page references, never the PDF."""
-    import fitz
-    attrs = dict(route_code=route, start_station_m=start, end_station_m=end)
-    rows = set()
-    with fitz.open(verified_pdf) as pdf:
-        for page in pdf:
-            for match in _SIDE_RANGE.finditer(normalized(page.get_text())):
-                if _same_range(match[0], attrs):
-                    rows.add((page.number + 1, match[2], match[0]))
-    return tuple(sorted(rows))
-
-
 def source_identity(db, binding, cache=None):
     cache = cache if cache is not None else {}
     root = db.execute('SELECT * FROM bindings WHERE id=?', (binding['group_id'],)).fetchone()
@@ -252,12 +181,7 @@ def source_identity(db, binding, cache=None):
         evidence.append({'field':field, 'value':val, 'evidence':original, 'fact_id':fact_id})
     for item in local + ancestors:
         inherited = item in ancestors
-        # A smart-recognition display name is not a location observation.
-        # Only the current worksite's verified, dictionary-coded cells may match a dossier.
-        if not agent:
-            for field, val in from_label(item.get('label','')).items():
-                if not inherited or field == 'route_code':
-                    add(field, val, [item.get('object',{}).get('source',{})])
+        # Titles and prose are for review. Only structured source fields describe identity.
         for fact in item.get('facts', []):
             if fact.get('issues') or not fact.get('evidence'): continue
             raw = fact['raw']
@@ -280,7 +204,7 @@ def source_identity(db, binding, cache=None):
             if field == 'external_id':
                 scope = raw.get('namespace')
                 if not isinstance(scope, str) or not scope.strip():
-                    alternatives.append({'label': '外部边坡编号（缺少编号所属范围）', 'value': val,
+                    alternatives.append({'field':field, 'label': '外部边坡编号（缺少编号所属范围）', 'value': val,
                                          'evidence': original, 'fact_id': raw.get('id', '')})
                     continue
                 add('namespace', scope.strip(), original, raw.get('id'))
@@ -304,23 +228,16 @@ def source_identity(db, binding, cache=None):
             add(field, val, original, raw.get('id'))
     conflicts = []
     for field, choices in values.items():
-        if field in attrs:
-            choices.add(str(attrs[field]))
         def equivalent(value):
             if field.endswith('_m'):
                 try:
                     return str(float(value))
                 except (ValueError, TypeError):
                     pass
-            if field == 'side':
-                value = {'左': '左侧', '右': '右侧', 'left': '左侧', 'right': '右侧'}.get(value, value)
             return normalized(value)
         if len({equivalent(c) for c in choices}) == 1:
             attrs[field] = next(iter(choices))
-            if field == 'side':
-                attrs[field] = {'左': '左侧', '右': '右侧', 'left': '左侧', 'right': '右侧'}.get(attrs[field], attrs[field])
         else:
-            attrs.pop(field, None)
             conflicts.append(LABELS[field]+'在本来源中有不同表述：'+' / '.join(sorted(choices)))
     if bool(attrs.get('namespace')) != bool(attrs.get('external_id')):
         attrs.pop('namespace', None)
@@ -334,24 +251,17 @@ def source_identity(db, binding, cache=None):
                     raise ValueError()
             except (ValueError, TypeError):
                 attrs.pop(key, None)
-    if any(label+'在本来源中有不同表述' in message for message in conflicts
-           for label in ('里程体系','起点原文','终点原文')) or any(
+    if any(k in values and k not in attrs for k in ('station_system','start_station_raw','end_station_raw')) or any(
             key in attrs and not re.fullmatch(r'(?:K\d+\+\d{1,3}(?:\.\d+)?|\d+(?:\.\d+)?)', normalized(attrs[key]))
             for key in ('start_station_raw','end_station_raw')):
         attrs.pop('start_station_m',None)
         attrs.pop('end_station_m',None)
-    label = normalized(obj.get('label'))
-    mixed = (not agent and '左侧' in label and '右侧' in label and not re.search('左右侧|双侧|两侧|对侧|左侧[、和及与/]右侧|右侧[、和及与/]左侧', label)
-             and _same_range(label, attrs))
-    refs = _side_references(obj, attrs)
-    side_conflict = any(c.startswith(LABELS['side']) for c in conflicts)
-    if mixed or len({side for _, side, _ in refs}) > 1:
-        attrs.pop('side', None)
-        if not side_conflict:
-            conflicts.append('左右侧在当前对象名称中有矛盾，请核对原件。' if mixed else '左右侧在当前对象的原文中有矛盾，请核对原件。')
-        side_conflict = True
+    side_conflict = 'side' in values and 'side' not in attrs
+    refs = {(ref['physical_page'], item['value'], ref.get('quote', ''))
+            for item in evidence if side_conflict and item['field'] == 'side'
+            for ref in item['evidence'] if type(ref.get('physical_page')) is int}
     result = {'label': root['label'], 'attributes': attrs, 'conflicts': conflicts, 'evidence': evidence,
-              'side_conflict': side_conflict, 'side_evidence': sorted(refs) if side_conflict else [],
+              'side_conflict': side_conflict, 'side_evidence': sorted(refs),
               'alternatives':alternatives, 'binding_id': root['id'], 'group_id': root['group_id']}
     cache[root['id']] = result
     return result
@@ -400,44 +310,29 @@ def compare(attrs, target):
     return reasons, conflicts
 
 
-def proposals(db, source, *, target_id='', include_all=False):
-    attrs, name = source['attributes'], normalized(source['label'])
+def registry_key(attrs):
+    key = (normalized(attrs.get('namespace')), normalized(attrs.get('external_id')))
+    return key if all(key) else None
+
+
+def proposals(db, source):
+    """Offer all dossiers for manual review. Only registry keys identify a dossier."""
+    attrs = source['attributes']
+    key = registry_key(attrs)
+    registered = db.execute(
+        'SELECT slope_id FROM slope_identity_keys WHERE namespace=? AND external_id=?', key
+    ).fetchone() if key else None
     rows = []
-    for slope in db.execute('SELECT * FROM slopes ORDER BY id'):
-        target = profile(db, slope['id'])
-        reasons, conflicts = compare(attrs, target['attributes'])
-        # Only current source assignments contribute aliases. Releasing a wrong
-        # binding removes its influence without erasing the historical decision.
-        aliases = [normalized(slope['name']), *[normalized(r[0]) for r in db.execute('SELECT label FROM bindings WHERE slope_id=?', (slope['id'],))]]
-        score = 0
-        if name and name in aliases:
-            score = 70;reasons.append('名称或已确认来源别名一致')
-        elif name and max((SequenceMatcher(None, name, alias).ratio() for alias in aliases), default=0) >= .8:
-            score = 25;reasons.append('名称相近，仅供核对')
-        if '桩号范围一致' in reasons:
-            score = max(score, 90 if '路线一致' in reasons and '左右侧一致' in reasons else 60)
-        elif '桩号范围部分重合，边界需核对' in reasons and '路线一致' in reasons:
-            score = max(score, 50)
-        key = (normalized(attrs.get('namespace')), normalized(attrs.get('external_id')))
-        if all(key) and any((k['namespace'], k['external_id']) == key for k in target['keys']):
-            score = 100;reasons.append('已登记的外部编号及所属范围一致')
-        if include_all or slope['id'] == target_id or score:
-            position = ('route_code', 'side', 'start_station_m', 'end_station_m')
-            missing = [LABELS[k] for k in position if k not in attrs or k not in target['attributes']]
-            if conflicts or source.get('conflicts'):
-                status = '有冲突'
-            elif missing or any(attrs[k] != target['attributes'][k] for k in position[2:]):
-                status = '待核对'
-                if missing:
-                    reasons.append('缺少可对照的'+'、'.join(missing))
-            else:
-                status = '位置一致'
-            rows.append({'slope_id': slope['id'], 'name': slope['name'], 'revision': target['revision'],
-                         'attributes': target['attributes'],
-                         'position_status': status,
-                         'rank': score, 'reasons': reasons, 'conflicts': conflicts,
-                         'requires_review': True})
-    return sorted(rows, key=lambda r: (bool(r['conflicts']), -r['rank'], r['slope_id']))
+    for slope in db.execute('SELECT * FROM slopes ORDER BY name, id'):
+        target = {k:slope[k] for k in FIELDS if slope[k] is not None}
+        reasons, conflicts = compare(attrs, target)
+        same_key = bool(registered and registered['slope_id'] == slope['id'])
+        if same_key:
+            reasons.append('已登记的外部编号及所属范围一致')
+        rows.append({'slope_id':slope['id'], 'name':slope['name'], 'revision':slope['revision'],
+                     'attributes':target, 'registered':same_key, 'reasons':reasons,
+                     'conflicts':conflicts, 'requires_review':True})
+    return rows
 
 
 def preview(paths, *, binding_id='', slope_id='', namespace='', external_id=''):
@@ -457,22 +352,14 @@ def preview(paths, *, binding_id='', slope_id='', namespace='', external_id=''):
         if not binding:
             raise KeyError('待核对来源不存在')
         source = source_identity(db, binding)
-        attrs = source['attributes']
-        if source['side_conflict'] and {'start_station_m','end_station_m'} <= attrs.keys():
-            try:
-                pdf = lib.source_file(paths, binding['source_hash'], db=db)
-                refs = _side_pages(pdf, attrs.get('route_code'), attrs['start_station_m'], attrs['end_station_m'])
-                source['side_evidence'] = sorted(set(source['side_evidence']).union(refs))
-            except (OSError, RuntimeError, ValueError, KeyError):
-                source['side_evidence_error'] = '暂时无法核对原件页码，请打开原件复核。'
         source['side_evidence'] = [dict(page=p, side=s, quote=q) for p,s,q in source['side_evidence']]
-        candidates = proposals(db, source, target_id=slope_id or binding['slope_id'] or '')
+        candidates = proposals(db, source)
         related = [dict(r) for r in db.execute('SELECT id,revision,slope_id FROM bindings WHERE group_id=? AND slope_id IS ?',
                                                (binding['group_id'], binding['slope_id']))]
         return {'source': source, 'binding': dict(binding), 'candidates': candidates,
                 'related': related, 'auto_linked': False,
                 'matching_version': MATCHING_VERSION,
-                'policy': '新来源先保存；匹配仅建议；核对后关联已有主档或新建主档'}
+                'policy': '只有编号和所属范围同时明确才对应已登记档案，其余由核对人选择。'}
 
 
 def update(paths, body):
@@ -493,10 +380,6 @@ def create(paths, body):
         raise ValueError('请填写有效边坡名称')
     with lib.database(paths) as db:
         db.execute('BEGIN IMMEDIATE')
-        candidates = proposals(db, {'label': name.strip(), 'attributes': attrs})
-        if any(c['rank'] >= 70 and not c['conflicts'] for c in candidates):
-            if body.get('distinct_confirmed') is not True or not str(body.get('distinct_reason', '')).strip():
-                raise IdentityConflict('可能已有同一边坡，请先查找已有身份；确为不同边坡时填写区分依据')
         slope_id = 'slope-' + uuid.uuid4().hex
         db.execute('INSERT INTO slopes(id,name,created_at) VALUES(?,?,?)', (slope_id, name.strip(), lib.now()))
         result = save_profile(db, slope_id, {**body, 'revision': 0, 'attributes': attrs,

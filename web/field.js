@@ -18,10 +18,8 @@
   let places = [], results = [], entries = [], notes, busy = false;
   let generation = 0, retryFrom = null, retryHint = '';
   function extraName(p) {
-    if (!p.range) return '';
-    const extra=p.name.replace(p.route,'').replace(/K\d+\+\d+(?:\.\d+)?/gi,'')
-      .replace(/^[\s~～—–-]*(?:至)?\s*/, '').trim();
-    return /^(?:左侧|右侧)?(?:边坡)?$/.test(extra) ? '' : extra;
+    if (!p.range || [p.route,p.range,p.side].includes(p.name)) return '';
+    return p.name;
   }
   const title = p => [p.route, p.range || p.name, p.side, extraName(p)].filter(Boolean).join(' ');
   const address = p => '<span class="road">' + esc(p.route || '路线待补') + '</span>' +
@@ -104,13 +102,12 @@
   }
   function showHistory(data) {
     entries = excerpts(data.evidence || []);
-    const {rows:found, text} = answer(entries, 'history');
-    $('history').innerHTML = found.length ? showRows(found, 2) +
-      (text.startsWith('报告里说的') ? '<p class="meaning">' + esc(text) + '</p>' : '') :
+    const {rows:found} = answer(entries, '', 'disaster_history');
+    $('history').innerHTML = found.length ? showRows(found, 2) :
       entries.length ? '<p>没有查到明确的灾害经过。可按关键词查旧报告。</p>' :
       data.has_sources ? '<p>这处档案还没有已采用的报告摘录。</p>' :
       '<p>还没有关联报告。没有记录也不能说明这里安全。</p>';
-    $('prompts').innerHTML = topics.filter(t => t.title && t.key !== 'history').map(t =>
+    $('prompts').innerHTML = topics.filter(t => t.key !== 'disaster_history').map(t =>
       '<button data-topic="' + t.key + '">' + esc(t.title) + '<span aria-hidden="true">›</span></button>').join('');
     $('questions').hidden = !entries.length;
     if (entries.length) {
@@ -120,7 +117,7 @@
         const url = '/api/slope-library/figure?' + new URLSearchParams({snapshot:photo.snapshot_id, index:photo.index, view:'field'});
         $('history').insertAdjacentHTML('afterbegin', '<button class="photo" data-page="' + i + '">' +
           '<img src="' + esc(url) + '" alt="' + esc(photo.caption) + '">' +
-          '<span>同桩号旧照 · 位置待核对</span><span>看第 ' + photo.page + ' 页 ↗</span></button>');
+          '<span>档案关联照片</span><span>看第 ' + photo.page + ' 页 ↗</span></button>');
         $('history').querySelector('.photo img').onerror = e => { e.target.parentElement.hidden = true; };
         break;
       }
@@ -129,7 +126,7 @@
     }
   }
   function search(text, title) {
-    const result = answer(entries, text);
+    const result = answer(entries, text, title ? text : undefined);
     $('answer').innerHTML = '<h3>' + esc(title || text) + '</h3><p>' + esc(result.text) + '</p>' + showRows(result.rows, 3);
     $('answer').focus({preventScroll:true});
     $('answer').scrollIntoView({block:'nearest'});
@@ -218,6 +215,7 @@
     $('where').textContent = title(p);
     document.title = title(p) + ' · 查边坡';
     $('toLibrary').href = $('libraryLink').href = './slope-library.html?' + target + '#attributes';
+    $('analysisLink').href = './analysis.html?' + target;
     $('refresh').onclick = load;
     load();
   }

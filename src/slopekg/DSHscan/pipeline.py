@@ -83,7 +83,7 @@ def _check_cell(f, spec, objects, evidence, auxiliary):
         if not isinstance(f.get(key),str):
             raise ValueError(key+' 必须为字符串')
     quotes = [r['quote'] for r in evidence]
-    form_audit.check_calculation_scope(f, objects, quotes)
+    form_audit.check_optional_fields(f, objects)
     # The same evidence must support the optional axes on notes and on cells.
     if (f['attribute_mapping_status']=='mapped' and f['status']=='ok'
             or f.get('calculation_unit') or f.get('related_subjects')):
@@ -106,10 +106,7 @@ def _check_cell(f, spec, objects, evidence, auxiliary):
     if f['status'] != 'ok':
         return  # An actual uncertainty remains explicit and cannot be offered for adoption.
     check_owner(spec,source['type'],f['scope_kind'],f['scope'])
-    value = cell(f,spec,slope_id=obj['id'],kind=source.get('type'),quotes=quotes)
-    scenario = value['fact_scope']['scenario']
-    if scenario['status'] == 'known' and f.get('scenario') and not scenario['code']:
-        f['original_scenario'], f['scenario'] = f['scenario'], ''
+    cell(f,spec,slope_id=obj['id'],kind=source.get('type'),quotes=quotes)
 
 
 def validate_outputs(workspace, manifest, tool_calls=()):
@@ -307,7 +304,7 @@ def validate_outputs(workspace, manifest, tool_calls=()):
                 cited = sorted({r['physical_page'] for r in evidence})
                 fact_issue(f"{f['id']} 原页 {cited} 填表校验，{exc}", 'form_cell')
         f['validation_status'] = 'quarantined' if f['validation_errors'] else 'valid'
-    site_review = form_audit.review(by_id, facts, specs, issue) if attribute_contract else []
+    site_review = form_audit.review(by_id, facts) if attribute_contract else []
     valid_pages = []
     for index, page in enumerate(pages):
         if not isinstance(page.get('document_id'), str) or type(page.get('physical_page')) is not int:

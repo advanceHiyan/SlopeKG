@@ -83,7 +83,8 @@ test('failed zero-result task puts truthful recovery before collapsed technical 
   const details=panel.querySelector('details');assert.ok(details);assert.equal(details.open,false);
   const visible=panel.cloneNode(true);visible.querySelector('details').remove();
   assert.doesNotMatch(visible.textContent,/已有候选已保留|Missing deliverable|D:\/private|ConnectionAbortedError/);
-  assert.match(visible.textContent,/连接.*中断/);
+  assert.match(visible.textContent,/识别未完成.*技术详情/s);
+  assert.match(details.textContent,/ConnectionAbortedError/);
   const retry=panel.querySelector('[data-resume]');assert.ok(retry);
   assert.match(visible.textContent,/再次调用模型/);
   assert.equal(retry.compareDocumentPosition(details)&p.w.Node.DOCUMENT_POSITION_FOLLOWING,p.w.Node.DOCUMENT_POSITION_FOLLOWING);

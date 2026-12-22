@@ -155,9 +155,9 @@ class SourceBook:
 def _recognition(data, db, key, sha, bindings):
     used = {}
     for row in data['rows']:
-        ref = row.get('candidate_reference') or {}
-        if ref.get('snapshot_id') == key:
-            used[ref['binding_id'], ref['fact_index']] = row['record_id']
+        for ref in [row.get('candidate_reference') or {}, *row.get('supporting_sources', [])]:
+            if ref.get('snapshot_id') == key and 'fact_index' in ref and 'binding_id' in ref:
+                used[ref['binding_id'], ref['fact_index']] = row
     # Unassigned excerpts can explain a missing value but are not adopted facts of this slope.
     entries = db.execute('''SELECT r.binding_id,r.payload,b.label,b.slope_id,b.subject_id
         FROM records r JOIN bindings b ON b.id=r.binding_id
@@ -168,14 +168,34 @@ def _recognition(data, db, key, sha, bindings):
         binding_id = entry['binding_id']
         binding = bindings.get(binding_id, {})
         for index, fact in enumerate(obj['facts']):
+            adopted = used.get((binding_id, index))
+            if adopted:
+                _measurement_scope(adopted, fact['raw'], key, binding_id, index)
             row = dict(document_id=sha, snapshot_id=key, binding_id=binding_id, fact_index=index,
                        object_label=entry['label'], subject_id=entry['subject_id'],
                        slope_id=entry['slope_id'], identity_ready=binding.get('identity_ready', False),
                        identity_issues=binding.get('identity_issues', []),
-                       adopted_record_id=used.get((binding_id, index)), **fact)
+                       adopted_record_id=adopted['record_id'] if adopted else None, **fact)
             data['recognition'].append(row)
             if fact.get('attribute_mapping_status') == 'gap' or fact['raw'].get('field_code') == '@gap':
                 data['gaps'].append(row)
+
+
+def _measurement_scope(adopted, raw, snapshot, binding, index):
+    """Read the explicit measurement type from the exact adopted source, never a supporting quote."""
+    if adopted['field_code'] != 'monitoring.measurement':
+        return
+    scope = adopted['fact_scope']
+    ref = adopted.get('candidate_reference') or {}
+    if (scope.get('measurement') or adopted['source'].get('kind') != 'document_excerpt'
+            or (ref.get('snapshot_id'), ref.get('binding_id'), ref.get('fact_index')) != (snapshot, binding, index)
+            or raw.get('field_code') != adopted['field_code'] or raw.get('value') != adopted['raw_value']
+            or raw.get('unit') != adopted['unit'] or raw.get('time') != scope['observation_time']['raw']):
+        return
+    fields = raw.get('measurement') or raw
+    if isinstance(fields, dict) and fields.get('type'):
+        scope['measurement'] = {k: fields[k] for k in ('metric', 'type', 'basis', 'direction', 'datum', 'start')
+                                if isinstance(fields.get(k), str) and fields[k]}
 
 
 def _matching_doc(run, key, snap):

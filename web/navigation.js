@@ -14,9 +14,87 @@
       <a class="app-feedback" aria-label="提反馈" href="${feedbackForm}" target="_blank"
          rel="noopener noreferrer" referrerpolicy="no-referrer" title="在新标签页打开飞书反馈表"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M8 18H6l-3 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4v7a4 4 0 0 1-4 4H8Z"/><path d="M8 9h8m-8 4h5"/></svg>反馈</a>
       <a class="app-settings" href="./settings.html" title="设置" aria-label="设置"${settingsCurrent}><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M10 2h4l.6 2.6 2 .9 2.4-.8 2 3.5-1.8 1.8v4l1.8 1.8-2 3.5-2.4-.8-2 .9L14 22h-4l-.6-2.6-2-.9-2.4.8-2-3.5 1.8-1.8v-4L3 8.2l2-3.5 2.4.8 2-.9Z"/><circle cx="12" cy="12" r="3.4"/></svg></a>`;
+  // 目录及首帧恢复在 theme.js 完成。两种页头和设置页共用同一组操作。
+  function installThemes(tools) {
+    const catalog = window.SlopeKGTheme;
+    if (!catalog?.themes.size) return;
+    const {key, themes, apply} = catalog;
+    const trigger = document.createElement('button');
+    trigger.type = 'button';
+    trigger.className = 'theme-trigger';
+    trigger.setAttribute('aria-label', '切换主题');
+    trigger.setAttribute('popovertarget', 'theme-picker');
+    trigger.innerHTML = '<svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18h1a2 2 0 0 0 1.6-3.2 2 2 0 0 1 1.6-3.2h1.3A3.5 3.5 0 0 0 21 11c0-4.5-4.2-8-9-8Z"/><path stroke-width="2.8" d="M7 13h.01M9 8.5h.01M14 7.5h.01M17 11h.01"/></svg>';
+    const picker = document.createElement('div');
+    picker.id = 'theme-picker';
+    picker.setAttribute('popover', 'auto');
+    picker.setAttribute('role', 'group');
+    picker.setAttribute('aria-label', '显示主题');
+    picker.innerHTML = '<strong>显示主题</strong>';
+    tools.prepend(trigger);
+    tools.after(picker);
+    function position() {
+      const rect = trigger.getBoundingClientRect();
+      picker.style.top = Math.round(rect.bottom + 6) + 'px';
+      picker.style.right = Math.max(8, document.documentElement.clientWidth - rect.right - 48) + 'px';
+    }
+    picker.addEventListener('beforetoggle', position);
+    window.addEventListener('resize', position);
+    const settings = document.querySelector('.theme-choices');
+    const options = [];
+    function sync() {
+      const current = document.documentElement.dataset.theme;
+      trigger.title = '显示主题 · ' + themes.get(current);
+      for (const button of options) button.setAttribute('aria-pressed', String(button.value === current));
+    }
+    for (const group of [picker, settings]) {
+      if (!group) continue;
+      for (const [id, name] of themes) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'theme-option';
+        button.value = id;
+        const sample = document.createElement('span');
+        sample.className = 'theme-sample';
+        sample.dataset.theme = id;
+        sample.setAttribute('aria-hidden', 'true');
+        button.append(sample, name);
+        button.addEventListener('click', () => {
+          apply(id);
+          sync();
+          const status = document.getElementById('theme-status');
+          try {
+            localStorage.setItem(key, id);
+            if (status) status.textContent = '已保存到当前浏览器。';
+          } catch {
+            if (status) status.textContent = '浏览器禁用了存储，主题仅在本页生效。';
+          }
+          if (group === picker) {
+            picker.hidePopover();
+            trigger.focus({preventScroll:true});
+          }
+        });
+        options.push(button);
+        group.append(button);
+      }
+    }
+    sync();
+    window.addEventListener('storage', event => {
+      if (event.key === key || event.key === null) {
+        apply(event.newValue);
+        sync();
+      }
+    });
+    window.addEventListener('pageshow', event => {
+      if (!event.persisted) return;
+      try { apply(localStorage.getItem(key)); sync(); } catch { /* 保留本页选择 */ }
+    });
+  }
+
   const fieldTools = document.querySelector('.mast .app-tools');
   if (fieldTools) {
     fieldTools.innerHTML = tools;
+    installThemes(fieldTools);
     return;
   }
 
@@ -26,6 +104,7 @@
     ['pdf-ingestion.html', '识别任务'],
     ['slope-library.html', '边坡资料库'],
     ['rules.html', '规则库'],
+    ['analysis.html', '专业分析'],
   ];
   const moreLinks = [
     ['overview.html', '项目总览'],
@@ -94,6 +173,7 @@
       <details class="app-more"><summary>后台管理${chevron}</summary><div>${moreLinks.map(link).join('')}</div></details>
     </nav>
     <nav class="app-tools" aria-label="辅助操作">${tools}</nav></div>`;
+  installThemes(header.querySelector('.app-tools'));
   const toggle = header.querySelector('.app-menu-toggle');
   const nav = header.querySelector('.app-nav');
   const more = header.querySelector('.app-more');
@@ -147,7 +227,7 @@
     if (more.open) { more.open = false; more.querySelector('summary').focus(); }
     else if (toggle.getAttribute('aria-expanded') === 'true') { collapseNav(); toggle.focus(); }
   });
-  window.matchMedia?.('(max-width: 760px)').addEventListener?.('change', collapseNav);
+  window.matchMedia?.('(max-width: 860px)').addEventListener?.('change', collapseNav);
   // Supplemental help floats beside its label; required actions stay in the page.
   const helpEntries = new Map();
   let activeHelp = null, pinnedHelp = false, helpTimer, helpNumber = 0;

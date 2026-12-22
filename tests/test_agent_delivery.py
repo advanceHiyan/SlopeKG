@@ -166,6 +166,21 @@ class DeliveryTests(unittest.TestCase):
         self.assertEqual([sha(f) for f in files],before)
         self.assertEqual(result,handle(self.paths,self.preview))
 
+    def test_explicit_original_scenario_is_compared_exactly_without_changing_frozen_values(self):
+        path=self.root/'workspace/outputs/facts.jsonl'
+        original=dict(json.loads(path.read_text(encoding='utf8')),scenario='other',condition='组合甲')
+        path.write_text(json.dumps(original),encoding='utf8')
+        frozen=self.run_data['documents'][0]['facts'][0]
+        frozen.update(scenario='',original_scenario='other',condition='组合甲')
+        before=frozen.copy()
+        verified_run(self.paths,self.run_data)
+        self.assertEqual(frozen,before)
+        for changes in ({'original_scenario':'storm'}, {'scenario':'other'}, {'condition':'组合乙'},
+                        {'value':'12'}, {'original_scenario':''}):
+            with self.subTest(changes=changes), self.assertRaisesRegex(ValueError,'交付值与任务记录不一致'):
+                frozen.update(before|changes)
+                verified_run(self.paths,self.run_data)
+
     def test_incompatible_versions_cannot_reenter_via_run_or_an_archived_snapshot(self):
         from slopekg.library import slope_library
         with self.assertRaisesRegex(ValueError,'重新识别'):

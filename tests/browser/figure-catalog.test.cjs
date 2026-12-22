@@ -38,15 +38,15 @@ async function openDocument(t, {noCases=false}={}) {
   return selector=>w.document.querySelector(selector);
 }
 
-test('case suggestions keep source indices and change with the selected slope',async t=>{
+test('captions and legacy suggestions never assign images to slopes',async t=>{
   const $=await openDocument(t);
-  assert.match($('[data-case-figures] summary').textContent,/1 项，归属待核对/);
-  assert.equal($('[data-case-figures] a').getAttribute('href'),'/figure?snapshot=current&index=1');
-  assert.equal($('[data-case-figures] a+a').getAttribute('href'),'/source/abc#page=4');
-  $('[data-case="two"]').click();
-  assert.match($('[data-case-figures]').textContent,/剖面图/);
-  assert.doesNotMatch($('[data-case-figures]').textContent,/现场照片/);
-  assert.equal($('[data-case-figures] a').getAttribute('href'),'/figure?snapshot=current&index=4');
+  for(const id of ['two','one']){
+    $('[data-case="'+id+'"]').click();
+    assert.equal($('[data-case-figures]'),null);
+    assert.ok($('[data-figure-catalog] a[href="/figure?snapshot=current&index=1"]'));
+    assert.ok($('[data-figure-catalog] a[href="/source/abc#page=4"]'));
+    assert.ok($('[data-figure-catalog] a[href="/figure?snapshot=current&index=4"]'));
+  }
 });
 
 test('bookmarks, confirmed figures and raw fragments stay in the document gallery',async t=>{
@@ -55,7 +55,7 @@ test('bookmarks, confirmed figures and raw fragments stay in the document galler
   assert.match(gallery.textContent,/PDF 书签「K1\+100~K1\+200 图纸/);
   assert.equal(gallery.querySelector('script'),null);
   assert.match(gallery.textContent,/已确认照片/);
-  assert.doesNotMatch($('[data-case-figures]').textContent,/已确认|书签|碎片/);
+  assert.equal($('[data-case-figures]'),null);
   assert.equal($('[data-embedded-figures]').open,false);
   assert.equal($('[data-embedded-figures] a').getAttribute('href'),'/figure?snapshot=current&index=0');
 });

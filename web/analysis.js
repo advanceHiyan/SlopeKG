@@ -4,18 +4,20 @@
   const request = (path, body) => requestJson('/api/professional/'+path,
     body ? {method:'POST', body, timeoutMs:30000} : {});
   const $ = id => document.getElementById(id);
-  const rules = $('assessmentRules'), root = $('analysis'), slope = $('ra-slope');
+  const root = $('analysis'), slope = $('ra-slope');
+  let catalog = [], fieldNames = new Map();
+  const selectedMethod = new URLSearchParams(location.search).get('method');
   const historyList = $('ra-history'), method = $('ra-method'), start = $('ra-start');
   const pane = $('ra-report'), dialog = $('ra-evidence');
   const statuses = {queued:'等待开始',running:'分析中',complete:'已完成',partial:'部分完成',failed:'分析失败',cancelled:'已取消'};
   const areas = {findings:'研判结论',receipts:'计算过程',sources:'材料索引',notes:'备注与更正'};
   const active = t => ['queued','running'].includes(t?.status);
-  const rule = key => rules.catalog?.find(r=>r.method===key);
+  const rule = key => catalog.find(r=>r.method===key);
   const methodName = key => key ? rule(key)?.title || '其他发现' : '全部方法';
   const when = raw => raw ? new Date(raw).toLocaleString('zh-CN',{hour12:false}) : '';
   const label = t => [when(t.created),methodName(t.method),statuses[t.status]].join(' · ');
   const option = (key,name) => `<option value="${esc(key)}">${esc(name)}</option>`;
-  let task, items=[], area='findings', busy=false, timer, generation=0, initialized=false, ready=false;
+  let task, items=[], area='findings', busy=false, timer, generation=0, ready=false;
   const drafts = new Map();
   function setup(open) {
     $('ra-setup').hidden=!open;
@@ -23,11 +25,29 @@
     $('ra-new').textContent=open?'收起设置':'新建分析';
   }
   $('ra-new').onclick=()=>setup($('ra-setup').hidden);
-  function catalog() {
-    const old = method.value;
-    method.innerHTML = option('','全部方法')+(rules.catalog || []).map(r=>option(r.method,r.title)).join('');
-    method.value = old;
-    choices(task?.id);
+  async function loadCatalog() {
+    const error = $('ra-catalog-error');
+    error.hidden=true;
+    try {
+      const data=await window.SlopeKGProfessional.load();
+      catalog=data.rules;
+      fieldNames=new Map(data.fields.map(f=>[f.code, f.label || f.label_path]));
+    } catch {
+      error.hidden=false;
+      controls();
+      return;
+    }
+    method.innerHTML = option('','全部方法')+catalog.map(r=>option(r.method,r.title)).join('');
+    if (selectedMethod) {
+      method.value=selectedMethod;
+      if (!rule(selectedMethod)) {
+        const missing=new Option('原方法已不可用，请重新选择','',true,true);
+        missing.disabled=true;
+        method.add(missing,0);
+      }
+      setup(true);
+    }
+    if (items.length) choices(task?.id);
     function addLabels(schema) {
       for (const [key,spec] of Object.entries(schema?.properties||{})) {
         if (!Object.hasOwn(names,key) && spec.title) names[key]=spec.title.split(/[（；]/)[0]+
@@ -35,8 +55,9 @@
         addLabels(spec.items || spec);
       }
     }
-    for (const r of rules.catalog||[]) addLabels(r.input_schema);
+    for (const r of catalog) addLabels(r.input_schema);
     if (task) showReport();
+    controls();
   }
   function choices(id) {
     historyList.innerHTML = items.length ? items.map(t=>option(t.id,label(t))).join('') : option('','暂无报告');
@@ -57,22 +78,16 @@
     historyList.disabled = busy || !items.length;
     $('ra-refresh').disabled = busy;
     const running = items.find(t=>active(t) && t.method===method.value);
-    start.disabled = busy || !slope.value || !ready || !!(running && running.id===task?.id);
-    method.disabled = busy;
+    start.disabled = busy || !slope.value || !ready || !catalog.length || method.selectedOptions[0]?.disabled || !!(running && running.id===task?.id);
+    method.disabled = busy || !catalog.length;
     start.textContent = running ? (start.disabled?'分析进行中':'查看进行中的分析') : method.value ? '分析所选方法' : '开始分析';
     pane.querySelectorAll('[data-run],[data-post],form button').forEach(b=>{
       b.disabled=busy || (b.hasAttribute('data-run') && items.some(t=>active(t)&&t.method===b.dataset.run));
     });
   }
-  function locate() {
-    const url = new URL(location.href);
-    const opts = new URLSearchParams(url.hash.split('?')[1]);
-    for (const k of ['slope_id','id']) if (opts.has(k)) url.searchParams.set(k,opts.get(k));
-    return url;
-  }
   function remember() {
-    const url = locate();
-    if (!root.hidden) url.hash='analysis';
+    const url = new URL(location.href);
+    url.searchParams.delete('method');
     if (slope.value) url.searchParams.set('slope_id',slope.value);
     if (task) url.searchParams.set('id',task.id); else url.searchParams.delete('id');
     history.replaceState(null,'',url);
@@ -82,11 +97,12 @@
   }
   function follow() {
     clearTimeout(timer);
-    if (!busy && !root.hidden && active(task)) {
+    if (!busy && active(task)) {
       timer = setTimeout(()=>loadTask(task.id,true),2500);
     }
   }
   function clearReport() {
+    chat.detach();
     clearTimeout(timer);
     area='findings';
     task=null;
@@ -101,6 +117,7 @@
     const same=task?.id===t.id;
     if (!same) clearReport();
     task=t;
+    chat.attach(slope.value,t);
     const index=items.findIndex(item=>item.id===t.id);
     if (index===-1) items.unshift(t); else items[index]=t;
     choices(t.id);
@@ -150,6 +167,7 @@
       choices();
       controls();
       if (id && !items.some(t=>t.id===id)) {
+        chat.attach(slope.value);
         remember();
         historyList.selectedIndex=-1;
         captions();
@@ -161,14 +179,14 @@
         setup(true);
         $('ra-info').textContent='本坡暂无分析。选择全部方法或一项方法后，点击上方按钮生成报告。';
         remember();
+        chat.attach(slope.value);
       }
     } catch(e) {
       if (stamp===generation) { $('ra-info').textContent=''; problem(e); }
     }
   }
   async function init() {
-    initialized=true;
-    const params=locate().searchParams;
+    const params=new URLSearchParams(location.search);
     try {
       const {slopes}=await request('slopes');
       const sid=params.get('slope_id');
@@ -189,7 +207,7 @@
       }
       if (sid) slope.value=sid;
       await loadList(params.get('id'));
-    } catch(e) { initialized=false;problem(e); }
+    } catch(e) { problem(e); }
   }
   async function post(path,body) {
     if (busy) return;
@@ -233,42 +251,39 @@
     }
   }
 
-  function sourceName(key, doc, page) {
+  function sourceName(key, doc, page, view) {
+    if (doc?.temporary) return '临时附件·'+doc.label+(doc.pages>1 && page?' P.'+page:'');
     if (key.startsWith('D')) {
-      const multiple=Object.keys(task.sources).filter(k=>k.startsWith('D')).length>1;
+      const multiple=Object.keys(view.sources).filter(k=>k.startsWith('D')).length>1;
       return '原报告'+(multiple?' '+key.slice(1):'')+(page?' P.'+page:'');
     }
-    const file=doc?.label || '';
-    const name=file.match(/《(.+?)》/)?.[1] || file.replace(/\.[^.]+$/,'').replace(/-国标$/,'')
-      .replace(/^slope_risk_original_text.*$/,'专家评估思路图')
-      .replace(/（\d+来件）$/,'').replace(/^1110版/,'').replace(/附表(九|十).+评价表/,'附表$1');
-    const label=name.replace('边坡变形风险分级与识别判定条文','变形风险判据')
-      .replace('地质灾害危险性评估规范','地灾评估规范').replace('公路边坡监测试点技术指南','边坡监测指南');
-    const edition=file.includes('1110版')?'（11月10日）':file.includes('1127来件')?'（11月27日）':'';
-    return '条文·'+rules.plainNames(label || '规则原件')+edition+(page && doc?.pages>1?' P.'+page:'');
+    return '条文·'+(doc?.label || '规则原件')+(page && doc?.pages>1?' P.'+page:'');
   }
-  function original(key,page,caption) {
-    const doc=task.sources?.[key];
-    const name=caption || sourceName(key,doc,page);
+  function original(key,page,caption,view=task) {
+    const doc=view.sources?.[key];
+    const name=caption || sourceName(key,doc,page,view);
     if (!doc?.url || (page && !(page>0 && page<=doc.pages))) return `<span class="ra-warning">${esc(name)}（无法定位）</span>`;
     const url=new URL(doc.url,location.href);
     if (url.origin!==location.origin || !/^https?:$/.test(url.protocol)) return esc(name);
     if (page && (key.startsWith('D') || /\.pdf$/i.test(doc.label))) url.hash='page='+page;
-    const preview=page && /^D\d+$/.test(key) ? ` data-original="${key}" data-physical="${Number(page)}"` : '';
+    const preview=page && /^[DT]\d+$/.test(key) ? ` data-original="${key}" data-physical="${Number(page)}"` : '';
     const title=doc.label+(page?' · 第 '+page+' 页':'')+(preview?' · 查看原页':' · 打开原件');
     return `<a class="ra-source"${preview} target="_blank" rel="noopener" title="${esc(title)}" href="${esc(url)}">${esc(name)}${preview?'':' ↗'}</a>`;
   }
   const pageDialog=$('ra-page');
-  function openPage(key,page) {
-    const doc=task.sources[key], img=pageDialog.querySelector('img'), info=pageDialog.querySelector('p');
+  function openPage(key,page,view=task) {
+    const doc=view.sources[key], img=pageDialog.querySelector('img'), info=pageDialog.querySelector('p');
     const url=new URL(doc.url,location.href);
     url.hash='page='+page;
     pageDialog.querySelector('a').href=url;
-    pageDialog.querySelector('strong').textContent='PDF 文件第 '+page+' / '+doc.pages+' 页';
+    const photo=doc.mime?.startsWith('image/');
+    pageDialog.querySelector('a').textContent=photo?'打开图片 ↗':'打开 PDF ↗';
+    pageDialog.querySelector('strong').textContent=(doc.temporary?'临时附件 · ':'')+
+      (photo?'图片 '+page+' / '+doc.pages:'PDF 文件第 '+page+' / '+doc.pages+' 页');
     for(const button of pageDialog.querySelectorAll('[data-page-step]')){
       const next=page+Number(button.dataset.pageStep);
       button.disabled=next<1 || next>doc.pages;
-      button.onclick=()=>openPage(key,next);
+      button.onclick=()=>openPage(key,next,view);
     }
     info.textContent='正在读取原页…';
     img.classList.remove('zoom');
@@ -276,24 +291,22 @@
     img.onclick=()=>img.classList.toggle('zoom');
     img.onload=()=>{img.hidden=false; info.textContent=doc.label+' · 点击图片放大或还原';};
     img.onerror=()=>{info.textContent='无法读取原页，请核对档案来源或打开 PDF。';};
-    img.src='/api/slope-library/page?source='+encodeURIComponent(doc.id)+'&page='+page;
+    img.src=(doc.preview || '/api/slope-library/page?source='+encodeURIComponent(doc.id))+'&page='+page;
     if(!pageDialog.open) pageDialog.showModal();
     img.parentElement.scrollTo?.(0,0);
   }
   pageDialog.onclose=()=>pageDialog.querySelector('img').removeAttribute('src');
-  const receipt = code => task.receipts?.find(r=>r.id===code);
+  const receipt = (code,view=task) => view.receipts?.find(r=>r.id===code);
   const short = (s,n=15) => s.length>n ? s.slice(0,n)+'…' : s;
-  const fieldLabel = r => rules.fieldNames?.get(r.label) ||
-    (/^[a-z][\w.]+$/.test(r.label) ? r.subject || '资料摘录' : r.label) || '资料摘录';
+  const fieldLabel = r => fieldNames.get(r.label) ||
+    r.label || r.subject || '资料摘录';
   function calculationName(r) {
     const input=r.inputs || {};
     if (r.method==='monitor') {
-      const context=[r.title,...(r.refs||[]).map(k=>task.references?.[k]?.quote)].join(' ');
       const series=input.samples?.length;
-      const label=/缝宽|裂缝|裂隙/.test(context)?'裂缝监测':series?'监测序列':short(r.title||'监测速率');
-      return label+(series?' · '+series+' 次':'');
+      return short(r.title||'监测')+(series?' · '+series+' 次':'');
     }
-    const section=r.title?.match(/\d+\s*[-–]\s*\d+[′’']?/)?.[0];
+    const section=input.calculation_unit;
     if (r.method==='stability') return [section, input.mode, input.scenario, input.factor!=null?'系数 '+input.factor:
       input.requirement!=null?'要求值 '+input.requirement:input.before_scenario?'工况对照':'稳定性原判'].filter(Boolean).join('·');
     if (r.method==='gb_hazard') return ['表17',input.development && input.development+'发育',
@@ -303,8 +316,7 @@
       const subtotal=r.result.intermediates?.['确定项小计'];
       const hint=r.result.value!=null?'得分 '+number(r.result.value)+' 分':
         subtotal?'小计 '+number(subtotal)+' 分':'档位待定';
-      const scope=(r.title||'').replace(/附表[九十](?:[斜滑]坡危险性评价表)?/,'')
-        .replace(/(?:已确定分项的)?条件试算$/,'').replace(/^[\s·：]+|[\s·：]+$/g,'').trim();
+      const scope=r.title||'';
       const entries=Object.entries(input.values||{});
       const [field,v]=entries[0]||[];
       const single=entries.length===1 ? labelFor(field)+(v?.range?v.range.join('～')+(v.unit||''):'') : '';
@@ -319,53 +331,56 @@
     }
     return short(rule(r.method)?.title || r.title || '计算详情');
   }
-  function calculationLabel(r) {
+  function calculationLabel(r,view=task) {
     const name=calculationName(r);
-    const group=task.receipts.filter(c=>c.method===r.method && calculationName(c)===name);
+    const group=view.receipts.filter(c=>c.method===r.method && calculationName(c)===name);
     if (group.length<2) return name;
-    const qualifier=c=>short(prose(c.title).split(/[（\[]/)[0],20);
-    return name+'·'+(group.filter(c=>qualifier(c)===qualifier(r)).length===1?
-      qualifier(r):'分支 '+(group.indexOf(r)+1));
+    return name+'·'+r.id;
   }
-  function cite(key) {
-    const doc=key.match(/^([DN]\d+)(?::(\d+)(?:[-–—～~](\d+))?)?$/);
+  function cite(key,view=task) {
+    const doc=key.match(/^([DNT]\d+)(?::(\d+)(?:[-–—～~](\d+))?)?$/);
     if (doc) {
       const [,id,first,last]=doc;
-      if (last && +last>+first && +last<=task.sources?.[id]?.pages) {
-        return original(id,first)+'–'+original(id,last);
+      if (last && +last>+first && +last<=view.sources?.[id]?.pages) {
+        return original(id,first,null,view)+'–'+original(id,last,null,view);
       }
       if (last) return `<span class="ra-warning">${esc(key)}（页码范围待核对）</span>`;
-      return original(id,first);
+      return original(id,first,null,view);
     }
-    const calc=receipt(key), item=calc || task.references?.[key];
+    const calc=receipt(key,view), item=calc || view.references?.[key];
     if (!item) return `<span class="ra-warning">[${esc(key)}] 未找到依据</span>`;
-    const type=({A:'档案',F:'识别',U:'未采用'})[key[0]]||'资料';
+    const type=({A:'档案',F:'识别',U:'未采用',B:'历史报告',H:'历史依据'})[key[0]]||'资料';
     const label=fieldLabel(item);
     const object=item.subject?.split(' / ').at(-1);
-    const name=calc?'计算·'+calculationLabel(calc):type+'·'+
+    const name=calc?(key.startsWith('K')?'复算·':'计算·')+calculationLabel(calc,view):type+'·'+
       (object && object!==label && object.length<=10 ? object+'·':'')+short(label);
     const sources=calc?(item.refs||[]).map(k=> {
       const [id,page]=k.split(':');
-      return task.sources?.[id] ? task.sources[id].label+(page?' 第 '+page+' 页':'') :
-        task.references?.[k] ? fieldLabel(task.references[k]) : k;
-    }):[item.subject,fieldLabel(item),task.sources?.[item.document]?.label,item.page && '第 '+item.page+' 页',item.quote];
-    const title=[item.title,...sources,key].filter(Boolean).join(' · ');
-    return `<button type="button" class="ra-cite ${calc?'ra-calc':''}" data-cite="${esc(key)}" title="${esc(title)}">${esc(name)}</button>`;
+      return view.sources?.[id] ? view.sources[id].label+(page?' 第 '+page+' 页':'') :
+        view.references?.[k] ? fieldLabel(view.references[k]) : k;
+    }):[item.subject,fieldLabel(item),view.sources?.[item.document]?.label,item.page && '第 '+item.page+' 页',item.quote];
+    const origin=item.report_slot?'报告 '+item.report_slot+' · ':'';
+    const title=[item.report_created && when(item.report_created),item.title,...sources,key].filter(Boolean).join(' · ');
+    return `<button type="button" class="ra-cite ${calc?'ra-calc':''}" data-cite="${esc(key)}" title="${esc(title)}">${esc(origin+name)}</button>`;
   }
-  const citations = refs => refs?.length ? `<div class="ra-refs">${refs.map(cite).join('')}</div>` : '';
-  function prose(text) {
-    // Translate known method keys in saved prose. Never substitute inside URLs or generated markup.
-    return rules.plainNames(text).replace(/\b[a-z][a-z0-9_]*\b/g, word=>rule(word)?.title || word);
+  const citations = (refs,view=task) => refs?.length ? `<div class="ra-refs">${refs.map(k=>cite(k,view)).join('')}</div>` : '';
+  // 与 analysis_engine.references 共用同一显式引用语法。普通正文中的编号原样保留。
+  function inline(text, used,view=task) {
+    const link=key=>{used?.add(key); return cite(key,view);};
+    const tokens=view?.chat ? /\[(?<prefix>[DNT][1-9][0-9]*:|[BCH][1-9][0-9]*\.|[DNTFAUCBHKL])(?<start>[1-9][0-9]*)(?:[-～–—]\k<prefix>?(?<stop>[1-9][0-9]*))?\]/g :
+      /\[(?<prefix>[DN][1-9][0-9]*:|[DNFAUC])(?<start>[1-9][0-9]*)(?:[-～–—]\k<prefix>?(?<stop>[1-9][0-9]*))?\]/g;
+    return esc(text).replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>').replace(/`([^`]+)`/g,'$1')
+      .replace(tokens,(all,prefix,start,stop)=>{
+        if (!stop) return link(prefix+start);
+        const count=Number(stop)-Number(start)+1;
+        if (Math.max(start.length,stop.length)>10 || count<1 || count>10000) return all;
+        return Array.from({length:count},(_,i)=>link(prefix+(Number(start)+i))).join(' ');
+      });
   }
-  function inline(text) {
-    const tokens=/\[((?:[DN]\d+(?::\d+(?:[-–—～~]\d+)?)?|[FAUC]\d+))\]|(?<![a-zA-Z0-9_])([DN]\d+:\d+(?:[-–—～~]\d+)?|N\d+(?=\s*(?:[§表第“/？?]|仅有|导图|圆弧|风险|框架|双控|规则))|D\d+(?=原文)|C\d+(?![a-zA-Z0-9]))/g;
-    return esc(prose(text)).replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>').replace(/`([^`]+)`/g,'$1')
-      .replace(tokens,(all,bracket,bare)=>bracket || task.sources?.[bare.split(':')[0]] || receipt(bare) ?
-        cite(bracket||bare) : all);
-  }
-  function markdown(text) {
+  function markdown(text, refs,view=task) {
+    const used=new Set(), decorate=value=>inline(value,used,view);
     const lines=String(text||'').split(/\r?\n/).map(s=>s.trim());
-    const cells=s=>s.replace(/^\||\|$/g,'').split('|').map(c=>inline(c.trim()));
+    const cells=s=>s.replace(/^\||\|$/g,'').split('|').map(c=>decorate(c.trim()));
     let html='';
     for (let n=0;n<lines.length;n++) {
       const line=lines[n];
@@ -375,12 +390,12 @@
         n++;
         while (lines[n+1]?.includes('|')) html+='<tr>'+cells(lines[++n]).map(s=>`<td>${s}</td>`).join('')+'</tr>';
         html+='</tbody></table></div>';
-      } else if (/^#+\s/.test(line)) html+='<h4>'+inline(line.replace(/^#+\s+/,''))+'</h4>';
-      else if (/^[-*+]\s/.test(line)) html+='<p class="ra-bullet">'+inline(line.slice(2))+'</p>';
-      else if (/^>\s/.test(line)) html+='<blockquote>'+inline(line.slice(2))+'</blockquote>';
-      else html+='<p>'+inline(line)+'</p>';
+      } else if (/^#+\s/.test(line)) html+='<h4>'+decorate(line.replace(/^#+\s+/,''))+'</h4>';
+      else if (/^[-*+]\s/.test(line)) html+='<p class="ra-bullet">'+decorate(line.slice(2))+'</p>';
+      else if (/^>\s/.test(line)) html+='<blockquote>'+decorate(line.slice(2))+'</blockquote>';
+      else html+='<p>'+decorate(line)+'</p>';
     }
-    return html;
+    return html+citations(refs?.filter(k=>!used.has(k)),view);
   }
   const names={
     before:'原工况系数',after:'对照工况系数',before_scenario:'原工况',after_scenario:'对照工况',
@@ -422,7 +437,7 @@
     force_unit:'力的单位',source_symbol:'原符号',scope:'计算范围',supplied_ppt_static_forces:'给定参数下的静力计算',
     aggregation:'计算方法',sum_resistance_over_sum_driving:'总抗滑力与总下滑力之比',resistance_over_driving:'抗滑力与下滑力之比'
   };
-  const labelFor = key=>Object.hasOwn(names,key)?names[key]:rules.fieldNames?.get(key)||key;
+  const labelFor = key=>Object.hasOwn(names,key)?names[key]:fieldNames.get(key)||key;
   function number(n) {
     if (!Number.isFinite(n)) return String(n);
     if (n && Math.abs(n)<0.001) return Number(n.toPrecision(3)).toString();
@@ -434,8 +449,7 @@
       .replace(/(?<![\d.])\d+\.\d{5,}(?![\d.])/g,v=>number(Number(v)));
   }
   function calculationText(text) {
-    return pretty(rules.plainNames(text||'')).replace(/slices\[(\d+)\]\.?/g,(_,i)=>'第'+(+i+1)+'条 ')
-      .replace(/\b[a-z][a-z0-9_]*\b/g,labelFor);
+    return pretty(text||'');
   }
   function rowsTable(rows,key,unit) {
     const keys=[...new Set(rows.flatMap(row=>Object.keys(row)))].filter(k=>{
@@ -482,28 +496,37 @@
       return `<dt${wide?' class="ra-wide"':''}>${esc(labelFor(k))}${wide?'（'+v.length+'）':''}</dt><dd>${values(v,k,data.unit||unit)}</dd>`;
     }).join('')+'</dl>';
   }
-  function computation(r) {
+  function computation(r,view=task) {
     const result=r.result, unit=r.inputs?.unit || '';
     const scalar=result.value!=null && typeof result.value!=='object';
     return `<div class="ra-computation">
       ${scalar ? `<strong>${r.method==='monitor' && result.unit?.endsWith('/d')?'平均变化速率 ':''}${values(result.value)} ${esc(['1','state'].includes(result.unit)?'':result.unit)}</strong>` : ''}
-      ${result.message?markdown(calculationText(result.message)):''}
+      ${result.message?markdown(calculationText(result.message),null,view):''}
       ${result.missing?.length?'<p>需补充 '+esc(result.missing.map(calculationText).join('、'))+'</p>':''}
       ${result.source_issue?'<p class="ra-warning">'+esc(result.source_issue)+'</p>':''}
-      ${r.locators?.length?'<p>'+inline(r.locators.join(' · '))+'</p>':''}
-      ${citations(r.refs)}
+      ${r.locators?.length?'<p>'+inline(r.locators.join(' · '),null,view)+'</p>':''}
+      ${citations(r.refs,view)}
       ${!scalar && result.value!=null?values(result.value):''}
       ${Object.keys(r.inputs||{}).length?'<h4>取值</h4>'+values(r.inputs):''}
       ${Object.keys(result.intermediates||{}).length?'<h4>计算与对照</h4>'+values(result.intermediates,'',unit):''}
     </div>`;
   }
-  function evidence(key,r) {
+  function evidence(key,r,view=task) {
     const type=({A:'档案已采用',F:'识别摘录',U:'未采用'})[key[0]] || '资料';
+    const notes=(r.recognition||[]).filter(item=>item.uncertainty).map(item=>
+      '<p>识别备注 · '+esc(item.key)+'　'+esc(item.uncertainty)+'</p>').join('');
+    const excerpts=[r,...(r.supporting_sources||[])].map(source=>{
+      const list=source.references?.length?source.references:[source];
+      return list.map(item=>{
+        const quote=item.quote||item.basis;
+        const link=source.document?original(source.document,item.physical_page||item.page,null,view):'';
+        return (quote?'<blockquote>'+esc(quote)+'</blockquote>':'')+link;
+      }).join('');
+    }).join('');
     return `<article data-ref="${esc(key)}"><small>${type}</small>
       <h3>${esc([...new Set([r.subject,fieldLabel(r)].filter(Boolean))].join(' · '))}</h3>
       ${r.value!=null?values(r.value)+' '+esc(r.unit==='1'?'':r.unit):''}
-      ${r.quote?`<blockquote>${esc(r.quote)}</blockquote>`:''}
-      ${r.document?original(r.document,r.page):''}</article>`;
+      ${notes}${excerpts}${(r.notes||[]).map(n=>'<p>人工勘误 · '+esc(n.text)+'</p>').join('')}</article>`;
   }
   function highlights(method) {
     const hits = (task.receipts||[]).filter(c=>c.method===method &&
@@ -511,110 +534,25 @@
     return hits.length ? '<div class="ra-highlights">'+hits.map(c=>
       '<p>'+cite(c.id)+' '+esc(c.title)+'<br>'+esc(calculationText(c.result.message))+'</p>').join('')+'</div>' : '';
   }
-  // Use dates explicitly tied to the field investigation or report. Creation and monitoring dates are different.
-  function evidencePeriod(text) {
-    const body=[text,...(task.findings||[]).map(f=>f.body)].join('\n').replaceAll('**','');
-    const date=/(?:19|20)\d{2}(?:年(?:\d{1,2}月(?:\d{1,2}日)?)?|[-.]\d{1,2}(?:[-.]\d{1,2})?)?/;
-    const field='(?:现场调查|现场勘察|勘察|外业|调查)';
-    const report='(?:报告成文|成文|报告编制|报告)';
-    const pair=body.match(new RegExp(date.source+'\\s*'+field+'[、，,\\s]+'+date.source+'\\s*'+report));
-    if (pair) return pair[0];
-    const stated=body.match(new RegExp('(?:勘察时点|调查时点|资料时点|报告时点|勘察时间|调查时间)[为：:（\\s]*'+date.source+'(?:[—～至]'+date.source+')?'));
-    if (stated) return stated[0].replace('（',' ');
-    const survey=body.match(new RegExp(date.source+'\\s*'+field+'(?:时点)?'));
-    return survey?.[0] || '本次分析未标明调查日期';
-  }
-  function summaryView(text,toggle) {
-    // Preserve dates/qualifiers in the opening line. Long summaries have a headline per point.
-    const lines=text.trim().split(/\r?\n/);
-    const lead=lines[0].match(/^[#*\s]*(?:结论先行|结论摘要|核心结论|主要发现|摘要|主要判断)(（[^）]+）)?[*\s]*$/);
-    if (lead) lines.shift();
-    const items=lines.map(line=>line.match(/^\s*(?:\d+[.、]|[-*+])\s+\*\*(.+?)\*\*(.*)$/));
-    let content='';
-    if (items.filter(Boolean).length>=2) {
-      const start=items.findIndex(Boolean);
-      let end=start;
-      while (end<lines.length && (items[end] || !lines[end].trim())) end++;
-      const mainPoint=head=>/^(?:现状判断|主要判断|综合判断|总体判断|风险等级|结论)$/.test(head);
-      const points=items.slice(start,end).filter(Boolean);
-      points.sort((a,b)=>Number(mainPoint(b[1]))-Number(mainPoint(a[1])));
-      const sections=points.map(([,head,rest],i)=>{
-        // A generic heading such as "现状判断" needs its actual statement beside it.
-        if (mainPoint(head)) {
-          const stop=rest.indexOf('。');
-          if (stop!==-1) {
-            head+=rest.slice(0,stop+1).replaceAll('**','');
-            rest=rest.slice(stop+1);
-          }
-        }
-        if (!rest.trim()) return `<p><strong>${inline(head)}</strong></p>`;
-        return `<details class="ra-point"${i===0?' open':''}><summary>${inline(head)}</summary>${markdown(rest.replace(/^[:：]\s*/,''))}</details>`;
-      });
-      content=markdown(lines.slice(0,start).join('\n'))+sections.join('');
-      const tail=lines.slice(end).join('\n').replace(/^\s*---\s*/,'').trim();
-      if (tail) content+=/^[#*\s]*对象/.test(tail)?
-        `<details class="ra-point ra-context"><summary>查看对象、时段与背景</summary>${markdown(tail)}</details>`:markdown(tail);
-    } else content=markdown(lines.join('\n'));
-    const qualifier=lead?.[1]?.slice(1,-1);
-    const dated=qualifier && /(?:19|20)\d{2}/.test(qualifier);
-    const period=dated ? qualifier.replace(/^按/,'') : evidencePeriod(text);
-    return `<section class="ra-summary"><div class="ra-row"><h3>核心结论与主要矛盾
-      <span class="ra-period">资料时点 · ${esc(period)}</span></h3>${toggle}</div>${qualifier&&!dated?markdown(qualifier):''}${content}</section>`;
-  }
-  function limited(f) {
-    // Presentation only. Keep partial calculations and substantive negative findings in the main text.
-    const text=(f.body||'').replace(/[*#>]/g,'').replace(/^[\s-]+/,'');
-    if (!text) return true;
-    if (/(?:已确定|已算出|仍可|据此判|可判为).{0,25}(?:分项|得分|小计|[高中低]风险|失效)/.test(text)) return false;
-    if (/^(?:不适用|资料不足|缺少资料|未能开展)/.test(f.title)) return true;
-    if (/^(?:不适用|无输入|有条件但不足，不能实算|(?:资料|数据|证据|参数)不足(?:$|[。；，、/])|缺少必要参数)/.test(text)) return true;
-    if (f.method==='numerical') return /(?:无|没有|未提供)[^。；\n]{0,22}(?:有限元|数值模拟|数值模型)/.test(text);
-    if (f.method==='monitor') return /(?:没有监测点|无监测资料|未提供监测数据)/.test(text) && /不能算|无法|不能计算/.test(text);
-    if (['slide','phase','debris','annex10'].includes(f.method))
-      return /(?:分档不适用|不套表|不应使用附表|表[0-9～~]+不适用|^本坡不是滑坡)/.test(text);
-    return false;
-  }
-  function findingTitle(f) {
-    const r=rule(f.method);
-    return r?.searchTerms?.includes(f.title) ? r.title : prose(f.title);
-  }
+  const findingTitle=f=>f.title || rule(f.method)?.title || '分析正文';
   function findings() {
-    let summary=task.summary?.trim() || '';
-    const blocks=[], deferred=[];
-    (task.findings||[]).forEach((f,i)=>{
-      // The summary may contain only the survey dates, with the actual conclusions in the first section.
-      if (i===0 && (f.title==='首屏结论' || (!summary && /^(结论先行|核心结论|主要发现|摘要|主要判断)/.test(f.title)))) {
-        const lead=(f.title.includes('（')?'**'+f.title+'**\n':'')+(f.body||'').trim();
-        if (lead && !summary.includes(lead)) summary=[summary,lead].filter(Boolean).join('\n\n');
-        return;
-      }
-      if (!limited(f)) { blocks.push({...f,i}); return; }
-      // Markdown reports can append a report-wide discussion after the last method.
-      const parts=(f.body||'').split(/\n\s*---+\s*\n/);
-      deferred.push({...f,i,body:parts.shift()});
-      if (parts.length) blocks.push({method:'other',title:'补充分析',body:parts.join('\n\n'),i:'extra-'+i});
-    });
+    const summary=task.summary?.trim() || '';
+    const blocks=(task.findings||[]).map((f,i)=>({...f,i}));
     const corrections=(task.notes||[]).map(n=>`<aside class="ra-correction"><b>复核与更正 · ${esc(n.method?methodName(n.method):'整份报告')}</b><div>${esc(n.text)}</div></aside>`).join('');
     const index=blocks.length>3 ? '<nav class="ra-index" aria-label="分项跳转">'+blocks.map(f=>
       `<button data-jump="${f.i}">${esc(findingTitle(f))}</button>`).join('')+'</nav>' : '';
     const article=f=>`<article id="ra-block-${f.i}" tabindex="-1">
-        <div class="ra-row"><h3>${esc(findingTitle(f))}</h3>${rule(f.method)?`<a href="#${encodeURIComponent(f.method)}">查看规则</a>
+        <div class="ra-row"><h3>${esc(findingTitle(f))}</h3>${rule(f.method)?`<a href="${esc(window.SlopeKGNav.withReturn('/web/rules.html#'+encodeURIComponent(f.method)))}">查看规则</a>
           <button class="ra-quiet" data-run="${esc(f.method)}">重算此项</button>`:''}</div>
-        ${highlights(f.method)}${markdown(f.body)}${citations(f.refs?.filter(k=>!f.body?.includes('['+k+']')))}
+        ${highlights(f.method)}${markdown(f.body,f.refs)}
       </article>`;
-    const more=deferred.length?`<details id="ra-limited"><summary>不适用或资料不足的方法<span>（点击展开）</span></summary>
-      ${deferred.map(article).join('')}</details>`:'';
-    const intro=summary || blocks[0]?.body?.split(/\n\s*\n/)[0];
-    const toggle='<button class="ra-toggle" data-expand aria-expanded="false">全部展开</button>';
-    const heading=intro?summaryView(intro,toggle):'';
-    return corrections+heading+
-      (blocks.length||more?`<div class="ra-row ra-methods"><h3>${blocks.length?'分项分析':'方法说明'}</h3>${heading?'':toggle}</div>`:'')+
-      index+blocks.map(article).join('')+more+
-      (!intro && !more?'<p>这份报告尚无研判正文。</p>':'');
+    const heading=summary?'<section class="ra-summary"><h3>报告摘要</h3>'+markdown(summary)+'</section>':'';
+    return corrections+heading+(blocks.length?'<div class="ra-methods"><h3>分项分析</h3></div>'+index+blocks.map(article).join(''):
+      heading?'':'<p>这份报告尚无研判正文。</p>');
   }
   function computations() {
     if (!task.receipts?.length) return '<p>本次没有计算记录。</p>';
-    return task.receipts.map(r=>`<details><summary>${esc(prose(r.title))}
+    return task.receipts.map(r=>`<details><summary>${esc(r.title)}
       <span>${esc(calculationText(r.result.message))}</span></summary>${computation(r)}</details>`).join('');
   }
   function materials() {
@@ -667,32 +605,17 @@
       const query=e.target.value.trim().toLowerCase();
       for (const el of $('ra-quotes').children) el.hidden=!(el.dataset.ref+' '+el.textContent).toLowerCase().includes(query);
     };
-    const expand=pane.querySelector('[data-expand]');
-    if (expand) {
-      const sections=[...pane.querySelectorAll('.ra-point,#ra-limited')];
-      const primary=pane.querySelector('.ra-summary > .ra-point[open]');
-      expand.hidden=!sections.some(s=>s!==primary);
-      const updateSwitch=()=>{
-        const expanded=sections.every(s=>s.open) || !!$('ra-limited')?.open;
-        expand.textContent=expanded?'只看有结论项':'全部展开';
-        expand.setAttribute('aria-expanded',String(expanded));
-      };
-      sections.forEach(s=>s.ontoggle=updateSwitch);
-      expand.onclick=()=>{
-        const open=expand.getAttribute('aria-expanded')!=='true';
-        sections.forEach(s=>s.open=open || s===primary);
-        updateSwitch();
-      };
-      updateSwitch();
-    }
     controls();
   }
 
+  const chat=window.SlopeDiscussion({markdown,cite,original,when,label});
+  let dialogView;
   root.addEventListener('click',e=>{
+    const view=dialog.contains(e.target)?dialogView:chat.view(e.target)||task;
     const source=e.target.closest('a[data-original]');
     if (source && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
       e.preventDefault();
-      openPage(source.dataset.original,Number(source.dataset.physical));
+      openPage(source.dataset.original,Number(source.dataset.physical),view);
       return;
     }
     const button=e.target.closest('button');
@@ -707,9 +630,10 @@
       block.focus({preventScroll:true});
       block.scrollIntoView?.({block:'start'});
     } else if (ref) {
-      const calc=receipt(ref);
-      dialog.querySelector('div').innerHTML=calc?`<h3>${esc(prose(calc.title))}</h3>`+computation(calc):
-        evidence(ref,task.references[ref]);
+      dialogView=view;
+      const calc=receipt(ref,view);
+      dialog.querySelector('div').innerHTML=calc?`<h3>${esc(calc.title)}</h3>`+computation(calc,view):
+        evidence(ref,view.references[ref],view);
       if (!dialog.open) dialog.showModal();
       dialog.scrollTop=0;
     } else if (run && rule(run)) {
@@ -721,31 +645,11 @@
     }
   });
   method.onchange=controls;
-  slope.onchange=()=>{setup(false);loadList();};
+  slope.onchange=()=>{setup(!!method.value);loadList();};
   historyList.onchange=()=>loadTask(historyList.value);
   start.onclick=()=>post('analyze',{slope_id:slope.value,...(method.value?{method:method.value}:{})});
   $('ra-refresh').onclick=()=>!slope.value ? init() : loadList(task?.id);
-  function route() {
-    const analyzing=/^#analysis(?:\?|$)/.test(location.hash);
-    root.hidden=!analyzing;
-    rules.hidden=analyzing;
-    document.querySelector('.page-heading h1').textContent=analyzing?'专业分析':'规则库';
-    for (const [tab,selected] of [[$('rulesTab'),!analyzing],[$('analysisTab'),analyzing]]) {
-      if (selected) tab.setAttribute('aria-current','page'); else tab.removeAttribute('aria-current');
-    }
-    if (analyzing && !initialized) init();
-    else follow();
-  }
-  rules.addEventListener('click',event=>{
-    const link=event.target.closest('[data-choose-method]');
-    if (!link || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    method.value=link.dataset.chooseMethod;
-    setup(true);
-    controls();
-  });
-  rules.addEventListener('catalog', catalog);
-  rules.addEventListener('fieldnames',()=>{if(task && area==='findings') showReport();});
-  if (rules.catalog) catalog();
-  window.addEventListener('hashchange',route);
-  route();
+  $('ra-catalog-error').querySelector('button').onclick=loadCatalog;
+  loadCatalog();
+  init();
 })();

@@ -101,7 +101,7 @@ class Materials:
         for prefix, rows in [('A', ctx['rows']), ('U', ctx['pending']), ('F', ctx['recognition'])]:
             for i, row in enumerate(rows, 1):
                 key = f'{prefix}{i}'
-                self.records[key] = row
+                self.records[key] = dict(row)
                 if row.get('record_id'):
                     self.record_ids[row['record_id']] = key
                 source = row.get('source') or (row.get('evidence') or [{}])[0]
@@ -115,6 +115,28 @@ class Materials:
                     subject=subject,
                     quote=source.get('quote') or source.get('locator') or '', status=row.get('status') or row.get('admission'),
                     value=row.get('raw_value'), unit=row.get('unit'), record_id=row.get('record_id'))
+
+        self._attach_evidence()
+
+    def _attach_evidence(self):
+        """Use the same complete evidence in the prompt, the source index and the material tool."""
+        documents = {doc['id']: k for k, doc in self.originals.items()}
+        for code, row in self.records.items():
+            entry = self.index[code]
+            if code.startswith('F'):
+                owner = self.record_ids.get(row.get('adopted_record_id'))
+                if owner:
+                    links = self.index[owner].setdefault('recognition', [])
+                    links.append(dict(key=code, document=entry['document'],
+                                      **_fields(row.get('raw') or {}, 'uncertainty original_scenario')))
+                    self.records[owner]['recognition'] = links
+                continue
+            entry.update(_fields(row.get('source') or {}, 'locator references basis'))
+            if row.get('supporting_sources'):
+                entry['supporting_sources'] = [
+                    dict(document=documents.get(ref.get('source_hash')) or ref.get('document'),
+                         **_fields(ref, 'physical_page quote locator references basis'))
+                    for ref in row['supporting_sources']]
 
     def read(self, key, page, image=False, box=None):
         if key not in self.sources or not 1 <= page <= self.sources[key]['pages']:
@@ -156,12 +178,13 @@ class Materials:
             v = self.index[code]
             if code.startswith('F'):
                 if row.get('adopted_record_id') in self.record_ids:
-                    continue  # the same fact and quote are already in the adopted list
+                    continue
                 parts.append(code+Analysis.CLUE+compact(_fields(row,
                     'object_label identity_ready admission attribute_code attribute_mapping_status raw evidence')))
             else:
                 parts.append(code+' '+(Analysis.ADOPTED if code.startswith('A') else Analysis.PENDING)+' '+
-                    compact({**_fields(v,'subject document page label quote status'), **_fields(row,
+                    compact({**_fields(v,'subject document page label quote status locator references basis '
+                                         'supporting_sources recognition'), **_fields(row,
                     'field_code item_key raw_value normalized_value unit fact_scope issues')}))
         parts.extend(Analysis.REPORT+r['text'] for r in data['reports'])
         parts.append(Analysis.MONITORING+compact(_fields(data,'monitoring inspections issues')))

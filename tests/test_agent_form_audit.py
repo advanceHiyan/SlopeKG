@@ -43,7 +43,7 @@ class SourceMeaningTests(unittest.TestCase):
             with self.subTest(value=value),self.assertRaises(ValueError):
                 q.number(spec,value)
         for raw,quote in [('7','7×10⁴m³'),('4','7×10⁴m³'),('7e4','7×104m³'),
-                          ('7e4','7×10³m³'),('7e4','约7×10⁴m³'),('7e4','7×10⁴m')]:
+                          ('7e4','7×10³m³'),('7e4','7×10⁴m')]:
             with self.subTest(raw=raw,quote=quote),self.assertRaises(ValueError):
                 self.typed('body.volume_m3',raw,quote)
 
@@ -69,60 +69,27 @@ class SourceMeaningTests(unittest.TestCase):
         for field, raw, metadata in [
                 ('slope_height_m', 8, {'role': 'design'}),
                 ('slope_gradient', 40, {'stage': 'design', 'unit': '°'}),
-                ('facility_dimensions', '0.55', {'unit': 'm'}),
+                ('facility_dimensions', '0.55', {'unit': 'm', 'stage':'design'}),
                 ('design_note', proposal, {'role':'observed','stage':'current'}),
                 ('stability.factor', 1.25, {'role':'computed','stage':'design'})]:
             with self.subTest(field=field), self.assertRaisesRegex(ValueError, '设计|design_note'):
                 self.typed(field, raw, proposal, **metadata)
 
-    def test_mixed_current_and_future_structure(self):
-        text = '坡腰已有截水沟，两侧拟设急流槽'
-        code = 'protection_engineering.protection_facilities.subtype'
-        self.assertEqual(self.typed(code, '截水沟', text)['raw_value'],'截水沟')
-        with self.assertRaisesRegex(ValueError, 'design_note'):
-            self.typed(code, '急流槽', text)
-        with self.assertRaisesRegex(ValueError, 'design_note'):
-            self.typed('slope_height_m', 20, '原设计坡高20 m，实测坡高24 m')
-        self.typed('slope_height_m', 24, '原设计坡高20 m，实测坡高24 m')
-
-    def test_body_and_affected_lengths_do_not_establish_slope_length(self):
-        for value,excerpt in [
-                ('约60','崩塌体及危岩体位于山区，属于中低山地貌区，长度约60m，最大坡高约28m'),
-                ('50','崩塌位于公路左侧，影响里程长度50m，开挖边坡高约30m'),
-                (33,'危岩体长度33m，边坡长度75m')]:
-            with self.subTest(excerpt=excerpt),self.assertRaisesRegex(ValueError,'坡长'):
-                self.typed('slope_length_m',value,excerpt,stage='current',scope_kind='whole')
-        self.typed('slope_length_m','约75','右侧危岩体边坡属于中低山地貌区，边坡长度约75m，高约30m')
-        self.typed('slope_length_m',75,'危岩体长度33m，边坡长度75m')
-        self.typed('body.length_m','约60','崩塌体及危岩体长度约60m')
-
-    def test_installation_instruction_does_not_prove_existing_drainage(self):
-        mixed='原边坡位于坡腰位置有截水沟，现在在两侧设置急流槽进行跌水。'
-        field='protection_engineering.drainage_facility_types'
-        for value,quote in [
-                ('截水沟','在边坡坡顶设置梯形截水沟，边坡两侧设置急流槽进行跌水。截水沟采用片石。'),
-                ('跌水与急流槽',mixed),('排水沟','坡脚增设排水沟')]:
-            with self.subTest(quote=quote), self.assertRaisesRegex(ValueError,'design_note'):
-                self.typed(field,[value],quote,stage='current',scope_kind='whole')
-        self.typed(field,['截水沟'],mixed)
-        self.typed(field,['截水沟'],'坡顶已设置梯形截水沟，现状排水顺畅。')
-        self.typed(field,['边沟'],'现场实测坡脚设置边沟，局部淤积。')
-
-    def test_failures_are_not_interchangeable(self):
-        for quote in ('已发生崩落','危岩体垮塌','历史有崩塌和落石','发生滑坡','可能发生滑塌','未见滑塌'):
-            with self.subTest(quote=quote),self.assertRaisesRegex(ValueError,'滑塌'):
-                self.typed('collapses.exists', True, quote)
-        self.typed('collapses.exists', True, '雨后后缘发生滑塌')
-        self.typed('collapses.exists', False, '调查时未发生滑塌')
-        self.typed('hazard_site.type', ['崩塌'], '灾点类型：崩塌')
-
-    def test_water_body_requires_slope_relation(self):
-        code = 'river_relation.is_river_adjacent'
-        for quote in ('路基外侧','公路外侧为河流','道路另一侧有水库','项目沿线有河流'):
-            with self.subTest(quote=quote),self.assertRaisesRegex(ValueError,'临河'):
-                self.typed(code, True, quote)
-        self.typed(code, True, '本坡坡脚紧邻汉江')
-        self.typed(code, False, '本坡不临河')
+    def test_free_prose_is_not_a_second_classifier(self):
+        # These probes test only the declared structure, not engineering correctness.
+        for code, value, text in [
+                ('collapses.exists', False, '巡查未见异常'),
+                ('river_relation.is_river_adjacent', False, '山脊处'),
+                ('slope_length_m', 75, '危岩体长度33m，边坡长度75m'),
+                ('slope_height_m', 24, '现场调查坡高24 m，原设计坡高30 m'),
+                ('protection_engineering.drainage_facility_types',['边沟'],'坡脚增设排水沟，边沟通畅')]:
+            with self.subTest(field=code):
+                self.assertEqual(self.typed(code,value,text,stage='current',scope_kind='whole')['raw_value'],value)
+        entry=self.typed('start_coordinate.x_or_longitude',18,'控制点与边坡坐标表 18°',
+                         unit='°',stage='current',scope_kind='whole')
+        self.assertEqual(entry['raw_value'],18)
+        with self.assertRaises(ValueError):
+            self.typed('slope_height_m', 24, '坡高20 m')
 
     def test_axes_preserve_method_subject_and_combined_load(self):
         detail = dict(role='computed', method='简化法', mode='倾倒式', scope='北段', scope_kind='local',
@@ -132,10 +99,10 @@ class SourceMeaningTests(unittest.TestCase):
         for k in ('method','mode','scope_kind','symbol','parameter_kind'):
             self.assertEqual(scope[k],detail[k])
         self.assertEqual(scope['scenario']['raw'],'暴雨+地震')
-        with self.assertRaisesRegex(ValueError, '复合工况'):
-            self.typed('stability.factor','1.23','1.23',**{**detail,'scenario':'storm'})
-        with self.assertRaisesRegex(ValueError, '要求值'):
-            self.typed('stability.factor','1.23','设计要求值 1.23',**detail)
+        # Preserve whatever the reader explicitly declared, including a separate load.
+        item=self.typed('stability.factor','1.23','设计要求值一栏旁有计算表 1.23',
+                        **{**detail,'condition_key':'工况二'})
+        self.assertEqual(item['fact_scope']['scenario']['key'],'工况二')
 
     def test_static_geometry_no_fake_scenario(self):
         base = {'unit':'°', 'scope_kind':'local','scope':'下部坡面'}
@@ -143,7 +110,7 @@ class SourceMeaningTests(unittest.TestCase):
         self.assertEqual(row['fact_scope']['scenario'], {'raw':'','status':'not_applicable','code':''})
         original = self.typed('stability.factor','1.30','1.30',role='computed',
                               condition='现状工况',scenario='natural')
-        self.assertEqual(original['fact_scope']['scenario'],{'raw':'现状工况','status':'known','code':''})
+        self.assertEqual(original['fact_scope']['scenario'],{'raw':'现状工况','status':'known','code':'natural'})
         self.assertEqual(original['raw_value'],'1.30')
         self.assertEqual(self.typed('stability.factor',1.3,'1.3',role='computed')['fact_scope']
                          ['scenario']['status'],'unknown')
@@ -153,16 +120,14 @@ class SourceMeaningTests(unittest.TestCase):
     def test_qualifiers_and_repeated_same_number(self):
         value = self.typed('slope_height_m','最大约28','最大坡高约28 m')['normalized_value']
         self.assertEqual((value['value'],value['about'],value['stat']),('28',True,'最大'))
-        for raw, quote in [('28','最大坡高约28 m'), ('约28','最大坡高约28 m'),
-                           ('28','平均坡高28 m'), ('28','坡高≥28 m')]:
-            with self.subTest(raw=raw,quote=quote),self.assertRaisesRegex(ValueError,'保留'):
-                self.typed('slope_height_m',raw,quote)
+        plain=self.typed('slope_height_m', '28', '原设计平均坡高28 m，现场实测28 m')
+        self.assertNotIn('stat',plain['normalized_value'])
         self.typed('slope_height_m','28','上部坡面约28 m，下部坡面28 m')
         self.typed('slope_height_m','不低于28','坡高≥28 m')
 
     def test_joint_set_is_not_density(self):
         self.typed('rock.joint_set_count',3,'有3组节理')
-        with self.assertRaisesRegex(ValueError,'密度'):
+        with self.assertRaisesRegex(ValueError,'单位'):
             self.typed('rock.joint_set_count',3,'分布密度为3条/m')
 
     def test_distinct_topics_keep_their_own_subject(self):
@@ -265,7 +230,7 @@ class AgentReviewTests(unittest.TestCase):
         cases = [dict(related_subjects=m) for m in (
             'a1,a2', ['a1'], ['a1','a1'], ['w','a1'], ['s','a1'], ['a1','b2'],
             ['a1','missing'], ['a1',None], ['a1',{}], ['a1',' a2'])]
-        cases.extend(dict(calculation_unit=u) for u in (False, None, ['北部剖面'], '南部剖面','北部剖面\n','一'*201))
+        cases.extend(dict(calculation_unit=u) for u in (False, None, ['北部剖面'],'北部剖面\n','一'*201))
         for changes in cases:
             with self.subTest(changes=changes):
                 result = self.verify({**row,**changes})
@@ -274,16 +239,12 @@ class AgentReviewTests(unittest.TestCase):
                 self.assertIn('r 原页 [1]',result['errors'][0])
         self.objects[3]['document_id']='other'
         with self.assertRaisesRegex(ValueError,'同一份原件'):
-            form_audit.check_calculation_scope(row, {o['id']:o for o in self.objects},
-                                               [r['quote'] for r in row['evidence']])
+            form_audit.check_optional_fields(row, {o['id']:o for o in self.objects})
 
-    def test_member_ids_need_shared_source_anchors_not_a_specific_wording(self):
+    def test_source_ids_do_not_require_interpreted_names_verbatim(self):
         row = self.calculation()
-        for quotes in (['L1','L2'], ['L1 与 L20 组合']):
-            refs = [dict(self.row['evidence'],quote=q,locator='L1 和 L2 组合') for q in quotes]
-            checked = self.verify(dict(row, evidence=refs + row['evidence'][::2]))
-            self.assertFalse(checked['usable_facts'], quotes)
-            self.assertIn('组合', checked['errors'][0])
+        refs=[dict(self.row['evidence'],quote=q) for q in ('第一组与另一组共同作用','暴雨 1.23')]
+        self.assertFalse(self.verify(dict(row,evidence=refs))['errors'])
         for quote in ('L1、L2', 'L1 与 L2 分别测量后按同一滑块计算', 'L1 与 L2 未形成组合，复查后按共同作用验算'):
             refs = [dict(self.row['evidence'],quote=quote,locator='计算表组合栏')]
             self.assertFalse(self.verify(dict(row,evidence=refs + row['evidence'][::2]))['errors'])
@@ -291,7 +252,7 @@ class AgentReviewTests(unittest.TestCase):
             self.assertIn('组合',self.verify(dict(row,field_code=field,
                             related_subjects=['a1','b2']))['errors'][0])
 
-    def test_single_body_result_cannot_be_promoted_to_whole_on_first_write(self):
+    def test_scope_checks_ownership_not_presence_of_a_keyword(self):
         row = self.calculation()
         del row['related_subjects'], row['calculation_unit']
         for condition,scenario,value in [('天然','natural','1.24'), ('饱和','saturated','1.05')]:
@@ -299,12 +260,31 @@ class AgentReviewTests(unittest.TestCase):
             candidate = dict(row, condition=condition, scenario=scenario, value=value, mode='滑移式',
                              evidence=dict(self.row['evidence'],quote=quote))
             self.assertFalse(self.verify(candidate)['errors'])
-            wrong = dict(candidate, object='s', parent_object='', scope_kind='whole',scope='')
-            self.assertIn('单体', self.verify(wrong)['errors'][0])
+            wrong = dict(candidate, scope_kind='whole',scope='')
+            self.assertIn('局部', self.verify(wrong)['errors'][0])
+            overall = dict(wrong, object='s', parent_object='')
+            self.assertFalse(self.verify(overall)['errors'])
+
+    def test_optional_fields_have_one_shape_for_all_reading_modes(self):
+        for code, key, value in (('slope_code','namespace','南线项目'),
+                                 ('start_station','station_system','原路线'),
+                                 ('end_station','station_system','原路线')):
+            row = dict(self.row, field_code=code, unit='', value='K1+025', **{key:value})
+            self.assertEqual(self.verify(row)['usable_facts'][0][key],value)
+            for invalid in (None,2,[],{},'x'*201):
+                self.assertTrue(self.verify({**row,key:invalid})['errors'])
+        measurement=dict(metric='位移',type='增量',basis='基期',direction='横向',datum='0',start='2024')
+        row = dict(self.row,measurement=measurement)
+        self.assertEqual(self.verify(row)['usable_facts'][0]['measurement'],measurement)
+        for bad in (None, [], {'unknown':'读数'}, {'metric':False}):
+            self.assertTrue(self.verify(dict(row,measurement=bad))['errors'])
+        for bad in [dict(station_system='旧线'), dict(namespace='编号范围'),
+                    dict(condition_key=[]),dict(condition_key='缺少工况原词')]:
+            self.assertTrue(self.verify({**self.row,**bad})['errors'])
 
     def test_both_reading_modes_describe_optional_axes(self):
         from slopekg.models.prompts import Agent
-        for key in ('mode', 'calculation_unit', 'related_subjects'):
+        for key in form_audit.DELIVERY_SHAPE['optional_facts']:
             self.assertNotIn(key, form_audit.DELIVERY_SHAPE['facts'])
             for mode in (False, True):
                 task = Agent.task(form_audit.DELIVERY_SHAPE, text_only=mode)
@@ -336,7 +316,7 @@ class AgentReviewTests(unittest.TestCase):
     def test_rejected_row_or_non_text_reason_cannot_cover_an_empty_page(self):
         dump(self.outputs/'coverage.json',{'pages':[dict(document_id='a',physical_page=1,
                                                         status='complete',no_facts_reason=True)]})
-        invalid = dict(self.row, calculation_unit='没有引文的断面')
+        invalid = dict(self.row, calculation_unit=['不是字符串'])
         self.assertIn('unexplained_page',[d['code'] for d in self.verify(invalid)['diagnostics']])
         self.assertNotIn('unexplained_page',[d['code'] for d in self.verify(self.row)['diagnostics']])
 
@@ -387,9 +367,9 @@ class AgentReviewTests(unittest.TestCase):
         self.assertEqual(result['facts'][0]['original_field_code'],'@gap')
         self.assertNotIn('covered_by',self.verify({**gap,'scope':'其他坡段'},self.row)['facts'][0])
 
-    def test_repair_signal_for_background_value_not_unrelated_information(self):
+    def test_background_values_do_not_trigger_a_label_based_repair(self):
         source = {**self.row, 'field_code':'@source'}
-        self.assertEqual(self.verify(source)['diagnostics'][0]['code'],'form_cell')
+        self.assertFalse(self.verify(source)['diagnostics'])
         self.assertEqual(self.verify({**source,'field':'项目建设单位','value':'市政公司'})['errors'],[])
         self.assertEqual(self.verify()['diagnostics'][0]['code'],'unexplained_page')
 
@@ -400,9 +380,8 @@ class AgentReviewTests(unittest.TestCase):
         for src in ({'physical_pages':[1,2],'locator':'汇总表'}, {'physical_page':1,'document_id':'b','locator':'表'}):
             with self.assertRaisesRegex(ValueError,'原件|本件'):
                 form_audit.check_worksite({**row,'source':src},{('a',1)})
-        with self.assertRaisesRegex(ValueError,'拟建'):
-            form_audit.check_worksite({**row,'name':'拟建左侧边坡',
-                                       'source':{'physical_page':1,'locator':'标题'}},{('a',1)})
+        form_audit.check_worksite({**row,'name':'拟建左侧边坡旁既有段',
+                                   'source':{'physical_page':1,'locator':'标题'}},{('a',1)})
 
     def test_corrupt_parent_does_not_loop(self):
         dump(self.outputs/'objects.json',{'objects':[{

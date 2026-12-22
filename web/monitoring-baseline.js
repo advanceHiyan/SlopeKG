@@ -17,7 +17,7 @@
     const lo = min - margin, hi = max + margin;
     const x = d => 60 + (Date.parse(d) - start) * 720 / Math.max(86400000, end - start);
     const y = v => 20 + (hi - v) * 220 / (hi - lo);
-    const lines = [['actual', '#265c99'], ['persistence', '#18785d'], ['recent_drift', '#b86d1f']].map(([key, color]) => {
+    const lines = [['actual', 'var(--info)'], ['persistence', 'var(--success)'], ['recent_drift', 'var(--warning)']].map(([key, color]) => {
       let d = '', previous = null, dots = '';
       rows.forEach((r, i) => {
         const stamp = Date.parse(r.target_day), value = key === 'actual' ? r.actual : r.predictions[key];
@@ -91,7 +91,6 @@
     } catch (e) { if (current === revision) { clear(); $('baselineStatus').textContent = '实验暂不可读，旧评分已清除。'; $('baselineError').hidden = false; $('baselineError').textContent = e.message; } }
   }
   $('baselineComponent').addEventListener('change', render); $('baselineSplit').addEventListener('change', render);
-  $('baselineReload').addEventListener('click', load);
-  if (offline) { document.querySelector('.site-header').hidden = true; $('baselineReload').hidden = true; }
+  if (!offline) $('baselineReload').addEventListener('click', load);
   load();
 })();

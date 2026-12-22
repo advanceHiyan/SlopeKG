@@ -184,15 +184,28 @@ class MonitoringTests(unittest.TestCase):
     def test_offline_report_embeds_data_safely(self):
         self.paths.web_dir.mkdir()
         project_web = Path(__file__).resolve().parents[1] / "web"
-        for name in ("monitoring.html", "monitoring.js", "monitoring.css", "pages.css", "api.js"):
+        for name in ("theme.css", "monitoring.html", "monitoring.js", "monitoring.css", "pages.css", "api.js"):
             (self.paths.web_dir / name).write_bytes((project_web / name).read_bytes())
+        page = self.paths.web_dir / "monitoring.html"
+        template = page.read_text(encoding="utf-8")
+        page.write_text(template.replace("?v=theme1", "?build=next").replace("><script", ">\n<script"), encoding="utf-8")
         output = self.paths.output_dir / "share/pilot.html"
         result = export_monitoring_report(output, {"start": ["2026-05-25"], "end": ["2026-05-27"]}, self.paths)
         html = output.read_text(encoding="utf-8")
         self.assertEqual(result["series"], 8)
         self.assertIn("window.MONITORING_OFFLINE=", html)
-        self.assertNotIn('src="./monitoring.js"', html)
+        self.assertIn('--theme-name:', html)
+        self.assertNotIn('<script src=', html)
+        self.assertNotIn('<link ', html)
+        self.assertNotIn('data-record-kinds=', html)
+        self.assertNotIn('class="baseline-entry"', html)
         self.assertIn("离线仅含每个日期最后一条代表记录", html)
+
+        # A broken template must not replace a previously usable report.
+        page.write_text(template.replace("<!-- report:scripts -->", ""), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "scripts"):
+            export_monitoring_report(output, {"start": ["2026-05-25"], "end": ["2026-05-27"]}, self.paths)
+        self.assertEqual(output.read_text(encoding="utf-8"), html)
 
 
 if __name__ == "__main__":

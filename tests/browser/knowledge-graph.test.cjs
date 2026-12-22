@@ -46,9 +46,9 @@ async function open(t,url,library=overview){
   return {page,requests};
 }
 
-test('全库共享文档、共性灾害、分析方法和下钻沿用四项主导航',async t=>{
+test('全库共享文档、共性灾害、分析方法和下钻沿用五项主导航',async t=>{
   const {page,requests}=await open(t,'?route=G100&q=勘察');
-  assert.deepEqual(await page.locator('.app-nav > a').allTextContents(),['查边坡','识别任务','边坡资料库','规则库']);
+  assert.deepEqual(await page.locator('.app-nav > a').allTextContents(),['查边坡','识别任务','边坡资料库','规则库','专业分析']);
   assert.equal(await page.locator('.app-more a[href="./knowledge-graph.html"]').count(),1);
   assert.equal(await page.locator('.kg-edge[aria-label="依据"]').count(),2);
   assert.equal(await page.locator('[data-node=doc]').count(),1);
@@ -57,10 +57,8 @@ test('全库共享文档、共性灾害、分析方法和下钻沿用四项主�
   assert.equal(await page.locator('[data-node=danger]').count(),1);
   await page.selectOption('.kg-relations','method');
   assert.equal(await page.locator('[data-node=stability]').count(),1);
-  await page.selectOption('.kg-relations','high');
-  assert.equal(await page.locator('[data-node=s1]').count(),0);
-  assert.equal(await page.locator('[data-node=s2]').count(),1);
-  assert.equal(await page.locator('[data-node=stability]').count(),1);
+  assert.equal(await page.locator('.kg-relations option[value=high]').count(),0);
+  assert.doesNotMatch(await page.locator('[data-node=s2]').textContent(),/高风险/);
   await page.click('[data-reset]');
   await page.click('[data-node=s1]');
   await page.getByText('进入单坡图谱',{exact:true}).click();
@@ -100,7 +98,7 @@ test('单坡图层、关键词、引文、档案定位、报告跳转和组合�
   const card=page.locator('.kg-detail');
   assert.match(await card.textContent(),/系数为1.26/);
   assert.match(await card.locator('[href*="record="]').getAttribute('href'),/slope_id=s1&record=r1#attributes/);
-  assert.match(await card.locator('[href*="rules.html"]').getAttribute('href'),/slope_id=s1&id=saved#analysis/);
+  assert.equal(await card.locator('[href*="analysis.html"]').getAttribute('href'),'./analysis.html?slope_id=s1&id=saved');
   await card.locator('[data-pdf-page]').first().click();
   await page.waitForFunction(()=>document.querySelector('#evidenceImage').naturalWidth>0);
   assert.ok(requests.includes('/api/slope-library/page?source=doc&page=7'));

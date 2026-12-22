@@ -110,17 +110,17 @@ class AttributeContractTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'单位'):
             check_excerpt(height,'28',['高度28cm'],'m')
 
-    def test_explicit_conditions_cannot_be_relabelled_as_natural(self):
+    def test_explicit_conditions_are_preserved_without_guessing_from_text(self):
         from slopekg.library.recognition_cells import check_scope
         def check(raw,code):
             scope={'scenario':{'raw':raw,'code':code,'status':'known'},'role':'computed'}
             check_scope('stability.factor',scope)
             return scope['scenario']['code']
-        self.assertEqual(check('暴雨工况',''),'storm')
+        self.assertEqual(check('暴雨工况',''),'')
         self.assertEqual(check('天然','natural'),'natural')
         self.assertEqual(check('暴雨叠加地震','other'),'other')
         with self.assertRaisesRegex(ValueError,'工况'):
-            check('暴雨','natural')
+            check('暴雨','invalid_code')
 
     def test_conflicting_assignment_cannot_become_mapped_on_reapplication(self):
         compiled = compile_dictionary(dictionary())

@@ -18,6 +18,7 @@ from typing import Any
 from ..config import PATHS, DemoPaths
 from .monitoring import monitoring_catalog, observation_payload, source_file
 from ..core.storage import read_json, write_json, verify_file_sha256
+from .offline_report import write_report
 
 VERSION = "raw-monitoring-baseline-1"
 SELECTED_FILES = ("02GP01(地表位移)累计位移_日.xlsx", "05LF03(裂缝)累计位移_日.xlsx")
@@ -233,17 +234,7 @@ def export_baseline_report(destination: Path, paths: DemoPaths = PATHS) -> dict:
     report = baseline_payload(paths)
     if not report.get("series"):
         raise ValueError("原值基线实验尚未生成")
-    template = (paths.web_dir / "monitoring-baseline.html").read_text(encoding="utf-8")
-    css = (paths.web_dir / "pages.css").read_text(encoding="utf-8") + '\n' + (paths.web_dir / "monitoring.css").read_text(encoding="utf-8")
-    api = (paths.web_dir / "api.js").read_text(encoding="utf-8")
-    js = (paths.web_dir / "monitoring-baseline.js").read_text(encoding="utf-8")
-    encoded = json.dumps(report, ensure_ascii=False, allow_nan=False).replace('<', '\\u003c').replace('\u2028', '\\u2028').replace('\u2029', '\\u2029')
-    template = template.replace('<link rel="stylesheet" href="./pages.css"/><link rel="stylesheet" href="./monitoring.css"/>', '<style>' + css + '</style>')
-    template = template.replace('<script src="./api.js"></script><script src="./monitoring-baseline.js"></script>',
-        '<script>window.BASELINE_OFFLINE=' + encoded + ';</script><script>' + api.replace('</script', '<\\/script') + '</script><script>' + js.replace('</script', '<\\/script') + '</script>')
-    from ..core.storage import _atomic_write_text
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    _atomic_write_text(destination, template)
+    write_report(destination, paths.web_dir, "monitoring-baseline", "BASELINE_OFFLINE", report)
     return {"output": str(destination), "bytes": destination.stat().st_size, "risk_eligible": False}
 
 

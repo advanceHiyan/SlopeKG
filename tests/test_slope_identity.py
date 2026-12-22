@@ -59,55 +59,46 @@ class SlopeIdentityTests(unittest.TestCase):
         self.assertEqual({v['document_date'] for v in snapshots},{'2025-01-01','2026-10-01'})
         self.assertEqual(len(lib.catalog(self.paths)['slopes']),1)
 
-    def test_mixed_worksite_title_requires_confirmation_and_links_only_the_same_station_range(self):
-        from pathlib import Path
-        import fitz
-        run = self.run_data()
-        doc = run['documents'][0]
-        path = Path(doc['path'])
-        doc['objects'][0]['name'] = 'G112 K8+100-K8+300右侧边坡（标题称左侧边坡）'
-        with fitz.open(path) as pdf:
-            for line in ('G112 K8+100～K8+300左侧', 'K8+100-K8+300右侧',
-                         'K8+100-K8+310右侧', 'G345 K8+100-K8+300左侧', 'K8+100-K8+300左右侧'):
-                pdf.new_page().insert_text((30,40), line, fontname='china-s')
-            pdf.saveIncr()
-        doc['source_sha256'] = lib.file_hash(path)
+    def test_titles_and_natural_language_never_assign_side_or_location(self):
+        run=self.run_data()
+        doc=run['documents'][0]
+        doc['objects'][0]['name']='G112 K8+100-K8+300右侧边坡（标题称左侧边坡）'
         lib.ingest(self.paths,run)
-        item = self.pending()
-        source = identity.preview(self.paths, binding_id=item['id'])['source']
+        source=identity.preview(self.paths,binding_id=self.pending()['id'])['source']
+        self.assertEqual(source['attributes'],{})
+        self.assertFalse(source['side_conflict'])
+        self.assertEqual(source['side_evidence'],[])
+
+    def test_side_evidence_uses_structured_values_and_their_original_references(self):
+        run=self.run_data()
+        doc=run['documents'][0]
+        doc['facts']=[dict(doc['facts'][0],id=f'side{i}',field_code='side',value=side,unit='',
+                           evidence={'physical_page':1,'quote':quote,'locator':'table'})
+                      for i,(side,quote) in enumerate([('右侧','甲段勘察结论'),('左侧','现场记录')])]
+        lib.ingest(self.paths,run)
+        source=identity.preview(self.paths,binding_id=self.pending()['id'])['source']
         self.assertTrue(source['side_conflict'])
         self.assertNotIn('side',source['attributes'])
-        self.assertEqual([(r['page'],r['side']) for r in source['side_evidence']], [(2,'左侧'),(3,'右侧')])
-        with self.assertRaisesRegex(identity.IdentityConflict, '左右侧'):
-            self.decide(item,name='新档案')
-        self.assertEqual(lib.catalog(self.paths)['counts']['slopes'],0)
-
-    def test_side_excerpts_exclude_other_ranges_and_ancillary_objects(self):
-        def fact(quote, name='左右侧'):
-            return dict(raw=dict(field=name, field_code='side' if name=='左右侧' else 'remarks'), evidence=[dict(physical_page=2, quote=quote)])
-        obj = dict(facts=[fact('右侧'),fact('K9+100～K9+300 左侧'),fact('左右侧均有防护'),
-                          fact('左侧防护栏','附属设施'),fact('G345 K8+100～K8+300 左侧')])
-        attrs = identity.from_label('G112 K8+100～K8+300')
-        self.assertEqual(identity._side_references(obj,attrs),{(2,'右侧','右侧')})
-        obj['facts'].append(fact('K8+100～K8+300 左侧','工程范围'))
-        self.assertEqual({r[1] for r in identity._side_references(obj,attrs)}, {'右侧'})
-        obj['facts'].append(fact('K8+100～K8+300 左侧'))
-        self.assertEqual({r[1] for r in identity._side_references(obj,attrs)}, {'左侧','右侧'})
+        self.assertEqual({(r['side'],r['quote']) for r in source['side_evidence']},
+                         {('右侧','甲段勘察结论'),('左侧','现场记录')})
 
     def test_side_conflict_requires_explicit_resolution_and_keeps_record(self):
         run=self.run_data();run['documents'][0]['objects'][0]['name']='G209 K1+000-K1+100 右侧边坡'
         lib.ingest(self.paths,run);slope=self.decide(self.pending(),name='右侧登记边坡',identity={'route_code':'G209','side':'右侧','start_station_m':1000,'end_station_m':1100})['slope']
-        other=self.run_data('other.pdf');other['documents'][0]['objects'][0]['name']='G209 K1+000-K1+100 左侧边坡';lib.ingest(self.paths,other)
+        other=self.run_data('other.pdf')
+        other['documents'][0]['facts'][0].update(field_code='side',value='左侧',unit='')
+        lib.ingest(self.paths,other)
         item=self.pending();p=identity.preview(self.paths,binding_id=item['id'],slope_id=slope['id'])
         self.assertTrue(p['candidates'][0]['conflicts'])
         with self.assertRaises(identity.IdentityConflict):self.decide(item,slope_id=slope['id'],target_revision=1)
         d=self.decide(item,slope_id=slope['id'],target_revision=1,conflict_confirmed=True,conflict_reason='checked left/right transcription against original')
         self.assertTrue(next(s for s in d['sources'] if s['id']==item['id'])['history'][0]['conflict_reason'])
 
-    def test_duplicate_creation_needs_distinction_and_source_release_keeps_evidence(self):
-        lib.ingest(self.paths,self.run_data());a=self.decide(self.pending(),name='测试边坡')
+    def test_duplicate_scoped_key_is_blocked_and_source_release_keeps_evidence(self):
+        key={'namespace':'甲段原件台账','external_id':'B2'}
+        lib.ingest(self.paths,self.run_data());a=self.decide(self.pending(),name='测试边坡',identity=key)
         lib.ingest(self.paths,self.run_data('other.pdf'));item=self.pending()
-        with self.assertRaises(identity.IdentityConflict):self.decide(item,name='测试边坡')
+        with self.assertRaises(identity.IdentityConflict):self.decide(item,name='不同档案名',identity=key)
         result=self.decide(item,slope_id=a['slope']['id'],target_revision=1)
         binding=next(s for s in result['sources'] if s['id']==item['id'])
         released=self.decide(binding,release=True)
@@ -160,6 +151,8 @@ class SlopeIdentityTests(unittest.TestCase):
     def test_distinct_source_does_not_inherit_or_invalidate_old_override(self):
         run=self.run_data();doc=run['documents'][0]
         doc['objects'][0]['name']='G209 K1+000-K1+100 左侧边坡'
+        doc['facts'].append(dict(doc['facts'][0],id='side',field_code='side',value='左侧',unit=''))
+        doc['facts'].append(dict(doc['facts'][0],id='old-route',field_code='route_code',value='G209',unit=''))
         lib.ingest(self.paths,run)
         first=self.decide(self.pending(),name='实际边坡',identity={'side':'右侧'},
             conflict_confirmed=True,conflict_reason='original left/right corrected')
@@ -172,7 +165,8 @@ class SlopeIdentityTests(unittest.TestCase):
         self.assertTrue(identity.preview(self.paths, binding_id=other['id'])['source']['conflicts'])
 
     def test_new_identity_cannot_hide_conflicting_source_without_acknowledgement(self):
-        run=self.run_data();run['documents'][0]['objects'][0]['name']='G209 K1+000-K1+100 左侧边坡'
+        run=self.run_data()
+        run['documents'][0]['facts'][0].update(field_code='side',value='左侧',unit='')
         lib.ingest(self.paths,run)
         with self.assertRaises(identity.IdentityConflict):self.decide(self.pending(),name='新边坡',identity={'side':'右侧'})
         self.assertEqual(len(lib.catalog(self.paths)['slopes']),0)
@@ -210,7 +204,8 @@ class SlopeIdentityTests(unittest.TestCase):
             {'id':'slope','name':'K101+010-K101+110段边坡','type':'边坡','parent_object':'hazard'},
             {'id':'other','name':'K102+010-K102+110 左侧边坡','type':'边坡','parent_object':'report'}]
         base=doc['facts'][0]
-        doc['facts']=[dict(base,id='start',object='slope',field='起点',field_code='start_station',value='K101+010'),
+        doc['facts']=[dict(base,id='route',object='report',field='路线',field_code='route_code',value='G347',unit=''),
+                      dict(base,id='start',object='slope',field='起点',field_code='start_station',value='K101+010'),
                       dict(base,id='end',object='slope',field='止点',field_code='end_station',value='K101+110'),
                       dict(base,id='side',object='slope',field='位置及坡度',field_code='side',value='右侧'),
                       dict(base,id='old',object='hazard',field='旧桩号',field_code='@source',value='K001+010~K001+110')]

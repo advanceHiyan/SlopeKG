@@ -94,14 +94,14 @@ class FieldTests(unittest.TestCase):
             self.notes({**body, **bad}, 400)
         self.assertEqual(initial, self.notes())
 
-    def test_photo_requires_matching_caption_and_page_with_usable_evidence(self):
+    def test_photo_requires_explicit_link_and_page_with_usable_evidence(self):
         attrs = {'start_station_m': 123456, 'end_station_m': 124012, 'route_code': 'G12', 'side': '左侧'}
         captions = ['图 1 G12 K123+456~124+012 左侧', '图 2 未注明位置',
                     'K123+456~K124+012 右侧', 'G34 K123+456~124+012', 'K123+455~124+012',
                     'K123+456~124+012 和 K124+012~125+000', 'K123+456~124+012']
         photos = [dict(caption=s, page=7 if i != 6 else 8, kind='photo') for i, s in enumerate(captions)]
         detail = dict(slope={'id':'s'}, identity=dict(attributes=attrs, revision=1),
-                      sources=[dict(identity_ready=True, snapshot=dict(id='snap', figures=photos))])
+                      sources=[dict(id='bound', identity_ready=True, snapshot=dict(id='snap', figures=photos))])
         source = dict(kind='document_excerpt', document='测试', snapshot_id='snap', source_hash='sha',
                       references=[dict(physical_page=7, quote='天然工况'),dict(physical_page=7, quote='1.05')])
         row = dict(admissible=True, identity_ready=True, review_status='archive_adopted',
@@ -109,7 +109,10 @@ class FieldTests(unittest.TestCase):
                    item_key='W1',fact_scope={'subject':{'part_raw':'中部'},'scenario':{'raw':'天然'},
                                             'observation_time':{'raw':''},'role':'computed'})
         view = field_report.project(detail, dict(evidence=[row, {**row,'admissible':False,'page':8}]))
-        self.assertEqual([photo['index'] for photo in view['photos']], [0])
+        self.assertEqual(view['photos'], [])
+        linked = [dict(snapshot_id='snap',binding_id=b,index=i) for b,i in [('bound',1),('other',0),('bound',6)]]
+        view = field_report.project(detail, dict(evidence=[row], figures=linked))
+        self.assertEqual([photo['index'] for photo in view['photos']], [1])
         self.assertEqual(len(view['evidence']), 1)
         self.assertEqual(view['evidence'][0]['quote'],'天然工况 … 1.05')
         self.assertEqual(view['evidence'][0]['label'],'W1 · 中部 · 天然')

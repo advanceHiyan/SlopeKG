@@ -3,22 +3,25 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#113f39">
+  <meta name="theme-color">
   <title>查边坡 · SlopeKG</title>
-  <link rel="stylesheet" href="./navigation.css?v=20261214-tools">
-  <link rel="stylesheet" href="./field.css?v=20261214-tools">
-  <link rel="stylesheet" href="./field-map.css">
+  <link id="site-theme" rel="stylesheet" href="./theme.css">
+  <script src="./theme.js"></script>
+  <link rel="stylesheet" href="./navigation.css?v=theme1">
+  <link rel="stylesheet" href="./field.css?v=theme1">
+  <link rel="stylesheet" href="./field-map.css?v=theme1">
 </head>
 <body>
   <header class="mast"><div class="wrap">
     <a class="brand" href="./field.html" aria-label="查边坡首页">
-      <svg viewBox="0 0 38 38" width="36" height="36" aria-hidden="true"><rect width="38" height="38" rx="11" fill="#145e50"/><path d="M5 26 16 10l6 9 4-6 8 13" fill="none" stroke="#f8fff8" stroke-width="3" stroke-linejoin="round"/><path d="M11 29Q16 23 28 23" stroke="#f4c671" fill="none" stroke-width="3"/></svg>
+      <svg viewBox="0 0 38 38" width="36" height="36" aria-hidden="true"><rect width="38" height="38" rx="11" fill="var(--hero-end)"/><path d="M5 26 16 10l6 9 4-6 8 13" fill="none" stroke="var(--on-hero)" stroke-width="3" stroke-linejoin="round"/><path d="M11 29Q16 23 28 23" stroke="var(--sun)" fill="none" stroke-width="3"/></svg>
       公路边坡<span>SlopeKG</span>
     </a>
     <details id="tools"><summary aria-label="专业工作台"><span><span class="workbench-prefix">专业</span>工作台</span><svg class="app-chevron" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></summary><nav aria-label="专业工作台">
       <a href="./pdf-ingestion.html">识别任务</a>
       <a id="libraryLink" href="./slope-library.html">边坡资料库</a>
       <a href="./rules.html">规则库</a>
+      <a id="analysisLink" href="./analysis.html">专业分析</a>
       <a href="./overview.html">项目总览</a>
     </nav></details>
     <nav class="app-tools" aria-label="辅助操作"></nav>
@@ -27,12 +30,12 @@
     <section id="lookup">
       <div class="hero">
         <svg aria-hidden="true" viewBox="0 0 460 236" preserveAspectRatio="xMaxYMax meet">
-          <path fill="#2c6b60" d="M0 236 140 127l44-12 81-77 39 36 46-54 110 57v159Z"/>
-          <path fill="#438575" d="m131 236 124-119 43-12 20-28 35 37 58-61 49 26v157Z"/>
-          <path fill="#174f47" d="M195 236 360 144l25-38 75 45v85Z"/>
-          <path d="m337 128 36-40 17 16 38-16 32 19M251 113l20-24 20-5 13-10" stroke="#6a9d8a" fill="none" stroke-width="2"/>
-          <path d="M230 236Q189 204 335 173T312 129Q469 145 375 177T361 236" fill="#c4dcca"/>
-          <path d="M290 236Q247 211 356 174T312 129" stroke="#538278" stroke-width="3" stroke-dasharray="13 9" fill="none"/>
+          <path fill="var(--mountain)" d="M0 236 140 127l44-12 81-77 39 36 46-54 110 57v159Z"/>
+          <path fill="var(--ridge)" d="m131 236 124-119 43-12 20-28 35 37 58-61 49 26v157Z"/>
+          <path fill="var(--hero)" d="M195 236 360 144l25-38 75 45v85Z"/>
+          <path d="m337 128 36-40 17 16 38-16 32 19M251 113l20-24 20-5 13-10" stroke="var(--trail)" fill="none" stroke-width="2"/>
+          <path d="M230 236Q189 204 335 173T312 129Q469 145 375 177T361 236" fill="var(--trail)"/>
+          <path d="M290 236Q247 211 356 174T312 129" stroke="var(--hero-end)" stroke-width="3" stroke-dasharray="13 9" fill="none"/>
         </svg>
         <h1>查边坡</h1>
         <p id="searchHelp">输入路线、桩号或边坡名称查找档案。</p>
@@ -64,7 +67,7 @@
           <p>在边坡资料库打开档案，选「全部字段」。找到「起点坐标」或「止点坐标」，点「填写」，补齐同一端点的「X或经度」「Y或纬度」「坐标参考系」。</p>
           <p>三项须来自同一份测点记录。手动填写时，录入人、依据和部位须一致。请勿用控制点代替边坡端点。</p>
           <p>地图支持 WGS84（EPSG:4326）和 GCJ-02，经纬度用十进制度（°）。</p>
-          <p>仅有桩号不推算经纬度。有原文支持时，以项目区坐标或沿线村镇作参考，坐标系未注明时可能存在偏移。打开地图时会将村镇地名发给高德查询。打开地图会联网加载高德，WGS84 坐标会通过高德转换后显示。</p>
+          <p>只用已采用的区县字段查询参考位置，不从地名或桩号推算端点。打开地图会将这些行政区名称发给高德查询。打开地图会联网加载高德，WGS84 坐标会通过高德转换后显示。</p>
           <a id="mapLibrary" href="./slope-library.html">去边坡资料库核对 →</a>
         </details>
       </section>
@@ -83,7 +86,7 @@
             <button class="primary" id="report" disabled>＋ 记下新情况</button>
           </section>
           <section class="panel" id="reports"><h2>现场记录</h2><div id="notes" aria-live="polite"></div></section>
-          <section class="panel" id="archive"><h2>以前发生过什么？</h2><div id="history"></div></section>
+          <section class="panel" id="archive"><h2>灾害历史</h2><div id="history"></div></section>
         </div>
         <div>
           <section class="panel" id="questions">
@@ -145,7 +148,7 @@
       <button class="primary" id="save">保存现场记录</button>
     </form>
   </dialog>
-  <script src="./navigation.js?v=20261214-feishu"></script>
+  <script src="./navigation.js?v=theme1"></script>
   <script src="./api.js?v=20261028"></script>
   <script src="./field-lookup.js"></script>
   <script src="./field-map.js"></script>

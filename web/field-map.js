@@ -243,7 +243,7 @@
       if (turn!==generation) return;
       plot(A,entries,url);
       const missing = entries.filter(e=>!e.position);
-      if (approx) $('mapHint').textContent='起 / 止为核实端点，橙色「参考」仅为项目区或地名，未写入端点。点击标记查看依据。';
+      if (approx) $('mapHint').textContent='起 / 止为核实端点，橙色「参考」仅定位到档案所在区县，未写入端点。点击标记查看依据。';
       for (const e of missing) if (e.label) e.label.textContent='参考位置未定位 · 可查看文字依据';
       if (missing.length) message(missing.length + (approx?' 个位置未能唯一定位，已跳过。':' 个端点转换失败，已跳过。'),true);
       if (!approx && markers.length) $('mapHint').textContent = '起 / 止表示已核对的端点，数字表示重合点数。点击标记查看边坡。';

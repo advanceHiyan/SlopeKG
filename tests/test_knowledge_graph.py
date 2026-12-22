@@ -79,16 +79,25 @@ class KnowledgeGraphTests(unittest.TestCase):
                                       dict(method='collapse', title='崩塌', body='**不适用。**')],
                             receipts=[dict(id='C'+str(i),title='剖面',method='slide',refs=['A1'],
                                            inputs={},result={'value':1.25}) for i in [1,2]])
+                report['receipts'].append(dict(id='C10',method='materials',title='原计算标题',
+                    refs=[], inputs={},result={'value':{'c_kpa':3,'phi_deg':12.5}}))
+                report['findings'][2]['body']+=' 同页有C10混凝土'
                 db.execute('INSERT INTO analyses VALUES(?,?,?,?)',(key,'s1',json.dumps(meta),json.dumps(report)))
         before = self.reports.read_bytes()
         data = project(self.paths,slope_id='s1')
         self.assertEqual(data['report_id'],'final')
         by_id = {n['id']: n for n in data['nodes']}
-        self.assertEqual(by_id['s1']['risk_label'], '高风险')
-        self.assertNotIn('method:collapse', by_id)
+        self.assertNotIn('risk_label', by_id['s1'])
+        self.assertFalse(any(n['role']=='issue' for n in data['nodes']))
+        self.assertEqual(by_id['method:synthesis']['details'][0]['text'], '现状风险：高风险。')
+        self.assertIn('method:collapse', by_id)
         self.assertEqual(self.reports.read_bytes(),before)
         edges={(e['source'],e['target']) for e in data['edges']}
-        self.assertTrue({('issue:0:0','C1'),('issue:0:0','C2'),('C1','a:稳定性与推力')} <= edges)
+        self.assertTrue({('final','C1'),('final','C2'),('C1','a:稳定性与推力')} <= edges)
+        self.assertIn('c=3 kPa，φ=12.5°',by_id['C10']['subtitle'])
+        self.assertIn('原计算标题',by_id['C10']['details'][0]['title'])
+        self.assertFalse(any(e['label']=='复算' and e['target']=='C10' and e['source']=='method:collapse'
+                             for e in data['edges']))
         self.assertFalse(project(self.paths,slope_id='s2')['report_id'])
 
     def test_route_and_keyword_filter_shared_source(self):

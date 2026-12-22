@@ -46,7 +46,7 @@ class IndependentClosureTests(unittest.TestCase):
                      priority='supporting',code='anonymous',source_sha256=hashlib.sha256(pdf.read_bytes()).hexdigest(),
                      target_pages=[],authority='reference')
             pipeline=RuleExtractionPipeline(paths)
-            with patch.object(pipeline,'catalog_documents',return_value=[copy.deepcopy(doc)]),patch('slopekg.assessment.rule_extraction.llm_status',return_value={}):
+            with patch.object(pipeline,'catalog_documents',return_value=[copy.deepcopy(doc)]):
                 pipeline.run(use_llm=False,include_unselected=True)
             library=read_json(paths.rules_json);result=library['documents'][0]
             self.assertEqual(result['selected_pages'],[1,2]);self.assertEqual(result['read_pages'],[1,2])

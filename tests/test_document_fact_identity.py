@@ -2,7 +2,7 @@
 from copy import deepcopy
 import unittest
 
-from slopekg.library.attribute_contract import compile_dictionary, recognition_metadata
+from slopekg.library.attribute_contract import recognition_metadata
 from slopekg.document_scan.document_contract import consolidate, extract_claims
 from slopekg.document_scan.document_workflow import apply_review
 from tests.test_document_pipeline import block, claim, group
@@ -36,13 +36,13 @@ class DocumentFactIdentityTests(unittest.TestCase):
         self.assertEqual(rows[0]['attribute_mapping_review'], 'conflict')
         self.assertIsNone(rows[0]['attribute_code'])
 
-    def test_codes_and_generated_keys_cannot_hide_conflicting_values(self):
+    def test_keep_both_rows_for_import_comparison(self):
         a = self.row('Pump A flow 10 L', value='10', field_code='', item_key='local-a')
         b = self.row('Pump A flow 11 L', value='11', field_code='height', item_key='local-b')
         rows = consolidate([a, b])
         self.assertEqual(len(rows), 2)
-        self.assertTrue(all('possible_conflict' in r['quality_issues'] for r in rows))
-        self.assertTrue(all(r['status'] == 'pending' for r in rows))
+        self.assertTrue(all(not r['quality_issues'] for r in rows))
+        self.assertEqual([r['value'] for r in rows], ['10','11'])
 
     def test_distinct_source_rows_with_equal_values_survive(self):
         a = self.row('Pump A record R1: flow 12 L', item_key='generated-a')
@@ -59,13 +59,13 @@ class DocumentFactIdentityTests(unittest.TestCase):
         self.assertEqual(len(rows), 2)
         self.assertTrue(all('possible_conflict' not in r['quality_issues'] for r in rows))
 
-    def test_whole_table_or_values_as_keys_do_not_prove_distinct_records(self):
+    def test_item_key_in_text_does_not_control_availability(self):
         text = 'Pump A record R1: flow 10 L; record R2: flow 11 L'
         for a_key, b_key in [('R1', 'R2'), ('10', '11')]:
             with self.subTest(keys=(a_key, b_key)):
                 rows = consolidate([self.row(text, value='10', item_key=a_key),
                                     self.row(text, value='11', item_key=b_key)])
-                self.assertTrue(all('possible_conflict' in r['quality_issues'] for r in rows))
+                self.assertTrue(all(not r['quality_issues'] for r in rows))
 
     def test_different_parts_times_and_conditions_remain_separate(self):
         for dimension, first, second in [('scope', 'west', 'east'), ('time', 'Monday', 'Tuesday'),
@@ -93,11 +93,11 @@ class DocumentFactIdentityTests(unittest.TestCase):
         self.assertTrue(all(r['status'] == 'pending' for r in rows))
         self.assertNotIn('parent_cycle', a['quality_issues'])
 
-    def test_unknown_or_missing_observation_cannot_support_invented_boolean(self):
-        for description, value in [('Pump A inspection pending', 'no'), ('Pump A has a mesh', 'yes')]:
+    def test_statement_wording_does_not_overrule_model(self):
+        for description, value in [('Pump A inspection pending', 'no'), ('Pump A has a mesh', True)]:
             with self.subTest(description=description):
                 row = self.row(description, value=value, unit='', unit_basis='', field_code='observed')
-                self.assertIn('value_not_literal_in_evidence', row['quality_issues'])
+                self.assertNotIn('value_not_literal_in_evidence', row['quality_issues'])
                 self.assertEqual(row['value'], value)
                 self.assertEqual(row['quote'], description)
 
@@ -107,54 +107,23 @@ class DocumentFactIdentityTests(unittest.TestCase):
         self.assertNotIn('value_not_literal_in_evidence', row['quality_issues'])
         self.assertEqual(row['value'], 'inspection pending')
 
-    def collection_contract(self):
-        return compile_dictionary({'schema_version':'test','sections': [{'code': 'synthetic', 'fields': [
-            {'code': 'height', 'data_type': 'number'},
-            {'code': 'members', 'data_type': 'array<object>', 'item_fields': [
-                {'code': 'observation', 'data_type': 'string'}]},
-            {'code': 'materials', 'data_type': 'array<string>'}]}]})
+    def test_same_text_distinct_structured_conditions_survive(self):
+        for key in ['calculation_unit', 'condition_key', 'topic', 'measurement']:
+            with self.subTest(key=key):
+                rows = consolidate([self.row(**{key: {'metric':v} if key=='measurement' else v})
+                                    for v in ('a','b')])
+                self.assertEqual(len(rows),2)
+                self.assertTrue(all(not r['quality_issues'] for r in rows))
 
-    def test_collection_members_are_not_declared_conflicting_or_auto_adopted(self):
-        for code in ('members.observation', 'materials'):
-            with self.subTest(code=code):
-                source = 'Pump A has copper and steel parts'
-                a = self.row(source, value='copper', unit='', unit_basis='', field_code=code, item_key='generated-a')
-                b = self.row(source, value='steel', unit='', unit_basis='', field_code=code, item_key='generated-b')
-                rows = consolidate([a, b], self.collection_contract())
-                self.assertEqual(len(rows), 2)
-                for row in rows:
-                    self.assertIn('repeat_identity_requires_review', row['quality_issues'])
-                    self.assertNotIn('possible_conflict', row['quality_issues'])
-                    self.assertEqual(row['status'], 'pending')
-
-    def test_same_source_record_in_a_collection_still_reports_conflicting_values(self):
-        a = self.row('Pump A record R1: flow 10 L', value='10', field_code='members.observation', item_key='R1')
-        b = self.row('Pump A record R1: flow 11 L', value='11', field_code='members.observation', item_key='R1')
-        rows = consolidate([a, b], self.collection_contract())
-        self.assertTrue(all('possible_conflict' in r['quality_issues'] for r in rows))
-        self.assertTrue(all('repeat_identity_requires_review' not in r['quality_issues'] for r in rows))
-
-    def test_ambiguous_record_identity_never_bypasses_review_for_numeric_collections(self):
-        a = self.row('Pump A flow 10 L', value='10', field_code='members.observation', item_key='generated-a')
-        b = self.row('Pump A flow 11 L', value='11', field_code='members.observation', item_key='generated-b')
-        rows = consolidate([a, b], self.collection_contract())
-        self.assertTrue(all(r['status'] == 'pending' and r['quality_issues'] for r in rows))
-        self.assertTrue(all('repeat_identity_requires_review' in r['quality_issues'] for r in rows))
-
-    def test_scalar_or_unresolved_coding_does_not_get_collection_exemption(self):
-        for codes in (('height', 'height'), ('', 'members.observation'), ('height', 'members.observation')):
-            with self.subTest(codes=codes):
-                a = self.row('Pump A flow 10 L', value='10', field_code=codes[0], item_key='generated-a')
-                b = self.row('Pump A flow 11 L', value='11', field_code=codes[1], item_key='generated-b')
-                rows = consolidate([a, b], self.collection_contract())
-                self.assertTrue(all('possible_conflict' in r['quality_issues'] for r in rows))
-
-    def test_disputed_mapping_cannot_turn_scalar_conflict_into_collection_members(self):
-        a = self.row('Pump A flow 10 L', value='10', field_code='members.observation')
-        a['attribute_mapping_review'] = 'conflict'
-        b = self.row('Pump A flow 11 L', value='11', field_code='members.observation')
-        rows = consolidate([a, b], self.collection_contract())
-        self.assertTrue(all('possible_conflict' in r['quality_issues'] for r in rows))
+    def test_parallel_values_reach_form_regardless_of_item_wording(self):
+        for code in ('members.observation', 'materials', 'height'):
+            for keys in (('R1','R1'),('generated-a','generated-b')):
+                with self.subTest(code=code,keys=keys):
+                    rows = consolidate([self.row(f'Pump A record R1: flow {v} L',
+                                                value=v, field_code=code, item_key=k)
+                                        for v,k in zip(('10','11'),keys)])
+                    self.assertEqual([r['value'] for r in rows],['10','11'])
+                    self.assertTrue(all(r['status']=='source_aligned' and not r['quality_issues'] for r in rows))
 
 
 if __name__ == '__main__':

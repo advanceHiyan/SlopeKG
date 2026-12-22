@@ -4,11 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>边坡资料库 · SlopeKG</title>
-  <link rel="stylesheet" href="./pages.css">
-  <link rel="stylesheet" href="./navigation.css">
-  <link rel="stylesheet" href="./slope-library.css?v=20261214-fields">
-  <link rel="stylesheet" href="./slope-attributes.css?v=20261214-fields">
-  <link rel="stylesheet" href="./knowledge-graph.css">
+  <link id="site-theme" rel="stylesheet" href="./theme.css">
+  <script src="./theme.js"></script>
+  <link rel="stylesheet" href="./pages.css?v=theme1">
+  <link rel="stylesheet" href="./navigation.css?v=theme1">
+  <link rel="stylesheet" href="./slope-library.css?v=theme1">
+  <link rel="stylesheet" href="./slope-attributes.css?v=theme1">
+  <link rel="stylesheet" href="./knowledge-graph.css?v=theme1">
 </head>
 <body class="portal-body">
 <header class="site-header"></header>
@@ -46,9 +48,6 @@
     <h2 id="identityTitle">边坡信息</h2>
     <label>边坡名称<input id="identityName" required maxlength="250"></label>
     <div id="masterIdentityInputs" class="identity-grid"></div>
-    <section id="createIdentityDistinct" hidden>
-      <label>与已有档案的区分依据<input id="createDistinctReason" maxlength="2000"></label>
-    </section>
     <label>填写人<input id="identityActor" required maxlength="100" autocomplete="name"></label>
     <label>填写依据<textarea id="identityReason" required maxlength="4000"></textarea></label>
     <p id="identityError" role="alert"></p>
@@ -67,11 +66,11 @@
   <p id="pageError" role="alert"></p>
   <img id="evidenceImage" alt="归档 PDF 原页">
 </dialog>
-<script src="./navigation.js"></script>
+<script src="./navigation.js?v=theme1"></script>
 <script src="./api.js"></script>
 <script src="./evidence-scope.js"></script>
 <script src="./slope-attributes.js?v=20261214-fields"></script>
-<script src="./knowledge-graph.js"></script>
+<script src="./knowledge-graph.js?v=theme1"></script>
 <script src="./deletion.js"></script>
 <script src="./slope-library.js?v=20261214-fields"></script>
 </body></html>

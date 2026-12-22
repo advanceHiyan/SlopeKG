@@ -4,6 +4,7 @@ import os
 from typing import Any
 
 from ..config import ROOT
+from . import deepseek_keys
 from .model_limits import DEEPSEEK_MAX_OUTPUT_TOKENS
 
 
@@ -21,11 +22,9 @@ def deepseek_key_info() -> tuple[str | None, str | None]:
     This project uses its dedicated ignored secret only. A missing/empty file
     must not silently charge a machine-wide or another project's account.
     """
-    candidate = ROOT / ".secrets" / "deepseek_api_key.txt"
-    if candidate.is_file():
-        value = candidate.read_text(encoding="utf-8").strip()
-        if value:
-            return value, "project_secret_file"
+    _, value = deepseek_keys.selected(ROOT)
+    if value:
+        return value, "project_secret_file"
     return None, None
 
 
@@ -59,7 +58,7 @@ def call_deepseek_json(
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     key = read_deepseek_key()
     if not key:
-        raise RuntimeError("Project DeepSeek API key is missing: .secrets/deepseek_api_key.txt")
+        raise RuntimeError("请在设置中配置 DeepSeek 密钥")
     base_url = os.environ.get("DEEPSEEK_API_BASE", DEEPSEEK_API_BASE).rstrip("/")
     if base_url not in {DEEPSEEK_API_BASE, DEEPSEEK_API_BASE + "/v1"}:
         raise ValueError("Project DeepSeek credentials may only be sent to https://api.deepseek.com")
@@ -67,7 +66,7 @@ def call_deepseek_json(
         raise ValueError("max_tokens must be between 1 and 393216")
     from .model_client import CompatibleVisionClient, ModelProfile
     profile = ModelProfile(name="legacy-deepseek-text", base_url=base_url,
-        credential_endpoint=base_url, model=model, api_key_file=".secrets/deepseek_api_key.txt",
+        credential_endpoint=base_url, model=model, api_key_file=deepseek_keys.DEFAULT_FILE,
         token_parameter="max_tokens", max_output_tokens=max_tokens, timeout_seconds=timeout,
         request_options={"thinking":{"type":"disabled"}, "temperature":0})
     return CompatibleVisionClient(profile, ROOT).complete(system=system_prompt, prompt=user_prompt, images=[])

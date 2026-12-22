@@ -68,9 +68,14 @@ class ArchiveFactGroups(unittest.TestCase):
         view = self.show(self.group(['source_slope0_L1','source_slope1_L3'],'L1 + L3 mode II'))
         self.assertTrue(any('组合成员' in str(g['gaps']) for g in view['groups']),view)
 
-    def test_unquoted_member(self):
-        view = self.show(self.group(quote='L1 + L20 mode II'))
-        self.assertTrue(any('组合成员' in str(g['gaps']) for g in view['groups']),view)
+    def test_shared_caption_need_not_repeat_every_member_label(self):
+        view = self.show(self.group(quote='Both joints interact in the second scenario'))
+        self.assertFalse([gap for group in view['groups'] for gap in group['gaps']])
+        slopes = self.commit(view)['slopes']
+        records = [r for site in slopes for r in attrs.view(self.paths,site['id'])['adopted_records']]
+        anchor, = [r for r in records if r['field_code']=='conclusion']
+        self.assertEqual(len(anchor['fact_scope']['related_subjects']),2)
+        self.assertEqual(anchor['source']['references'][0]['quote'],'Both joints interact in the second scenario')
 
     def test_site_report(self):
         a,b = self.adopted_group()
@@ -95,9 +100,9 @@ class ArchiveFactGroups(unittest.TestCase):
         entry = dict(slope_id=a['slope_id'],version=a['version'],actor='tester',reason='notes',confirmed=True,
             field_code='remarks',raw_value='B-B L1 + L2',fact_scope=scope,
             source=dict(kind='field_observation',observer='tester',observed_at='2025-01-01',
-                        original_description='B-B L1 + L2'))
+                        original_description='乙剖面两组结构面联合观测'))
         with self.assertRaisesRegex(ValueError,'计算单元'):
-            attrs.save_adopted(self.paths,dict(entry,fact_scope=dict(scope,calculation_unit='A-A')))
+            attrs.save_adopted(self.paths,dict(entry,fact_scope=dict(scope,calculation_unit=['B-B'])))
         saved = attrs.save_adopted(self.paths,entry)
         rid = saved['record']['record_id']
         scope.pop('related_subjects')

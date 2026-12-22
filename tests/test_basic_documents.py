@@ -220,6 +220,10 @@ class BasicReceiptTests(TestCase):
             receipt = lib.ingest_saved(paths,{'route':'basic','run':'live'})
             query = {'route':'basic','run_id':receipt['run_id']}
             data = slope_form.handle(paths,{**query,'operation':'preview'})
+            first, second = data['groups']
+            query['targets'] = {second['id']:{'slope_id':'@source:'+first['id'],
+                                              'reason':'核对两份原件，确认指向同一边坡'}}
+            data = slope_form.handle(paths,{**query,'operation':'preview'})
             group, = data['groups']
             height, = [r for r in group['rows'] if r['field_code']=='slope_height_m']
             self.assertEqual(height['state'],'conflict')

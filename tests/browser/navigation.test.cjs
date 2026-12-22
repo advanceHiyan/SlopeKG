@@ -21,7 +21,8 @@ function render(t, file, media) {
 test('primary links stay one click from the menu and separate from feedback and settings', t => {
   const doc = render(t, 'pdf-ingestion.html');
   assert.deepEqual([...doc.querySelectorAll('.app-nav > a, .app-more > summary')].map(a => a.textContent),
-    ['查边坡', '识别任务', '边坡资料库', '规则库', '后台管理']);
+    ['查边坡', '识别任务', '边坡资料库', '规则库', '专业分析', '后台管理']);
+  assert.equal(render(t,'analysis.html').querySelector('.app-nav > [aria-current=page]').textContent,'专业分析');
   assert.equal(doc.querySelector('.app-nav > [aria-current=page]').getAttribute('href'), './pdf-ingestion.html');
   assert.equal(doc.querySelectorAll('.app-header .app-tools > a').length, 2);
   const tools = doc.querySelector('.app-header-inner > .app-tools');

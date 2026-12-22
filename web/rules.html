@@ -3,64 +3,25 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>规则与专业分析 · SlopeKG</title>
-  <link rel="stylesheet" href="./pages.css?v=20261102-nav3">
-  <link rel="stylesheet" href="./navigation.css?v=20261109-ui1">
-  <link rel="stylesheet" href="./professional-rules.css?v=report3">
-  <link rel="stylesheet" href="./analysis.css?v=report3">
+  <title>规则库 · SlopeKG</title>
+  <link id="site-theme" rel="stylesheet" href="./theme.css">
+  <script src="./theme.js"></script>
+  <link rel="stylesheet" href="./pages.css?v=theme1">
+  <link rel="stylesheet" href="./navigation.css?v=theme1">
+  <link rel="stylesheet" href="./professional-rules.css?v=theme1">
 </head>
 <body class="portal-body" data-page="rules">
 <header class="site-header"></header>
 <main class="page-main">
   <div class="page-heading">
     <h1>规则库</h1>
-    <nav class="ra-switch" aria-label="研判工作区">
-      <a href="#rules" id="rulesTab">规则查阅</a><a href="#analysis" id="analysisTab">专业分析</a>
-    </nav>
+    <button class="button secondary" type="button" id="pr-import" aria-expanded="false" aria-controls="pr-import-info"><span aria-hidden="true">＋</span>导入规则资料</button>
   </div>
+  <p id="pr-import-info" role="status" hidden>规则资料导入功能正在建设中。</p>
   <section id="assessmentRules" aria-label="现行规则与手工试算"><p role="status">正在读取规则…</p></section>
-  <section id="analysis" hidden aria-label="边坡专业分析">
-    <div class="ra-history">
-      <label>研判边坡<span class="ra-picker">
-        <select id="ra-slope" disabled><option>正在读取边坡…</option></select>
-        <span aria-hidden="true">正在读取边坡…</span>
-      </span></label>
-      <label>历次报告<span class="ra-picker">
-        <select id="ra-history" disabled><option>暂未选择边坡</option></select>
-        <span aria-hidden="true">暂未选择边坡</span>
-      </span></label>
-      <button class="button ghost" id="ra-refresh">刷新</button>
-      <button class="button secondary" id="ra-new" aria-controls="ra-setup" aria-expanded="false">新建分析</button>
-    </div>
-    <section id="ra-setup" hidden>
-      <div class="ra-controls">
-        <label>分析范围<select id="ra-method"><option value="">全部方法</option></select></label>
-        <button class="button" id="ra-start" disabled>开始分析</button>
-      </div>
-      <p class="ra-fee">开始分析或重算将把本坡关联原件、档案和规则提交给 <strong id="ra-model">所选模型</strong>，按量计费。</p>
-    </section>
-    <div id="ra-info" role="status"></div>
-    <div id="ra-error" role="alert"></div>
-    <div id="ra-report"></div>
-    <dialog id="ra-evidence" aria-label="引文详情">
-      <form method="dialog"><button class="button ghost small">关闭</button></form>
-      <div></div>
-    </dialog>
-    <dialog id="ra-page" aria-label="工程原页">
-      <form method="dialog" class="ra-row">
-        <button type="button" data-page-step="-1">上一页</button>
-        <strong></strong>
-        <button type="button" data-page-step="1">下一页</button>
-        <a target="_blank" rel="noopener">打开 PDF ↗</a>
-        <button class="button ghost small">关闭原页</button>
-      </form>
-      <p role="status"></p>
-      <div><img alt="工程原页，点击放大或还原"></div>
-    </dialog>
-  </section>
 </main>
-<script src="./navigation.js?v=20261212-field"></script>
+<script src="./navigation.js?v=theme1"></script>
 <script src="./api.js?v=20261028"></script>
-<script src="./professional-rules.js?v=report3"></script>
-<script src="./analysis.js?v=report3"></script>
+<script src="./professional-catalog.js?v=20261222-split"></script>
+<script src="./professional-rules.js?v=20261222-split"></script>
 </body></html>

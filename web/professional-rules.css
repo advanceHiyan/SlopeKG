@@ -1,3 +1,7 @@
+[data-page="rules"] .page-heading { flex-direction:row; align-items:center; flex-wrap:wrap; gap:8px; }
+#pr-import-info { margin:0 0 16px; padding:10px 16px; color:var(--accent); background:var(--accent-soft); border-radius:8px; text-align:right; }
+.pr-route { display:flex; gap:6px 16px; flex-wrap:wrap; margin:0 0 12px; color:var(--muted); font-size:13px; }
+.pr-route a { color:var(--accent); text-underline-offset:3px; }
 .pr-layout {
   display:grid; grid-template-columns:minmax(235px, 26%) minmax(0, 1fr); gap:22px;
   align-items:start; color:var(--ink); font-size:14px; line-height:1.75;
@@ -5,12 +9,12 @@
 .pr-layout > div, .pr-layout article, .pr-layout form { min-width:0; }
 .pr-layout aside, #pr-content, .pr-changes {
   background:var(--panel); border:1px solid var(--line); border-radius:14px;
-  box-shadow:0 3px 9px #16342b06; padding:20px;
+  box-shadow:0 3px 9px var(--shadow-color); padding:20px;
 }
 .pr-layout aside { position:sticky; top:84px; display:flex; flex-direction:column; max-height:calc(100vh - 104px); min-width:0; }
 .pr-layout input, .pr-layout select {
-  display:block; width:100%; min-width:0; min-height:40px; background:#fff;
-  color:var(--ink); padding:8px 10px; border:1px solid #b5c6c4; border-radius:7px;
+  display:block; width:100%; min-width:0; min-height:40px; background:var(--panel);
+  color:var(--ink); padding:8px 10px; border:1px solid var(--control-line); border-radius:7px;
 }
 .pr-layout aside > label { font-weight:bold; margin-bottom:6px; }
 #pr-list { margin:10px -8px 0; overflow-y:auto; }
@@ -55,11 +59,11 @@
 .pr-grid label { display:flex; flex-direction:column; justify-content:space-between; gap:4px; }
 .pr-grid input, .pr-grid select { font-size:16px; }
 .pr-trial .button { margin:6px 8px 0 0; }
-.pr-trial .button:disabled { opacity:.5; cursor:not-allowed; }
+.pr-trial .button:disabled { cursor:not-allowed; }
 .pr-receipt:not(:empty) { padding:16px; background:var(--accent-soft); margin-top:16px; border-radius:10px; }
 .pr-receipt strong { color:var(--accent); font-size:18px; margin-right:6px; }
 .pr-table { overflow-x:auto; }
-.pr-table table { width:100%; font-variant-numeric:tabular-nums; background:#fff; }
+.pr-table table { width:100%; font-variant-numeric:tabular-nums; background:var(--panel); }
 .pr-table td, .pr-table th { text-align:right; padding:8px; white-space:nowrap; }
 .pr-changes { margin-top:16px; }
 @media(max-width:820px) {

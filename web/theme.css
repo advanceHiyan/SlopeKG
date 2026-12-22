@@ -1,0 +1,88 @@
+/* 主题目录也是选择器的数据源。新增皮肤时复制一个 [data-theme] 块，
+   保留独立选择器与 --theme-name。名称同时用于导航和设置。 */
+:root, [data-theme="forest"] {
+  --theme-name: 山林青绿;
+  color-scheme: light;
+  --bg: #f3f7f5; --panel: #fff; --surface: #eef4f1;
+  --ink: #182f2c; --muted: #485f59; --line: #d2dfda; --control-line: #7b928c;
+  --accent: #0b665d; --accent-hover: #074f48; --accent-soft: #e2f2ec;
+  --on-accent: #fff; --focus: #07786c;
+  --hero: #103e39; --hero-end: #205e55;
+  --graph-edge: #678780;
+}
+[data-theme="ink-jade"] {
+  --theme-name: 浅色墨绿;
+  color-scheme: light;
+  --bg: #edf2ee; --panel: #fbfdfb; --surface: #e3ece6;
+  --ink: #11241c; --muted: #3c554a; --line: #c4d4ca; --control-line: #688074;
+  --accent: #174d3b; --accent-hover: #0e382a; --accent-soft: #d8eae0;
+  --on-accent: #f6fbf8; --focus: #1f664e;
+  --hero: #0d2920; --hero-end: #1b4a3a;
+  --graph-object: #174d3b; --graph-metric: #1f536b; --graph-edge: #5d786b;
+}
+[data-theme="gov-blue"] {
+  --theme-name: 交通政务蓝;
+  color-scheme: light;
+  --bg: #f1f5fa; --panel: #fff; --surface: #eaf0f7;
+  --ink: #142b46; --muted: #455d77; --line: #cedbea; --control-line: #778da6;
+  --accent: #154f96; --accent-hover: #0a396f; --accent-soft: #e1eeff;
+  --on-accent: #fff; --focus: #1769c0;
+  --hero: #0b2b52; --hero-end: #174e83;
+  --graph-object: #174f99; --graph-metric: #086860; --graph-edge: #617e9c;
+}
+[data-theme="warm-paper"] {
+  --theme-name: 暖纸素雅;
+  color-scheme: light;
+  --bg: #f4efe4; --panel: #fffbf2; --surface: #f1eada;
+  --ink: #352e25; --muted: #605647; --line: #dcd1bb; --control-line: #968468;
+  --accent: #365e54; --accent-hover: #26453f; --accent-soft: #e4ecdf;
+  --on-accent: #fffdf5; --focus: #82602a;
+  --hero: #323933; --hero-end: #535342;
+  --graph-metric: #2c5978; --graph-edge: #8c7a5e;
+}
+[data-theme="dark-jade"] {
+  --theme-name: 墨玉深色;
+  color-scheme: dark;
+  --bg: #0e191a; --panel: #182729; --surface: #213435;
+  --ink: #e0eeea; --muted: #aec6bf; --line: #3b5352; --control-line: #769691;
+  --accent: #71d9c0; --accent-hover: #98ead5; --accent-soft: #20463f;
+  --on-accent: #0b302b; --focus: #8fe7cf;
+  --hero: #112c2a; --hero-end: #20423d;
+  --danger: #ffaaa5; --danger-soft: #49292e;
+  --warning: #ffca7e; --warning-soft: #43341e;
+  --success: #90e2a8; --success-soft: #1e3c2f;
+  --info: #a9ccff; --info-soft: #203954;
+  --graph-source: #c9b5ff; --graph-edge: #80a8a4;
+  --shadow-color: #0005; --backdrop: #030808ba; --tooltip: #324e4b;
+}
+
+/* 共用语义与派生色。导航色样自身也带 data-theme，派生值在同一元素计算。 */
+:where(:root, [data-theme]) {
+  --danger: #a22638; --danger-soft: #ffedef;
+  --warning: #864706; --warning-soft: #fff2d7;
+  --success: #1d693c; --success-soft: #e4f5e8;
+  --info: #205b99; --info-soft: #e8f1ff;
+  --shadow-color: #1026211c; --backdrop: #071b1c99; --tooltip: var(--hero);
+  --on-hero: #f7fffb; --sun: #ffca78;
+  --mountain: color-mix(in srgb, var(--hero-end), var(--on-hero) 11%);
+  --ridge: color-mix(in srgb, var(--hero-end), var(--on-hero) 23%);
+  --trail: color-mix(in srgb, var(--hero-end), var(--on-hero) 72%);
+  --accent-line: color-mix(in srgb, var(--accent) 42%, var(--panel));
+  --warning-line: color-mix(in srgb, var(--warning) 52%, var(--panel));
+  --danger-line: color-mix(in srgb, var(--danger) 50%, var(--panel));
+  --focus-ring: color-mix(in srgb, var(--focus) 22%, transparent);
+  --shadow: 0 3px 8px var(--shadow-color);
+  --graph-object: var(--accent); --graph-metric: var(--info);
+  --graph-analysis: var(--warning); --graph-source: #6744a0;
+  --graph-node: var(--panel); --graph-label: var(--ink);
+  --graph-edge-bg: var(--surface); --graph-edge-text: var(--muted);
+}
+:root { background: var(--bg); color: var(--ink); accent-color: var(--accent); }
+:where(input, textarea, select, button, option, dialog, [popover]) {
+  background-color: var(--panel); color: var(--ink); border-color: var(--control-line);
+}
+:where(input,textarea)::placeholder { color: var(--muted); opacity: 1; }
+:where(dialog)::backdrop { background: var(--backdrop); }
+:where(:focus-visible) { outline: 2px solid var(--focus); outline-offset: 3px; }
+:where(mark) { background: var(--warning-soft); color: var(--warning); }
+::selection { background: var(--accent); color: var(--on-accent); }

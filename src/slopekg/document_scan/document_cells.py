@@ -5,8 +5,7 @@ the same cell contract as the form and acquire a master identity only there.
 """
 from ..library import attribute_contract, recognition_cells
 from ..models.model_client import content_hash
-from ..recognition.text_evidence import literal_supported
-from .document_contract import normalized, _value_sources
+from .document_contract import normalized
 
 
 def _object_id(*parts):
@@ -14,38 +13,31 @@ def _object_id(*parts):
 
 
 def _owner(row, groups):
-    """The group is an index. A literal source anchor must also exist."""
+    """Use the declared object group and its cited blocks, never a name in prose."""
     kind = row.get('subject_type')
-    if kind not in {'slope', 'part', 'body', 'section', 'plane', 'facility', 'material', 'control_point'}:
+    if kind not in recognition_cells.LOCAL_KINDS and kind not in ('slope','control_point'):
         raise ValueError('请确认这是具体边坡或其所属对象，不能从组名推断')
     subject, parent = row['subject'].strip(), row['parent_subject'].strip()
     if not subject or (kind == 'slope' and parent) or (kind != 'slope' and not parent):
         raise ValueError('边坡和局部对象须分清，局部对象应保留所属边坡及其引文')
-    name = parent or subject
     refs = row['parent_evidence'] if parent else row['evidence']
-    if not any(literal_supported(name, ref['quote']) for ref in refs):
-        raise ValueError('所属边坡缺少原文定位')
-    if parent and not any(literal_supported(subject,r['quote']) for r in row['evidence']+refs):
-        raise ValueError('局部对象缺少名称或编号的原文定位')
-    options = {gid for gid in row['group_ids'] if gid in groups and groups[gid]['kind']=='object'
-               and normalized(name) in {normalized(groups[gid]['name']),
-                   *(normalized(a) for a in (groups[gid].get('aliases') or []) if isinstance(a,str))}}
+    options = {gid for gid in row['group_ids'] if gid in groups and groups[gid]['kind']=='object'}
     key = row.get('owner_group_id')
     if not key and len(options) == 1:
         key = next(iter(options))
     if key not in options:
         raise ValueError('未明确对应到本组中有原文依据的边坡，不能分给相邻对象')
     group = groups[key]
-    anchors = [r for r in refs if r['block_id'] in group['source_block_ids'] and literal_supported(name,r['quote'])]
+    anchors = [r for r in refs if r['block_id'] in group['source_block_ids']]
     if not anchors:
         raise ValueError('所属边坡引文不在本组的资料范围内')
     scope = {block for gid in row['group_ids'] for block in groups[gid]['source_block_ids']}
     if any(r['block_id'] not in scope for r in row['evidence']):
         raise ValueError('引文跨到未标明的资料组，不能自动归属')
-    if any(r['block_id'] not in group['source_block_ids'] for r in _value_sources(row)):
+    if not row['evidence'] or row['evidence'][0]['block_id'] not in group['source_block_ids']:
         raise ValueError('取值原文不在所属边坡资料组内，须先核对跨组归属')
-    root = _object_id(row['document_id'], key, normalized(name))
-    objects = [{'id':root, 'name':name, 'type':'slope', 'document_id':row['document_id'],
+    root = _object_id(row['document_id'], key)
+    objects = [{'id':root, 'name':group['name'], 'type':'slope', 'document_id':row['document_id'],
                 'source':{**anchors[0], 'physical_page':anchors[0]['page']}}]
     if parent:
         objects.append({'id':_object_id(root,kind,normalized(subject)), 'name':subject, 'type':kind,
@@ -55,7 +47,7 @@ def _owner(row, groups):
 
 def _references(row):
     result, seen = [], set()
-    for ref in [*_value_sources(row), *row['evidence'], *row.get('parent_evidence',[])]:
+    for ref in [*row['evidence'], *row.get('parent_evidence',[])]:
         key = (ref['block_id'],ref['quote'])
         if key in seen:
             continue
@@ -76,9 +68,7 @@ def _validate(row, spec, owner):
     quotes = [ref['quote'] for ref in row['evidence']]
     if any(len(q)>20000 for q in quotes):
         raise ValueError('原文引句过长，请按原页位置分别核对')
-    for key, label in [('symbol','符号'),('mode','方法或模式'),('condition','工况'),('item_key','明细标识')]:
-        if row.get(key) and not any(literal_supported(row[key],q) for q in quotes):
-            raise ValueError(label+'须有原文依据')
+    recognition_cells.check_owner(spec, row['subject_type'], row.get('scope_kind',''), row['scope'])
     recognition_cells.cell(row, spec, slope_id=owner, quotes=quotes, kind=row['subject_type'])
 
 
@@ -91,7 +81,6 @@ def project(doc, compiled):
         row.update(attribute_contract.recognition_metadata(row, compiled))
         checked = row['reading_status'] = row['status']
         status = row['attribute_mapping_status']
-        row['evidence'] = _references(row)
         row['object'] = _object_id(doc['id'],'unresolved',row['subject_key'])
         row['parent_object'] = ''
         row['status'] = 'rejected' if checked=='rejected' else 'pending'
@@ -125,6 +114,7 @@ def project(doc, compiled):
         except ValueError as exc:
             row['quality_issues'] = list(dict.fromkeys([*row['quality_issues'], str(exc)]))
         finally:
+            row['evidence'] = _references(row)
             if row['object'] not in objects:
                 objects[row['object']] = {'id':row['object'],'name':row['subject'] or '资料原文',
                     'type':'document' if status=='source' else 'unresolved', 'document_id':doc['id']}

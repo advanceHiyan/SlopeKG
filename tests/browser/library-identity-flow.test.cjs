@@ -88,7 +88,7 @@ test('an empty library can be filled by hand without a file, conflict control or
   const ui=await setup(t,{search:'',empty:true,onWrite:(_body,_posts,catalog)=>{catalog.slopes.push(site);return {slope_id:'s1'};}});
   assert.match(ui.$('#detail').textContent,/还没有边坡档案/);
   ui.click('#createSlope');ui.fill('#identityName','已有边坡');ui.fill('#identityActor','甲');ui.fill('#identityReason','巡查登记');
-  assert.equal(ui.$('#createIdentityDistinct').hidden,true);
+  assert.equal(ui.$('#createIdentityDistinct'),null);
   ui.click('#identityForm [type=submit]');await tick();
   assert.deepEqual(ui.posts,[{url:'/api/slope-library/identity',body:{operation:'create',name:'已有边坡',
     actor:'甲',reason:'巡查登记',attributes:{},confirmed:true}}]);
@@ -97,20 +97,16 @@ test('an empty library can be filled by hand without a file, conflict control or
   assert.ok(ui.$('#attributes'));
 });
 
-test('only an explicit duplicate warning allows a new distinct archive with a written reason',async t=>{
-  const ui=await setup(t,{onWrite:(_,posts)=>{
-    if(posts.length===1)throw Object.assign(Error('可能已有同一边坡，请填写区分依据'),{status:409});
+test('已登记编号冲突保留草稿，不按错误文案开放绕过选项',async t=>{
+  const ui=await setup(t,{onWrite:()=>{
+    throw Object.assign(Error('同一边坡编号已登记'),{status:409});
   }});
   ui.click('#createSlope');ui.fill('#identityName','A');ui.fill('#identityActor','甲');ui.fill('#identityReason','新工点');
   ui.click('#identityForm [type=submit]');await tick();
   assert.ok(ui.$('#identityDialog').open);
-  assert.equal(ui.$('#createIdentityDistinct').hidden,false);
-  ui.click('#identityForm [type=submit]');await tick();
+  assert.match(ui.$('#identityError').textContent,/编号已登记/);
+  assert.equal(ui.$('#createDistinctReason'),null);
   assert.equal(ui.posts.length,1);
-  ui.fill('#createDistinctReason','位于不同方向');
-  ui.click('#identityForm [type=submit]');await tick();
-  assert.equal(ui.posts[1].body.distinct_confirmed,true);
-  assert.equal(ui.posts[1].body.distinct_reason,'位于不同方向');
 });
 
 test('identity edits retain precision and revision, status 409 keeps drafts without creating another slope',async t=>{
@@ -121,7 +117,7 @@ test('identity edits retain precision and revision, status 409 keeps drafts with
   const submitted=ui.posts[0].body;
   assert.equal(submitted.slope_id,'s1');assert.equal(submitted.revision,3);assert.equal(submitted.operation,undefined);
   assert.equal(submitted.attributes.start_station_m,'1356123.500');assert.equal(submitted.attributes.end_station_m,'1356421.350');
-  assert.ok(ui.$('#createIdentityDistinct').hidden);assert.equal(ui.$('#identityName').value,'新名称');
+  assert.equal(ui.$('#identityName').value,'新名称');
   assert.match(ui.$('#identityError').textContent,/已变化/);
 });
 

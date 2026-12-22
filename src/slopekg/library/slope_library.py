@@ -741,9 +741,6 @@ def detail(paths, *, slope_id='', binding_id='', snapshot_id='', db=None, compac
             sources.append({**binding, 'snapshot_id': version['id'], 'record_id': row['id'],
                             'snapshot': version, 'history': history,
                             'identity_ready': identity_ready, 'identity_issues': identity_issues})
-        if document and not compact:
-            from .figure_catalog import suggest_case_figures
-            suggest_case_figures(db, document, sources, identity_cache)
         from .slope_identity import profile
         from .slope_subjects import catalog as subjects
         return {'subjects': subjects(db,slope_id) if slope else [],
@@ -752,8 +749,8 @@ def detail(paths, *, slope_id='', binding_id='', snapshot_id='', db=None, compac
 
 
 def check_new_identity(db, source, body):
-    """Use the same location and duplicate checks before review and under the write lock."""
-    from .slope_identity import IdentityConflict, validate_attributes, compare, proposals
+    """Validate the reviewed fields. save_profile enforces registered identity uniqueness."""
+    from .slope_identity import IdentityConflict, validate_attributes, compare
 
     label = str(body.get('name', '')).strip()
     if not label or len(label) > 250:
@@ -762,10 +759,6 @@ def check_new_identity(db, source, body):
     conflicts = [*source['conflicts'], *compare(source['attributes'], attrs)[1]]
     if conflicts and not (body.get('conflict_confirmed') is True and str(body.get('conflict_reason', '')).strip()):
         raise IdentityConflict('新身份与来源存在冲突：'+'；'.join(conflicts)+'。请填写处理依据并明确确认')
-    duplicate_source = {'label': label, 'attributes': attrs}
-    duplicates = [r for r in proposals(db, duplicate_source) if r['rank'] >= 70 and not r['conflicts']]
-    if duplicates and not (body.get('distinct_confirmed') is True and str(body.get('distinct_reason', '')).strip()):
-        raise IdentityConflict('已有相似边坡，请优先关联；确为不同边坡时请填写区分依据并明确确认')
     return label, attrs, conflicts
 
 
@@ -804,7 +797,6 @@ def bind_in_transaction(db, paths, body, *, members=None, inputs=None):
             raise IdentityConflict('同一来源边坡的子对象已变化，请刷新后核对完整范围')
     target = body.get('slope_id', '')
     source = source_identity(db, old)
-    candidates = proposals(db, source, target_id=target)
     decision = {'matching_version': MATCHING_VERSION, 'source_identity': source['attributes']}
     if body.get('release') is True:
         target = None
@@ -814,13 +806,13 @@ def bind_in_transaction(db, paths, body, *, members=None, inputs=None):
         target = 'slope-'+uuid.uuid4().hex
         db.execute('INSERT INTO slopes(id,name,created_at) VALUES(?,?,?)', (target, label, now()))
         save_profile(db, target, {**body, 'revision': 0, 'attributes': attrs, 'name': label})
-        decision.update(action='create_and_confirm_identity', distinct_reason=body.get('distinct_reason', ''),
+        decision.update(action='create_and_confirm_identity',
                         conflicts=conflicts, conflict_reason=body.get('conflict_reason', ''), target_revision=1)
     else:
         identity = profile(db, target)
         if type(body.get('target_revision')) is not int or body['target_revision'] != identity['revision']:
             raise IdentityConflict('目标边坡身份已变化，请重新查看身份后再确认归属')
-        candidate = next(r for r in candidates if r['slope_id'] == target)
+        candidate = next(r for r in proposals(db, source) if r['slope_id'] == target)
         conflicts = [*source['conflicts'], *candidate['conflicts']]
         if conflicts and not (body.get('conflict_confirmed') is True and str(body.get('conflict_reason', '')).strip()):
             raise IdentityConflict('身份存在冲突：'+'；'.join(conflicts)+'。请核对原页并填写处理依据后明确确认')

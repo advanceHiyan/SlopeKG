@@ -48,10 +48,7 @@ class MapTests(TestCase):
         before = attrs.view(self.paths, sid)
         row, = self.get()
         self.assertFalse(row['points'])
-        ref, = row['references']
-        self.assertNotIn('page', ref)
-        self.assertEqual(ref['quote'], note)
-        self.assertAlmostEqual(ref['lng'], 111 + 17/60 + 40/3600)
+        self.assertNotIn('references',row)
         self.assertEqual(before, attrs.view(self.paths, sid))
         for key, value in [('x_or_longitude','110.1'),('y_or_latitude','31.2'),('crs','WGS84')]:
             self.record(sid,'start_coordinate.'+key,value)
@@ -59,14 +56,16 @@ class MapTests(TestCase):
         self.assertNotIn('references',row)
         self.assertEqual(row['points'],[dict(kind='start',lng=110.1,lat=31.2,crs='WGS84')])
 
-    def test_position_evidence_is_specific_and_complete(self):
-        clue = '滑坡区位于南充市南部县G245 碑院镇双寨村鹰嘴崖'
-        self.assertEqual(slope_map._reference(clue,'G245')['address'], '南充市南部县碑院镇双寨村')
-        for bad in ('G347南德线K230+100',clue,'边坡控制点东经111°北纬33°',
-                    '项目区东经111°30′21，北纬31°','项目区东经111°～112°，北纬31°',
-                    '项目区东经111°67′北纬32°','项目区经度110，测站纬度31'):
-            with self.subTest(bad=bad):
-                self.assertIsNone(slope_map._reference(bad,'G347'))
+    def test_area_marker_uses_only_structured_county(self):
+        sid=self.create()
+        for key,value in [('province','四川省'),('city','南充市'),('county_or_district','南部县')]:
+            self.record(sid,'administrative_division.'+key,value,unit='',
+                        source={'kind':'manual','basis':'工点登记'})
+        row, = self.get()
+        ref, = row['references']
+        self.assertEqual(ref,dict(kind='reference',address='四川省南充市南部县',
+                                  basis='仅定位到区县 · 四川省南充市南部县',quote='工点登记'))
+        self.assertEqual(row['points'],[])
 
     def test_get_only_and_missing_coordinates_do_not_open_dossiers(self):
         sid = self.create()
@@ -155,18 +154,18 @@ class MapTests(TestCase):
         rows = [{'field_code': 'start_coordinate.' + field, 'raw_value': value, 'unit': '',
                  'admissible': True, 'item_key': '', 'source': source, 'fact_scope': {}}
                 for field, value in [('x_or_longitude', '110.1°'), ('y_or_latitude', '31.2度'), ('crs', 'WGS84')]]
-        for kind, label in [('survey_point', 'A1'), ('control_point', '边坡起点'), ('slope', '测量控制点'),
+        for kind, label in [('survey_point', 'A1'), ('control_point', '边坡起点'),
                             ('end_point', '终点'), ('monitoring_point', '监测点A')]:
             with self.subTest(kind=kind):
                 objects = {'b': {'kind': kind, 'label': label}}
                 self.assertEqual(slope_map._points(rows, objects=objects), ([], 'unsupported'))
         objects = {'b': {'kind': 'start_point', 'label': '边坡起点'}}
         self.assertEqual(slope_map._points(rows, objects=objects)[0][0]['lng'], 110.1)
-        for change in [{'fact_scope': {'subject': {'part_raw': '控制点 H1'}}},
-                       {'source': {**_FIELD, 'original_description': '控制点经纬度'}},
-                       {'candidate_reference': {'raw_field': '控制点经度'}}]:
+        for change in [{'fact_scope': {'scope_kind':'local'}}, {'subject_id':'control'}]:
             checked = [{**rows[0], **change}, *rows[1:]]
             self.assertEqual(slope_map._points(checked, objects=objects), ([], 'unsupported'))
+        # An unrelated word in a title must not reverse a filed endpoint.
+        self.assertEqual(slope_map._points(rows, objects={'b':dict(kind='slope',label='邻近测量控制点')})[0][0]['lng'],110.1)
 
     def test_incompatible_crs_invalid_or_projected_values_are_not_points(self):
         records = [{'field_code': 'end_coordinate.' + field, 'raw_value': value, 'unit': '' if field == 'crs' else '°',

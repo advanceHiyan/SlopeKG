@@ -83,6 +83,14 @@ def normalize_fact_scope(value=None, *, object_id=None):
         "report_time": _time(value.get("report_time"), "报告时间"),
         "scenario": {"raw": raw, "status": status, "code": code},
     }
+    if "key" in scenario:
+        # A separate, explicitly declared load/test condition. Keep the original
+        # heading in raw so changes in its wording never alter the declaration.
+        key = _string(scenario["key"], "工况限定")
+        if key:
+            if status != "known" or len(key) > 500 or len(key.splitlines()) != 1:
+                raise ValueError("工况限定须与已知工况一起填写，且为单行短文本")
+            result["scenario"]["key"] = key
     if subject.get("subject_id") is not None:
         result["subject"]["subject_id"] = _string(subject["subject_id"], "局部对象编号", required=True)
     if "calculation_unit" in value:
@@ -103,7 +111,8 @@ def normalize_fact_scope(value=None, *, object_id=None):
     if "measurement" in value:
         measurement = value["measurement"]
         allowed = {"metric", "type", "basis", "direction", "datum", "start"}
-        if not isinstance(measurement, dict) or set(measurement) - allowed:
+        if (not isinstance(measurement, dict) or set(measurement) - allowed
+                or any(not isinstance(v, str) for v in measurement.values())):
             raise ValueError("监测量说明无效")
         result["measurement"] = {k: _string(v, "监测量说明") for k, v in measurement.items()}
     for key, label, options in (("stage", "阶段", STAGES), ("role", "取值用途", ROLES),

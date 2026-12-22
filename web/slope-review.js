@@ -114,15 +114,36 @@
       <th scope="col">属性</th><th scope="col">当前值</th><th scope="col">本次资料</th><th scope="col">处理</th>
       </tr></thead><tbody>${body}</tbody></table>`:'';
   }
+  function documentsOf(group) {
+    const sites=group.worksites || [];
+    return sites.map(site=>[site.document,sites.length>1 && site.name,site.number].filter(Boolean).join(' · '));
+  }
+  function confirmedSources(group,accepted) {
+    if (!(group.worksites?.length>1)) return group;
+    const ids=new Set(accepted.flatMap(row=>selected(row).snapshot_ids || []));
+    if (!ids.size) return group;
+    const worksites=group.worksites.filter(site=>ids.has(site.snapshot_id));
+    return {...group,worksites,name:worksites[0].name};
+  }
   function problemHTML(group) {
-    const selectable=group.targets?.length;
-    if (!group.problem && !selectable) return '';
-    if (!group.problem && selectable===1 && group.targets[0].id==='@new') return '<p class="location">当前没有已有档案可关联，将新建档案。</p>';
-    return `<div class="${group.problem?'review-notice':'target-choice'}">${esc(group.problem || '')}
-      ${group.targets?.length ? `<details class="resolve"><summary>${group.problem?'确认对应的档案':group.slope_id?'更改关联或新建档案':'补充已有档案'}</summary>
+    const options=group.targets || [];
+    const joined=options.some(t=>t.id.startsWith('@source:'));
+    const labels=documentsOf(group);
+    const sites=(group.worksites || [{id:group.id}]).map((site,i)=>{
+      const target=targets[site.id];
+      const action=target?.slope_id==='@new'?'单独新建':target?.slope_id.startsWith('@source:')?'合建':'已指定档案';
+      const undo=labels.length>1 && target?.slope_id!=='@new'?'拆开此份':'撤销指定';
+      return `<p class="location">${esc(labels[i] || '')}${target?`　${action} · ${esc(target.reason)}
+        <button type="button" class="source-link" data-clear-target="${esc(site.id)}">${undo}</button>`:''}</p>`;
+    }).join('');
+    if (!group.problem && (!options.length || (options.length===1 && options[0].id==='@new'))) return sites;
+    const title=group.problem?'确认对应的档案':group.slope_id?'更改关联或新建档案':
+      joined?'与本批资料合建或补充已有档案':'补充已有档案';
+    return sites+`<div class="${group.problem?'review-notice':'target-choice'}">${esc(group.problem || '')}
+      ${options.length ? `<details class="resolve"><summary>${title}</summary>
         <form data-target>
           <label>对应档案<select name="slope_id" required><option value="">选择档案</option>
-          ${group.targets.map(t=>`<option value="${esc(t.id)}">${t.origin?'从这里进入 · ':t.matching?'相似 · ':''}${esc(t.name)}</option>`).join('')}</select></label>
+          ${options.map(t=>`<option value="${esc(t.id)}">${t.origin?'从这里进入 · ':''}${esc(t.name)}</option>`).join('')}</select></label>
           <label>判断依据<input name="reason" required placeholder="填写辨认这处边坡的依据"></label>
           <button class="button secondary" type="submit">重新对照</button>
           <p role="alert" class="review-error"></p>
@@ -164,7 +185,6 @@
     const reference=group.identity_source?.length ?
       evidence('归属依据',group.identity_source,name(group)+' · 位置') :
       group.sample_source?.length ? evidence('资料原页',group.sample_source,name(group)+' · 资料原页') : '';
-    const target=targets[group.id];
     return `<article class="card review-group" data-group="${i}">
       <div class="group-head">
         <div><span class="destination${group.problem?' blocked':''}">${destination}</span>
@@ -175,8 +195,7 @@
       <details class="group-body" ${i===0 || group.problem?'open':''}>
         <summary><strong>${esc(name(group))}</strong><span>${esc(summary || '暂无可填内容')}</span></summary>
         ${location?`<p class="location">${esc(location)}</p>`:''}
-        ${target?`<p class="location">${target.slope_id==='@new'?'确认单独建档':'已指定档案'} · ${esc(target.reason)} <button type="button" class="source-link" data-clear-target>撤销指定</button></p>`:''}
-        ${group.match?`<p class="location">匹配依据 · ${esc(group.match)}</p>`:'' }
+        ${group.match?`<p class="location">关联依据 · ${esc(group.match)}</p>`:'' }
         ${problemHTML(group)}
         ${subjectHTML(group)}
         ${group.available?`<div class="review-batch field-actions" role="group" aria-label="${esc(name(group))}的字段选择">
@@ -270,14 +289,20 @@
     const expanded=new Set([...cards()].filter(c=>c.querySelector('.group-body').open).map(c=>groups[c.dataset.group].id));
     const restored=preview!=null;
     preview=next;targets=choices;sources=[];stale=false;
+    let regrouped=false;
+    const priorSiteIds=new Set(groups.flatMap(g=>(g.worksites || []).map(s=>s.id)));
     groups=next.groups.map(g=>{
       const previous=prior.get(g.id);
-      const sameTarget=previous && previous.slope_id===g.slope_id && previous.available;
+      const sites=g.worksites || [], previousSites=previous?.worksites || [];
+      const changed=sites.some(s=>priorSiteIds.has(s.id)) &&
+        (sites.length!==previousSites.length || sites.some((s,i)=>s.id!==previousSites[i].id));
+      if (changed) regrouped=true;
+      const sameTarget=!changed && previous && previous.slope_id===g.slope_id && previous.available;
       const previousRows=new Map((sameTarget?previous.rows:[]).map(r=>[r.id,r]));
       const available=!g.problem && g.rows.some(writable);
       const rows=g.rows.map(row=>{
         const before=previousRows.get(row.id);
-        let accept=available && !sameTarget && (next.groups.length===1 || g.id===focus) && batchable(row) ? row.id : '';
+        let accept=available && !changed && !sameTarget && (next.groups.length===1 || g.id===focus) && batchable(row) ? row.id : '';
         if (before && before.state===row.state && before.old===row.old && before.value===row.value) {
           if (!before.accept) accept='';
           else if (alternatives(row).some(c=>c.id===before.accept && c.value===selected(before)?.value)) accept=before.accept;
@@ -300,8 +325,9 @@
     $('workspace').hidden=!groups.length;
     cards().forEach((card,index)=>{
       const group=groups[index];
-      if (restored) card.querySelector('.group-body').open=expanded.has(group.id) || group.id===focus || !!group.problem;
-      if (group.id===focus) {
+      const focused=group.id===focus || group.worksites?.some(site=>site.id===focus);
+      if (restored) card.querySelector('.group-body').open=expanded.has(group.id) || focused || !!group.problem;
+      if (focused) {
         $('groupJump').value=String(index);
         card.scrollIntoView({block:'start'});
       }
@@ -309,7 +335,7 @@
     const allSaved=groups.length && groups.every(g=>!g.problem && !g.gaps.length && g.rows.some(r=>r.state==='attached') &&
       g.rows.every(r=>r.state==='attached' || r.state==='kept')) && !next.gaps?.length && !next.errors?.length;
     status(!groups.length?'未找到可核对的边坡，当前没有写入档案。':allSaved?'可采用项已全部写入，无需重复保存。点击档案名称可查看或修改。':
-      restored?'已按最新资料重新对照，请核对本次影响。':'当前为预览，本次尚未写入档案。点击数值可查依据，确认保存后只写入选中的项。');
+      regrouped?'归属已调整，请重新勾选合建或拆开的资料。其他档案的选择已保留。':restored?'已按最新资料重新对照，请核对本次影响。':'当前为预览，本次尚未写入档案。点击数值可查依据，确认保存后只写入选中的项。');
     update();
   }
   function remaining(group,remove) {
@@ -365,11 +391,19 @@
   function ask() {
     const active=plan();
     if (busy || stale || !active.length) return;
+    const created=active.filter(p=>!p.group.slope_id);
+    $('save').textContent=created.length?'确认新建 '+created.length+' 处并保存':'确认采用并保存';
+    const explain=created.some(({group})=>group.targets?.some(t=>t.id!=='@new'));
     $('summary').innerHTML=selectionSummary(active.reduce((n,p)=>n+p.accepted.length,0))+
-      active.map(({group,accepted,added,supported,replacements})=>
-      `<article><strong>${esc(name(group))}</strong>
+      (explain?`<p class="review-notice">将新建 ${created.length} 处档案。如属同一处，请返回表格选择合建或补充已有档案。</p>`:'')+
+      active.map(({group,accepted,added,supported,replacements})=>{
+        const included=confirmedSources(group,accepted);
+        return `<article><strong>${esc(name(included))}</strong>
+      ${documentsOf(included).map(label=>`<p class="location">${esc(label)}</p>`).join('')}
+      ${included.worksites?.length<group.worksites?.length?'<p>未选中任何项的资料不会新增关联。</p>':''}
       <p>${group.slope_id?'补充 '+esc(group.slope_name || '已有档案'):'新建档案'} · 新增 ${added} 项 · 补依据 ${supported} 项 · 替换 ${replacements.length} 项</p>
-      ${confirmationRows(accepted,replacements)}</article>`).join('')+
+      ${confirmationRows(accepted,replacements)}</article>`;
+      }).join('')+
       `<p class="muted">只保存以上选择，已有值不会因缺项被清空。</p>`;
     $('omissions').innerHTML=omissionsHTML();
     $('saveStatus').textContent='';
@@ -489,8 +523,9 @@
       }
       if ('clearTarget' in button.dataset) {
         const group=groups[button.closest('[data-group]').dataset.group];
-        const copy={...targets};delete copy[group.id];
-        load(copy,group.id,null,remaining(group));
+        const id=button.dataset.clearTarget;
+        const copy={...targets};delete copy[id];
+        load(copy,id,null,remaining(group));
       }
       if ('detach' in button.dataset) {
         const group=groups[button.closest('[data-group]').dataset.group];

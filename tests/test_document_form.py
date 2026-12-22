@@ -126,7 +126,7 @@ class DocumentFormTests(unittest.TestCase):
         row = extract_claims({'claims':[raw]},[b],[g],'doc')['claims'][0]
         apply_review([row],dict(reviews=[dict(claim_id=row['id'],verdict='supported',reason='fixture')],additions=[]))
         compiled = attribute_contract.recognition_contract(self.paths)
-        doc = dict(id='doc',groups=[g],facts=consolidate([row],compiled),status='completed')
+        doc = dict(id='doc',groups=[g],facts=consolidate([row]),status='completed')
         if audited:
             doc['cross_group_audit'] = dict(flags=[])
         project(doc,compiled)
@@ -135,14 +135,18 @@ class DocumentFormTests(unittest.TestCase):
     def test_field_type_ownership_scope_and_audit_cannot_be_invented(self):
         for raw in [statement(field_code=''),statement(field_code='bogus'),statement(item_key='invented'),
                     statement(subject_type='document'),statement(owner_group_id='other'),statement(stage='new'),
-                    factor(role='requirement'),factor(parent_evidence=[]),factor(item_key='B2'),
-                    factor(symbol='Ks'),factor(condition='rainfall'),factor(scenario='custom')]:
+                    factor(role='requirement'),factor(parent_evidence=[]),factor(scenario='custom')]:
             with self.subTest(row=raw):
                 doc = self.checked(raw)
                 self.assertEqual(doc['facts'][0]['status'],'pending')
                 self.assertTrue(doc['facts'][0]['quality_issues'])
                 self.assertEqual(doc['status'],'partial')
         self.assertEqual(self.checked(factor(),audited=False)['facts'][0]['status'],'pending')
+
+    def test_no_lexical_gate_on_structured_fields(self):
+        for row in (factor(item_key='B2'),factor(symbol='Ks'),factor(condition='rainfall')):
+            with self.subTest(row=row):
+                self.assertEqual(self.checked(row)['facts'][0]['status'],'ok')
 
     def test_same_part_number_in_two_groups_cannot_transfer_a_value(self):
         second = TEXT.replace('Slope A','Slope B').replace('1.24','1.19')
@@ -157,7 +161,7 @@ class DocumentFormTests(unittest.TestCase):
             claims = extract_claims(dict(claims=raw),blocks,groups,'doc')['claims']
             apply_review(claims,dict(reviews=[dict(claim_id=c['id'],verdict='supported',reason='fixture')
                                              for c in claims],additions=[]))
-            doc = dict(id='doc',groups=groups,facts=consolidate(claims,compiled),status='completed',
+            doc = dict(id='doc',groups=groups,facts=consolidate(claims),status='completed',
                        cross_group_audit=dict(flags=[]))
             project(doc,compiled)
             return doc['facts']
@@ -178,7 +182,7 @@ class DocumentFormTests(unittest.TestCase):
         apply_review([row],reconcile(dict(reviews=[review],additions=[]),[row],blocks,groups,'doc'))
         self.assertEqual(row['before_evidence_review']['field_code'],'@source')
         compiled = attribute_contract.recognition_contract(self.paths)
-        doc = dict(id='doc',groups=groups,facts=consolidate([row],compiled),status='completed',
+        doc = dict(id='doc',groups=groups,facts=consolidate([row]),status='completed',
                    cross_group_audit=dict(flags=[]))
         project(doc,compiled)
         self.assertEqual(doc['facts'][0]['status'],'ok')

@@ -129,23 +129,6 @@ def _image_metadata(path: Path) -> dict[str, Any]:
         return {}
 
 
-def _visual_subtype(path: Path, origin: str) -> str:
-    text = path.name.lower()
-    if "title_block" in text:
-        return "drawing_title_block"
-    if "full_page" in text:
-        return "pdf_full_page"
-    if any(token in text for token in ("chart", "curve", "plot", "曲线")):
-        return "monitoring_chart"
-    if any(token in text for token in ("map", "ortho", "dem", "dsm", "遥感", "正射")):
-        return "map_or_raster_preview"
-    if any(token in text for token in ("photo", "现场", "病害", "巡查")):
-        return "site_photo"
-    if origin == "pdf_derived":
-        return "pdf_page_region"
-    return "unclassified_visual"
-
-
 def _asset_origin(path: Path) -> str:
     normalized = path.as_posix().lower()
     if "/output/demo/assets/ocr_pages/" in normalized or "/assets/ocr_pages/" in normalized:
@@ -196,7 +179,10 @@ def describe_asset(path: Path, project_root: Path) -> dict[str, Any]:
         "slope_review_status": metadata.get("slope_review_status", "unreviewed"),
     }
     if record["subtype"] is None and asset_type == "VisualAsset":
-        record["subtype"] = _visual_subtype(path, origin)
+        # Only generated PDF region identifiers or explicit sidecar metadata classify a file.
+        region = page_match["region"].split("-", 1)[0] if page_match and origin=="pdf_derived" else ""
+        record["subtype"] = {"full_page":"pdf_full_page", "title_block":"drawing_title_block"}.get(
+            region, "pdf_page_region" if origin=="pdf_derived" else "unclassified_visual")
     if suffix in {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff"}:
         record.update(_image_metadata(path))
         if not record["acquisition_time"] and record.get("exif_datetime"):

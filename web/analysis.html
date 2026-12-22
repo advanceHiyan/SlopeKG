@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>专业分析 · SlopeKG</title>
+  <link id="site-theme" rel="stylesheet" href="./theme.css">
+  <script src="./theme.js"></script>
+  <link rel="stylesheet" href="./pages.css?v=theme1">
+  <link rel="stylesheet" href="./navigation.css?v=theme1">
+  <link rel="stylesheet" href="./analysis.css?v=theme1">
+  <link rel="stylesheet" href="./deep-analysis.css?v=theme1">
+</head>
+<body class="portal-body" data-page="analysis">
+<header class="site-header"></header>
+<main class="page-main">
+  <div class="page-heading"><h1>专业分析</h1>
+    <div class="da-switch" role="group" aria-label="分析方式">
+      <button id="da-report" aria-pressed="true">专业报告</button>
+      <button id="da-chat" aria-pressed="false">深入分析</button>
+    </div>
+  </div>
+  <section id="analysis" aria-label="边坡专业分析">
+    <div class="ra-history">
+      <label>研判边坡<span class="ra-picker">
+        <select id="ra-slope" disabled><option value="">正在读取边坡…</option></select>
+        <span aria-hidden="true">正在读取边坡…</span>
+      </span></label>
+      <label id="ra-report-picker">历次报告<span class="ra-picker">
+        <select id="ra-history" disabled><option>暂未选择边坡</option></select>
+        <span aria-hidden="true">暂未选择边坡</span>
+      </span></label>
+      <button class="button ghost" id="ra-refresh">刷新</button>
+      <button class="button secondary" id="ra-new" aria-controls="ra-setup" aria-expanded="false">新建分析</button>
+    </div>
+    <div id="ra-work">
+    <section id="ra-setup" hidden>
+      <div class="ra-controls">
+      <label>分析范围<select id="ra-method" disabled><option value="">正在读取分析方法…</option></select></label>
+        <button class="button" id="ra-start" disabled>开始分析</button>
+      </div>
+      <p class="ra-fee">开始分析或重算将把本坡关联原件、档案和规则提交给 <strong id="ra-model">所选模型</strong>，按量计费。</p>
+    </section>
+    <div id="ra-catalog-error" role="alert" hidden>规则目录暂时无法读取。仍可查看报告。<button type="button" class="button ghost small">重新读取规则</button></div>
+    <div id="ra-info" role="status"></div>
+    <div id="ra-error" role="alert"></div>
+    <div id="ra-report"></div>
+    </div>
+    <section id="da" hidden aria-label="深入分析">
+      <aside id="da-left" aria-label="本坡会话">
+        <header><h3>本坡会话</h3><button type="button" id="da-hide-left" aria-label="收起会话列表">×</button></header>
+        <button id="da-new" type="button">＋ 新建会话</button>
+        <div id="da-history" aria-label="历史会话"></div>
+        <footer>
+          <button id="da-rename" type="button" disabled>重命名</button>
+          <button id="da-delete" type="button" disabled>删除会话</button>
+        </footer>
+      </aside>
+      <div class="da-main">
+        <div class="da-heading">
+          <button id="da-toggle-left" type="button" aria-controls="da-left" aria-label="切换会话列表">
+            <svg width="17" height="17" viewBox="0 0 20 20" aria-hidden="true"><rect x="2" y="3" width="16" height="14" rx="2"/><path d="M7 3v14"/></svg>会话
+          </button>
+          <div class="da-picker">
+            <button id="da-refs" type="button" aria-controls="da-options" aria-expanded="false">参考报告</button>
+            <div id="da-options" hidden>
+              <header><strong>参考报告</strong><button id="da-none" type="button">全部取消</button></header>
+              <div id="da-checks"></div>
+              <p>可多选，改选只影响接下来的提问。</p>
+              <button id="da-done" type="button">完成</button>
+            </div>
+          </div>
+          <button id="da-toggle-right" type="button" aria-controls="da-side" aria-label="切换本次资料">
+            资料<svg width="17" height="17" viewBox="0 0 20 20" aria-hidden="true"><rect x="2" y="3" width="16" height="14" rx="2"/><path d="M13 3v14"/></svg>
+          </button>
+        </div>
+        <div id="da-missing" role="status" hidden></div>
+        <div id="da-feed" tabindex="0" aria-label="对话记录"></div>
+        <form id="da-form">
+          <div id="da-message" role="status"></div>
+          <textarea id="da-question" aria-label="提问" rows="2" placeholder="输入问题，或附上现场照片、补充资料…"></textarea>
+          <div class="da-sendbar">
+            <input id="da-file" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.bmp,.gif,.tif,.tiff" hidden>
+            <button type="button" id="da-upload">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m20 11-8.6 8.6a6 6 0 0 1-8.5-8.5l9-9a4 4 0 1 1 5.7 5.7L9 16.4a2 2 0 0 1-2.8-2.8L14 5.8"/></svg>临时附件
+            </button>
+            <span id="da-hint"></span>
+            <button type="button" id="da-stop" hidden>停止回答</button>
+            <button id="da-send" disabled>发送 ↑</button>
+          </div>
+        </form>
+      </div>
+      <aside id="da-side" aria-label="本次依据">
+        <header><h3>本次资料</h3><button type="button" id="da-hide-right" aria-label="收起本次资料">×</button></header>
+        <div id="da-materials"></div>
+      </aside>
+    </section>
+    <dialog id="ra-evidence" aria-label="引文详情">
+      <form method="dialog"><button class="button ghost small">关闭</button></form>
+      <div></div>
+    </dialog>
+    <dialog id="ra-page" aria-label="工程原页">
+      <form method="dialog" class="ra-row">
+        <button type="button" data-page-step="-1">上一页</button>
+        <strong></strong>
+        <button type="button" data-page-step="1">下一页</button>
+        <a target="_blank" rel="noopener">打开 PDF ↗</a>
+        <button class="button ghost small">关闭原页</button>
+      </form>
+      <p role="status"></p>
+      <div><img alt="工程原页，点击放大或还原"></div>
+    </dialog>
+  </section>
+</main>
+<script src="./navigation.js?v=theme1"></script>
+<script src="./api.js?v=20261028"></script>
+<script src="./professional-catalog.js?v=20261222-split"></script>
+<script src="./deep-analysis.js?v=theme1"></script>
+<script src="./analysis.js?v=20261222-slope-chat"></script>
+</body></html>

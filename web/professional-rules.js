@@ -2,33 +2,35 @@
   'use strict';
   const root = document.getElementById('assessmentRules');
   if (!root) return;
+  // Older report links put the two IDs in either the query string or the fragment.
+  function redirectReport() {
+    if (location.hash!=='#analysis' && !location.hash.startsWith('#analysis?')) return false;
+    const url = new URL('./analysis.html', location.href);
+    url.search = location.search;
+    const params = new URLSearchParams(location.hash.slice('#analysis?'.length));
+    for (const key of ['slope_id','id']) {
+      if (params.has(key)) url.searchParams.set(key, params.get(key));
+    }
+    location.replace(url.href);
+    return true;
+  }
+  if (redirectReport()) return;
+  const importButton = document.getElementById('pr-import');
+  const importInfo = document.getElementById('pr-import-info');
+  importButton.onclick = () => {
+    importInfo.hidden = !importInfo.hidden;
+    importButton.setAttribute('aria-expanded', String(!importInfo.hidden));
+  };
+  function analysisLink(method) {
+    const back = new URL(window.SlopeKGNav.returnTo || location.href, location.href);
+    const params = new URLSearchParams({method});
+    for (const key of ['slope_id','id']) {
+      if (back.searchParams.has(key)) params.set(key, back.searchParams.get(key));
+    }
+    return './analysis.html?' + params;
+  }
   const { requestJson: request, escapeHtml: esc } = window.SlopeKGApi;
   const groups = [];
-  const methods = {
-    stable:'“非常稳定、不会变形”依据核查',
-    stability_gb:'滑坡稳定系数分档', stability_3334:'滑坡正常工况稳定状态',
-    thrust_3334:'滑坡支挡设计推力与工况试算', bishop_d30:'简化毕肖普法（Bishop）',
-    circular_project_20261127:'圆弧滑动法', planar_project_20261127:'平面滑动法',
-  };
-  // Keep the original identifiers for anchors, requests and searching.
-  function plainNames(text) {
-    return String(text||'').replace(/(?<!JTG\/T )(?<![A-Za-z0-9_/.])3334(?=\s*(?:的|表|正常|非正常|设计|稳定|安全|滑坡))/g,'《公路滑坡防治设计规范》')
-      .replace(/GB\s*表4/g,'《地质灾害危险性评估规范》表4')
-      .replace(/1127\s*(?:来件|条文)/g,'《边坡变形风险分级与识别判定条文》（11月27日）')
-      .replace(/1110\s*版/g,'11月10日版').replace(/来件PPT/g,'《解析计算方法》')
-      .replace(/(?:专家)?(?:思维)?导图/g,'专家评估思路图')
-      .replace(/来件/g,'专家资料');
-  }
-  function present(r) {
-    const source = r.source.replace(/\.docx/g,'').replace('解析计算方法.pptx','《解析计算方法》')
-      .replace(/（2026-11-27来件）/g,'（2026-11-27）').replace('公路边坡风险评估方法2-su','公路边坡风险评估方法')
-      .replace(/^GB\/T /,'《地质灾害危险性评估规范》 GB/T ')
-      .replace(/^JTG D30/,'《公路路基设计规范》 JTG D30')
-      .replace(/^JTG\/T 3334/,'《公路滑坡防治设计规范》 JTG/T 3334');
-    return {...r, title:methods[r.method] || plainNames(r.title), source:plainNames(source),
-      searchTerms:[r.title,r.source]};
-  }
-  root.plainNames = plainNames;
   const toolNames = {intersection:'结构面交线与出露核算',materials:'抗剪参数核对',warning:'预警',check_3334:'设计校核',dynamic:'动态评价'};
   const title = id => rules.find(rule=>rule.method===id)?.title || toolNames[id];
   const $ = selector => root.querySelector(selector);
@@ -45,11 +47,6 @@
     rockfall_evidence:'崩落及掉块迹象', max_iterations:'最大迭代次数', bracket:'反算区间',
     solver:'求解参数', m_alpha:'修正系数', fs:'稳定系数', fst:'要求值', ks:'设计安全系数',
   };
-  function readable(text) {
-    return plainNames(text).replace(/slices\[(\d+)\]\.?/g, (_,n) => '第'+(Number(n)+1)+'条 ')
-      .replace(/[a-z][a-z_.]+/g, token => labels[token] || token)
-      .replace(/R19\b/g, '正常工况设计推力法');
-  }
   function fieldLabels(rule) {
     const names = new Set();
     for (const code of rule.fields || []) {
@@ -60,7 +57,7 @@
     return [...names];
   }
   function logic(text) {
-    return readable(text).split('\n').map(line => {
+    return String(text||'').split('\n').map(line => {
       const cut = line.indexOf(' · ');
       return '<div>' + (cut < 0 ? esc(line) :
         '<b>'+esc(line.slice(0,cut))+'</b> '+esc(line.slice(cut+3))) + '</div>';
@@ -95,7 +92,7 @@
     const term = $('#pr-search').value.trim().toLowerCase();
     const match = rule => rule.searchTerms.some(s=>s.toLowerCase().includes(term)) ||
       [rule.title, rule.source, rule.logic, rule.output, badge(rule), ...rule.tools.map(title), ...(use[rule.method]||[]), ...fieldLabels(rule),
-      ...rule.criteria.flatMap(item => [item.title,item.logic])].some(v => readable(v).toLowerCase().includes(term));
+      ...rule.criteria.flatMap(item => [item.title,item.logic])].some(v => String(v||'').toLowerCase().includes(term));
     const html = groups.map(([label, ids]) => {
       const members = ids.map(id => rules.find(r => r.method === id)).filter(r => r && (label.includes(term) || match(r)));
       if (!members.length) return '';
@@ -131,13 +128,13 @@
       return page;
     }
     const lines = r.criteria.map((item,i) => `<section class="pr-item">
-      <h4>${esc(plainNames(item.title))}</h4><div>${logic(item.logic)}</div>
+      <h4>${esc(item.title)}</h4><div>${logic(item.logic)}</div>
       ${debris && i < 15 ? `<label>第 ${i+1} 项
         <select name="choice" aria-label="${esc(item.title)}"><option value="">缺资料</option>
           ${Array.from('ABCD',(v,j)=>'<option value="'+v+'">'+v+' · '+esc(item.scores[j])+' 分</option>').join('')}</select></label>` : ''}
       </section>`);
     page.innerHTML = `<header><h2>${esc(r.title)}</h2><p class="pr-source">${esc(r.source)}</p>
-      <a class="button ghost small" href="#analysis" data-choose-method="${esc(r.method)}">选用本方法分析边坡</a></header>
+      <a class="button ghost small" href="${esc(analysisLink(r.method))}" data-choose-method="${esc(r.method)}">选用本方法分析边坡</a></header>
       <div class="pr-route">
         <span>${esc(r.route)}</span>
         ${r.tools.length ? '<span>分析可调用 · '+esc(r.tools.map(title).join('、'))+'</span>' : ''}
@@ -145,7 +142,7 @@
       </div>
       <div class="pr-lead">${guide?'<strong>'+esc(guide[0])+'</strong><div>'+esc(guide[1])+'</div>':''}
         ${canTry(r)?'<div>专业分析会自动取参调用此公式；下方表单供人工单独输入参数试算（不读取档案、不保存结果）。</div>':''}
-        ${!guide?logic(r.logic)+'<div><strong>研判输出</strong> '+esc(readable(r.output))+'</div>':''}</div>
+        ${!guide?logic(r.logic)+'<div><strong>研判输出</strong> '+esc(r.output)+'</div>':''}</div>
       ${guide?'<div class="pr-limit">'+logic(r.logic)+'</div>':''}
       ${r.fields?.length ? `<details class="pr-fields"><summary>可供对照的档案字段</summary>
         ${names.map(name=>'<span>'+esc(name)+'</span>').join('')}
@@ -221,7 +218,7 @@
       remaining_kn:'剩余推力 kN', incoming_kn_m:'传入 kN/m', raw_thrust_kn_m:'未截零 kN/m',
       remaining_kn_m:'剩余推力 kN/m', n_kn_m:'法向力 kN/m', t_kn_m:'下滑力 kN/m', r_kn_m:'抗滑力 kN/m'
     };
-    const missing = (result.missing || []).map(readable);
+    const missing = (result.missing || []).map(key=>labels[key] || key);
     const position=detail.target_slice?'第 '+detail.target_slice+' 条块出口':'末条';
     const measure = ({bishop_d30:'Fs',imbalance_d30:unit==='kN'?position+'剩余推力':'Fs',thrust_3334:position+'设计推力',
       circular_project_20261127:'实算 Ks',planar_project_20261127:'实算 Ks'})[key];
@@ -229,7 +226,7 @@
     const value = display(result.value);
     const rounded = value!==result.value;
     let html = '<strong>'+esc(value==null?'未得出结果':(measure||'')+(rounded?' ≈ ':measure?' = ':'')+String(value)+' '+unit)+'</strong> '+
-      esc(missing.length?'请补充'+missing.join('、'):readable(result.message));
+      esc(missing.length?'请补充'+missing.join('、'):result.message);
     if (rounded) html+='<details><summary>查看未舍入的计算值</summary>'+esc(result.value)+' '+esc(unit)+'</details>';
     if (detail['各项得分']) html += '<p>'+detail['各项得分'].map((v,i)=>'第'+(i+1)+'项 '+(v==null?'缺资料':esc(v)+'分')).join(' · ')+'</p>';
     if (detail.target_slice && detail.target_slice!==detail.slices?.length && unit)
@@ -318,7 +315,7 @@
         if (current === revision) output.innerHTML = (flag.hidden?'':'<p>演示数据试算 · 不用于现场评价</p>')+receipt(result,r.method);
       } catch (err) {
         if (current === revision) output.textContent = /[\u4e00-\u9fa5]/.test(err.message) ?
-          readable(err.message) : '试算请求失败，请核对输入或稍后重试。';
+          err.message : '试算请求失败，请核对输入或稍后重试。';
       } finally {
         submit.disabled = false;
       }
@@ -326,24 +323,15 @@
   }
 
   function fromHash(focus) {
+    if (redirectReport()) return;
     const hash = location.hash.slice(1);
-    if (/^analysis(?:\?|$)/.test(hash)) return;
     show(hash && hash!=='rules' ? hash : selected || rules[0]?.method, focus && hash!=='rules');
   }
   async function load() {
     root.innerHTML = '<p role="status">正在读取规则…</p>';
     try {
-      const [catalog,dictionary] = await Promise.all([request('/api/professional/rules').then(data=>{
-          data.rules=data.rules.map(present);
-          root.catalog=data.rules;
-          root.dispatchEvent(new Event('catalog'));
-          return data;
-        }),
-        request('/api/attribute-dictionary').catch(()=>null)]);
-      rules = catalog.rules;
-      fields = dictionary?.compiled_contract?.fields || [];
-      root.fieldNames = new Map(fields.map(f=>[f.code, f.label || f.label_path]));
-      root.dispatchEvent(new Event('fieldnames'));
+      const catalog = await window.SlopeKGProfessional.load();
+      ({rules, fields} = catalog);
       for (const field of fields) labels[field.code] = field.label;
       groups.length=0;
       for (const route of new Set(rules.map(rule=>rule.route))) {
@@ -356,7 +344,7 @@
         <nav id="pr-list" aria-label="规则目录"></nav></aside>
         <div><div id="pr-content" tabindex="-1"></div>
         ${changes.length?`<details class="pr-changes"><summary>修改记录</summary>${changes.map(c=>
-          '<p><b>'+esc(c.date)+' · '+esc(c.author)+'</b> '+esc(plainNames(c.summary))+
+          '<p><b>'+esc(c.date)+' · '+esc(c.author)+'</b> '+esc(c.summary)+
           (c.methods?.length?'<br>'+c.methods.map(id=>'<a href="#'+encodeURIComponent(id)+'">'+
             esc(rules.find(r=>r.method===id)?.title||id)+'</a>').join('、'):'')+'</p>').join('')}</details>`:''}
         </div></div>`;

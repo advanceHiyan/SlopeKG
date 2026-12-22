@@ -70,7 +70,8 @@
 
   const measures = {metric:'测项',direction:'方向',type:'读数类型',basis:'基准说明',datum:'基准值',start:'起算时间'};
   function scopeText(scope={},key='',brief=false,view={}) {
-    return scopeLabel([scope.subject?.part_raw, stages[scope.stage] && scope.stage!=='unknown' && stages[scope.stage],
+    const part=scope.subject?.part_raw || (scope.scope_kind==='whole' ? '整坡' : '');
+    return scopeLabel([part, scope.scenario?.key, stages[scope.stage] && scope.stage!=='unknown' && stages[scope.stage],
       scope.calculation_unit && '计算单元 '+scope.calculation_unit,
       scope.related_subjects?.length && '组合成员 '+scope.related_subjects.map(id=>ownerLabel(view,id,'') || '原对象已缺失').join('、'),
       roles[scope.role] && scope.role!=='unknown' && roles[scope.role],scope.mode,scope.method,scope.topic,scope.parameter_kind,scope.measure_kind,scope.symbol,
@@ -191,8 +192,8 @@
       if (path) {
         // One object name can recur in several segments or scenarios. Use the
         // same position as comparison. A new sibling inherits no source or method.
-        const {subject,observation_time,stage,scenario,calculation_unit,related_subjects} = row.fact_scope || {};
-        const seed = {subject,observation_time,stage,scenario,calculation_unit,related_subjects};
+        const {subject,scope_kind,observation_time,stage,scenario,calculation_unit,related_subjects} = row.fact_scope || {};
+        const seed = {subject,scope_kind,observation_time,stage,scenario,calculation_unit,related_subjects};
         const id = JSON.stringify([row.subject_id,row.position_key || [row.item_key,seed]]);
         if (!groups.has(path)) groups.set(path,new Map());
         const positions = groups.get(path);
@@ -248,6 +249,7 @@
   }
   function formMarkup({spec,record,key,seed,subjectId},view,scopeUI) {
     const row = record || {}, scope = row.fact_scope || seed || {}, source = row.source || {};
+    const localOnly = !!(row.subject_id || subjectId || (spec.subject_kind && spec.subject_kind!=='hazard_site'));
     const owner=ownerLabel(view,row.subject_id || subjectId,key,scope.scenario?.raw);
     const context=scopeLabel([owner,scope.subject?.part_raw===key?'':scope.subject?.part_raw,scope.scenario?.raw],'',scope.scenario?.raw);
     const reference = isReference(spec), attachment = spec.collection_kind==='attachment';
@@ -299,11 +301,11 @@
           <label>观察日期<input name="observed_at" type="date" required value="${esc(source.observed_at)}"></label>
         </div>
         <label>现场原始描述<textarea name="original_description" required>${esc(source.original_description)}</textarea></label>
-        <small>请填写下方的观察部位，整坡观察可填“整坡”。</small>
+        <small>请填写下方的观察部位。整坡观察可在适用范围选“整坡”。</small>
       </fieldset>
       <details data-combination ${scope.calculation_unit || members.length ? 'open':''}>
         <summary>计算单元与组合成员（选填）</summary>
-        <small>仅按归档原文或现场记录填写。组合须在同一段依据中明确提及共同参与的对象。</small>
+        <small>仅按归档原文或现场记录填写。仅关联有依据、共同参与本次计算的对象。</small>
         <label>计算单元<input name="calculation_unit" maxlength="200" placeholder="如原文中的 2-2′ 剖面" value="${esc(scope.calculation_unit)}"></label>
         ${candidates.length>=2 || members.length ? `<fieldset><legend>组合成员（至少两项，可全部取消）</legend>
           <div class="attribute-members">${candidates.map(s=>`<label class="confirm"><input name="related_subjects" type="checkbox" value="${esc(s.id)}" ${members.includes(s.id)?'checked':''}>${esc(s.display_path || s.label)}</label>`).join('')}</div>
@@ -312,18 +314,20 @@
       <details data-scope-details ${scopeText(scope,'',false,view) || spec.repeat_path ? 'open':''}><summary>部位、时间及工况</summary>
         <div class="attribute-grid">
           <label>阶段<select name="stage">${options(stages,spec.code==='design_note'?'design':scope.stage)}</select></label>
-          <label>用途<select name="role">${options(roles,spec.code==='design_note'?'design':spec.code==='stability.factor'?'computed':
+          <label>用途<select name="role">${options(roles,spec.code==='design_note'?'design':['stability.factor','stability.residual_thrust_kn_m'].includes(spec.code)?'computed':
             spec.code==='stability.requirement'?'requirement':spec.code==='stability.conclusion'?'judgement':scope.role)}</select></label>
           <label>破坏模式<input name="mode" value="${esc(scope.mode)}"></label>
           ${(spec.code.startsWith('stability.') || scope.method)?`<label>计算方法<input name="method" value="${esc(scope.method)}"></label>`:''}
-          ${spec.code==='conclusion'||scope.topic?`<label>结论主题<input name="topic" value="${esc(scope.topic)}"></label>`:''}
-          ${spec.code.startsWith('material.')||scope.parameter_kind?`<label>参数口径<input name="parameter_kind" placeholder="如试验值、推荐值" value="${esc(scope.parameter_kind)}"></label>`:''}
+          ${spec.code.startsWith('material.')?`<label>试验或取值组<input name="topic" value="${esc(scope.topic)}"></label>`:
+            spec.code==='conclusion'||scope.topic?`<label>结论主题<input name="topic" value="${esc(scope.topic)}"></label>`:''}
+          ${spec.code==='facility_dimensions'?`<label>尺寸名称<input name="parameter_kind" placeholder="如顶宽、底宽" value="${esc(scope.parameter_kind)}"></label>`:
+            spec.code.startsWith('material.')||scope.parameter_kind?`<label>参数口径<input name="parameter_kind" placeholder="如试验值、推荐值" value="${esc(scope.parameter_kind)}"></label>`:''}
           ${spec.code==='seismic_fortification_level'||scope.measure_kind?`<label>设防类别<input name="measure_kind" value="${esc(scope.measure_kind)}"></label>`:''}
           ${spec.code==='monitoring.measurement'||scope.measurement?Object.entries(measures).map(([k,title])=>
             `<label>${title}<input name="measurement.${k}" ${k==='type'?'placeholder="绝对、累计或增量"':''} value="${esc(scope.measurement?.[k])}"></label>`).join(''):''}
           <label>原文符号<input name="symbol" value="${esc(scope.symbol)}"></label>
           <label>适用范围说明<input name="scope_note" value="${esc(scope.note)}"></label>
-        </div>${reference?'':scopeUI.editor(scope,'attribute_scope')}
+        </div>${reference?'':scopeUI.editor(scope,'attribute_scope',localOnly)}
       </details>`;
     return `<form data-attribute-form>
       <h4>${record?'修改':'填写'} · ${esc(label(spec))}${context?' · '+esc(context):''}</h4>
@@ -382,6 +386,7 @@
       const entered = scopeUI.read(form.querySelector('.scope-editor'),slopeId);
       scope={...original,...entered};
       // Editing a value must not create a scope change for previously absent options.
+      if (record && !original.scope_kind && entered.scope_kind==='unknown') delete scope.scope_kind;
       const members=values.getAll('related_subjects');
       if (members.length===1) throw new Error('组合至少需要两个成员，若无组合请取消勾选。');
       if (members.includes(get('subject_id'))) throw new Error('请从组合成员中去掉当前属性自身所属的对象。');
@@ -400,10 +405,12 @@
         if (Object.keys(details).length) scope.measurement=details;
         else delete scope.measurement;
       }
-      if (entered.scenario.raw===original.scenario?.raw && entered.scenario.status===original.scenario.status)
+      if (entered.scenario.raw===original.scenario?.raw && entered.scenario.status===original.scenario.status
+          && (entered.scenario.code || '')===(original.scenario.code || '')
+          && (entered.scenario.key || '')===(original.scenario.key || ''))
         scope.scenario=original.scenario;
-      if (sourceKind==='field_observation' && !scope.subject.part_raw)
-        throw new Error('现场观察须填写部位。整坡观察可填写“整坡”。');
+      if (sourceKind==='field_observation' && !scope.subject.part_raw && scope.scope_kind!=='whole')
+        throw new Error('现场观察须填写部位或选择整坡。');
     }
     const entry={operation:'save_adopted',confirmed:true,field_code:spec.code,raw_value:raw,unit:spec.unit==='1'?'1':get('unit'),
       item_key:get('item_key') || record?.item_key || '',source,fact_scope:scope};
@@ -648,7 +655,7 @@
           }else{
             const {binding_id,snapshot_id,index}=view.reference_options.archived_figures[form.elements.figure.value];
             next=await requestJson(endpoint,{method:'POST',body:{...body,operation:'save_adopted',field_code:'photos',
-              raw_value:[{binding_id,snapshot_id,index}],fact_scope:{subject:{part_raw:'整坡'}},
+              raw_value:[{binding_id,snapshot_id,index}],fact_scope:{scope_kind:'whole',subject:{part_raw:'整坡'}},
               source:{kind:'reference_registration',registrant:actor,registered_at:new Date().toLocaleDateString('sv-SE'),basis:reason}}});
           }
           if(!host.isConnected)return;
@@ -759,6 +766,15 @@
     }
     function sourceFields(event) {
       const form=event.target.closest('[data-attribute-form]');
+      if (form && event.target.name==='subject_id') {
+        const extent=form.querySelector('[name="attribute_scope.scope_kind"]');
+        if (!extent || (editing.spec.subject_kind && editing.spec.subject_kind!=='hazard_site')) return;
+        const linked=!!event.target.value;
+        if (linked && !extent.disabled) extent.dataset.previous=extent.value;
+        extent.value=linked?'local':extent.dataset.previous || 'unknown';
+        extent.disabled=linked;
+        return;
+      }
       if (!form || !['binding_id','physical_page','source_kind'].includes(event.target.name)) return;
       const kind=form.elements.source_kind.value;
       for (const fs of form.querySelectorAll('[data-origin]')) fs.hidden=fs.disabled=fs.dataset.origin!==kind;

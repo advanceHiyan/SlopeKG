@@ -3,9 +3,10 @@ import json
 import math
 import re
 from collections import defaultdict
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 
+from ..library import slope_attributes as attrs
 from ..models.prompts import Analysis
 from . import assessment_calculations as calc
 from . import professional_rules as rules
@@ -80,9 +81,12 @@ def _interval(raw, unit):
 def _band_indexes(item, value):
     label = value.get('band', value.get('value')) if isinstance(value, dict) else value
     if isinstance(label, str) and (not item.unit or isinstance(value, dict) and 'band' in value):
-        label = {'逆向坡': '反向坡', '顺向坡': '顺倾坡'}.get(label.strip(), label.strip())
+        label = label.strip()
+        if item.code == 'slope_structure':
+            # Exact archive enum identifiers for the corresponding two options in the professional table.
+            label = {'逆向坡': '反向坡', '顺向坡': '顺倾坡'}.get(label, label)
         for i, band in enumerate(item.bands):
-            if band == label or (item.code == 'geologic_structure' and band.replace('状结构', '结构') == label.replace('状结构', '结构')):
+            if band == label:
                 return [i], ''
     if not item.unit:
         return [], '须与原表定性档位对应'
@@ -307,13 +311,29 @@ def _warning(x):
                    'missing_input' if partial else 'ok', missing=missing if partial else [])
 
 
-def _period(t):
-    if t.get('start') and t.get('end') and t['start'] != t['end']:
-        return t['start'], t['end']
-    parts = re.findall(r'(?:(\d{4})年)?(\d{1,2})月(\d{1,2})日', t.get('raw') or '')
-    if len(parts) == 2 and parts[0][0]:
-        return tuple(f'{y or parts[0][0]}-{m.zfill(2)}-{d.zfill(2)}' for y, m, d in parts)
-    return None
+def _period(t, measurement):
+    """An interval field may contain two literal dates. Never scan the quotation for dates."""
+    start, end = t.get('start'), t.get('end')
+    if not start and not end:
+        day = r'(\d{4})年(\d{1,2})月(\d{1,2})日|(\d{4})-(\d{1,2})-(\d{1,2})'
+        interval = re.fullmatch(rf'\s*(?:{day})\s*(?:至|～|~|—|–|/)\s*(?:{day})\s*', t.get('raw') or '')
+        if not interval:
+            return None
+        y, m, d, y2, m2, d2 = (int(n) for n in interval.groups() if n)
+        try:
+            start, end = date(y, m, d).isoformat(), date(y2, m2, d2).isoformat()
+        except ValueError:
+            return None
+    baseline = measurement.get('start')
+    if baseline and start == end:
+        start = baseline
+    if not start or not end or (baseline and baseline != start):
+        return None
+    try:
+        first, last = date.fromisoformat(start), date.fromisoformat(end)
+    except (ValueError, TypeError):
+        return None
+    return (first.isoformat(), last.isoformat()) if first < last else None
 
 
 def _materials(x):
@@ -338,6 +358,8 @@ def archive_calcs(rows):
 
     for row in rows:
         field = row['field_code']
+        if row.get('issues') or row.get('assessment_eligible') is False or row.get('admissible') is False:
+            continue
         scope, src = row.get('fact_scope') or {}, row.get('source') or {}
         subject, time = scope.get('subject') or {}, scope.get('observation_time') or {}
         value = row.get('normalized_value')
@@ -345,23 +367,39 @@ def archive_calcs(rows):
             continue
         part = subject.get('part_raw') or row.get('item_key') or '整坡'
         if field == 'monitoring.measurement' and isinstance(value, dict):
-            period = _period(time)
-            if period and 'value' in value and value.get('unit') and re.search(
-                    '累计|变化量|变形量|增量', (src.get('quote') or '') + (scope.get('parameter_kind') or '')):
+            measurement = scope.get('measurement') or {}
+            if measurement.get('type') not in ('累计', '增量') or set(value) != {'value', 'unit'}:
+                continue
+            period = _period(time, measurement)
+            if period and value['unit']:
                 add('monitor', f'{part} · 区间平均速率', dict(start=period[0], end=period[1],
                     change=value['value'], unit=value['unit']), [row])
         elif field in annex or field in materials or field == 'hazard_site.type':
             role = scope.get('role')
-            if field not in materials and role in ('observed', 'judgement'):
+            scenario = scope.get('scenario') or {}
+            source = src.get('source_hash') or src.get('document')
+            axis = None
+            if field in materials:
+                if (not row.get('subject_id') or not source or not row.get('slope_id')
+                        or role not in ('observed', 'computed') or scenario.get('status') != 'known'
+                        or not scenario.get('raw')):
+                    continue
+                # A named sample/parameter set explicitly joins c and φ with distinct definitions.
+                # Without it, never strip symbols or other words to make definitions look equal.
+                axis = (scope.get('method'), scope.get('mode'), scope.get('topic'),
+                        None if scope.get('topic') else scope.get('parameter_kind'),
+                        scope.get('measure_kind'))
+            elif role in ('observed', 'judgement'):
                 role = 'investigation'
+            condition = (scenario.get('status'), scenario.get('code'), scenario.get('key') or scenario.get('raw'))
             key = (row.get('slope_id'), row.get('subject_id'), subject.get('canonical_object_id'),
-                   src.get('source_hash') or src.get('document'), scope.get('stage'), role,
-                   scope.get('scope_kind'), (scope.get('scenario') or {}).get('code'),
-                   json.dumps(time, sort_keys=True), row.get('item_key'), part)
+                   source, src.get('snapshot_id'), scope.get('stage'), role, scope.get('scope_kind'),
+                   condition, json.dumps(time, sort_keys=True), attrs._unit_group(row), axis,
+                   row.get('item_key'), part)
             groups[key][field].append(row)
 
     for key, group in groups.items():
-        part, scenario = key[-1], key[7] or ''
+        part = key[-1]
         if all(len(group.get(k, [])) == 1 for k in materials):
             params, refs = {}, []
             for field, name in materials.items():
@@ -377,8 +415,10 @@ def archive_calcs(rows):
                     break
                 refs.append(row)
             if len(params) == 2:
-                label = {'natural': '天然', 'saturated': '饱和'}.get(scenario, scenario)
-                add('materials', f'{part} · {key[-2] or ""}{label}抗剪参数', params, refs)
+                scope = refs[0]['fact_scope']
+                labels = (part, key[-2], scope.get('calculation_unit'), scope['scenario']['raw'],
+                          scope.get('topic') or scope.get('parameter_kind'), '抗剪参数')
+                add('materials', ' · '.join(dict.fromkeys(filter(None, labels))), params, refs)
         slides = [r for r in group.get('hazard_site.type', []) if
                   r['normalized_value'] == '滑坡' or
                   isinstance(r['normalized_value'], list) and '滑坡' in r['normalized_value']]
@@ -497,16 +537,17 @@ def summarize_series(rows):
             flags[flag] += 1
         for field, values in (row.get('fields') or {'数值': row.get('components', [])}).items():
             for i, v in enumerate(values):
-                key = field + (f' 第{i+1}分量' if len(values) > 1 else '')
+                key = (field, i if len(values) > 1 else None)
                 if isinstance(v, (int, float)) and math.isfinite(v):
                     channels[key].append(dict(time=row['time'], value=v))
     results = {}
-    for key, samples in channels.items():
+    for (field, component), samples in channels.items():
+        key = field if component is None else f'{field} 第{component+1}分量'
         highest = max(samples, key=lambda r: r['value'])
         lowest = min(samples, key=lambda r: r['value'])
         result = results[key] = {'有效期次': len(samples), '最小': lowest, '最大': highest,
                                  '首值': samples[0]['value'], '末值': samples[-1]['value']}
-        if '单日雨量' in key:
+        if field == '单日雨量值':
             result['已记录日雨量合计'] = float(sum(Decimal(str(s['value'])) for s in samples))
             continue
         receipt = compute('monitor', dict(samples=samples, unit='原表单位'))
@@ -568,7 +609,7 @@ def _gb14(x):
         if x.get(field) is None:
             missing.append(field)
             continue
-        raw = str(x[field]).replace('有流土掉块', '有流土有掉块')
+        raw = x[field]
         if raw not in options:
             raise ValueError(Analysis.TABLE_OPTIONS.format(title=title) + '、'.join(options))
         alignment[title] = [levels[options.index(raw)]]

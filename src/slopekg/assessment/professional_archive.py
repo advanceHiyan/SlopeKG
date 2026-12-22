@@ -65,16 +65,21 @@ def field_report(paths, slope_id):
         verified = {(s['id'], s['snapshot_id'], s['source_hash']) for s in detail['sources']
                     if s['identity_ready']}
         definitions = {f['code']: f['definition_hash'] for f in attribute_contract.contract(paths, db=db)['fields']}
-        evidence = []
+        evidence, figures = [], []
         for rec in db.execute("""SELECT a.* FROM attribute_records a
             JOIN attribute_fields f ON f.field_code=a.field_code
             WHERE a.slope_id=? AND a.entry_kind='dossier' AND a.status='adopted'
-              AND json_extract(a.context,'$.collection_kind')='attribute'
+              AND json_extract(a.context,'$.collection_kind') IN ('attribute','attachment')
             ORDER BY f.ordinal,a.record_id""", (slope_id,)):
             row = attribute_journal.read(rec)
             if definitions.get(row['field_code']) != row.get('definition_hash'):
                 continue
             if not _current(row, detail['slope'], subjects, bindings):
+                continue
+            if row['collection_kind'] == 'attachment':
+                figures.extend(ref for ref in row['source'].get('verified_assets', [])
+                               if (ref['binding_id'], ref['snapshot_id'], ref['source_hash']) in verified
+                               and bindings[ref['binding_id']]['revision'] == ref['binding_revision'])
                 continue
             sources = [src for src in [row['source'], *row.get('supporting_sources', [])]
                        if src['kind'] == 'document_excerpt' and
@@ -85,4 +90,4 @@ def field_report(paths, slope_id):
                                      value=row['raw_value'], unit=row['unit'], item_key=row['item_key'],
                                      fact_scope=row['fact_scope'], admissible=True, identity_ready=True,
                                      review_status='archive_adopted'))
-        return project(detail, {'evidence': evidence})
+        return project(detail, {'evidence': evidence, 'figures': figures})

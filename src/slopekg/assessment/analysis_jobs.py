@@ -23,8 +23,9 @@ _FIELDS = ('id', 'slope_id', 'slope_name', 'status', 'method', 'progress', 'crea
 
 
 def busy():
+    from . import deep_sessions
     with _LOCK:
-        return bool(_ACTIVE)
+        return bool(_ACTIVE) or deep_sessions.busy()
 
 
 def _now():

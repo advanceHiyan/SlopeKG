@@ -117,7 +117,7 @@ def prepare(body, record, spec, detail, previous):
             raise ValueError('局部对象不属于此处边坡')
     else:
         part=owner.get('part_raw','')
-        local = recognition_cells.part_key(part) or scope.get('scope_kind') == 'local'
+        local = scope.get('scope_kind') == 'local'
         kind = spec.get('subject_kind') or ('part' if local else '')
         if kind == 'hazard_site' and not local:
             kind = ''

@@ -172,7 +172,9 @@ class SlopeGroupsTests(unittest.TestCase):
         row, = lib.detail(self.paths, snapshot_id=saved['id'])['document']['slope_groups']
         self.assertFalse(row['slope_id'])
         match = slope_identity.preview(self.paths, binding_id=row['id'])
-        self.assertEqual(match['candidates'][0]['position_status'], '位置一致')
+        self.assertIn('桩号范围一致',match['candidates'][0]['reasons'])
+        self.assertFalse(match['candidates'][0]['registered'])
+        self.assertNotIn('rank',match['candidates'][0])
         self.assertEqual(match['candidates'][0]['slope_id'], existing['id'])
         self.assertFalse(match['auto_linked'])
         self.assertEqual(len(lib.catalog(self.paths)['slopes']), 1)

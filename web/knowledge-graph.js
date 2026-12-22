@@ -3,12 +3,12 @@
   const {getJson,escapeHtml:esc}=window.SlopeKGApi;
   const enc=encodeURIComponent;
   const layers={object:'边坡与对象',metric:'关键指标',analysis:'专业分析',source:'资料原页'};
-  const colors={object:'#126956',metric:'#255fa0',analysis:'#995416',source:'#6955a6'};
-  const roleNames={slope:'边坡',subject:'局部对象',report:'分析报告',issue:'主要疑点',receipt:'复算回执',
+  const colors={object:'var(--graph-object)',metric:'var(--graph-metric)',analysis:'var(--graph-analysis)',source:'var(--graph-source)'};
+  const roleNames={slope:'边坡',subject:'局部对象',report:'分析报告',receipt:'复算回执',
     metric:'核心指标',document:'原始资料',route:'路线 / 区域',method:'专业方法',hazard:'灾害类型'};
   const graphURL=id=>'./knowledge-graph.html?slope_id='+enc(id);
   const dossier=(id,record)=>'./slope-library.html?slope_id='+enc(id)+(record?'&record='+enc(record):'')+'#attributes';
-  const analysis=(id,report)=>'./rules.html?slope_id='+enc(id)+(report?'&id='+enc(report):'')+'#analysis';
+  const analysis=(id,report)=>'./analysis.html?slope_id='+enc(id)+(report?'&id='+enc(report):'');
   const byId=id=>document.getElementById(id);
   const W=820,H=492,NW=206,NH=76,step=94,limit=5;
   function showPage(source,page) {
@@ -46,7 +46,7 @@
     const pairs=new Set(edges.filter(e=>e.label==='共同参与').map(e=>e.source));
     const visible=id=>all.has(id) && !hidden.has(all.get(id).layer);
     let focus=sid, selected=root.id, selectedEdge=-1, page=0, term='', zoom=1, x=0, y=0, drag;
-    const searchText=new Map(nodes.map(n=>[n.id,[n.id,n.label,n.subtitle,n.risk,...(n.hazards||[]),
+    const searchText=new Map(nodes.map(n=>[n.id,[n.id,n.label,n.subtitle,...(n.hazards||[]),
       ...n.details.flatMap(d=>[d.title,d.text])].join(' ').toLowerCase()]));
     const matches=id=>term && searchText.get(id).includes(term);
     const link=(href,text)=>`<a href="${esc(href)}">${esc(text)}</a>`;
@@ -54,8 +54,8 @@
       <span>${sid?(rid?'报告 '+esc(rid.slice(0,8)):'暂无专业分析'):slopes.length+' 处边坡'} · ${nodes.length} 个节点 · ${edges.length} 条关系</span></div>
       ${sid&&host.id!=='kgPage'?link(graphURL(sid),'独立查看 ↗'):''}</div>
       <div class="kg-bar">
-        <div class="kg-layers">${Object.entries(layers).map(([k,name])=>`<label style="--ink:${colors[k]}"><input type="checkbox" data-layer="${k}" checked>${name}</label>`).join('')}</div>
-        ${sid?'':`<select class="kg-relations" aria-label="关联重点"><option value="document">共享资料</option><option value="hazard">共性灾害</option><option value="method">专业方法</option><option value="high">高风险报告所用方法</option></select>`}
+        <div class="kg-layers">${Object.entries(layers).map(([k,name])=>`<label style="--node-color:${colors[k]}"><input type="checkbox" data-layer="${k}" checked>${name}</label>`).join('')}</div>
+        ${sid?'':`<select class="kg-relations" aria-label="关联重点"><option value="document">共享资料</option><option value="hazard">共性灾害</option><option value="method">专业方法</option></select>`}
         <input type="search" class="kg-find" aria-label="高亮图谱关键词" placeholder="高亮节点或数值">
         <div class="kg-buttons"><button data-zoom="0.83" aria-label="缩小">−</button><button data-zoom="1.2" aria-label="放大">＋</button><button data-fit>适配居中</button></div>
       </div>
@@ -63,7 +63,7 @@
       <div class="kg-body">
         <div class="kg-stage">
           <svg viewBox="0 0 ${W} ${H}" role="group" aria-label="有向工程关系，可拖动节点和背景">
-            <defs><marker id="kgArrow" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto"><path d="M0 0 L6 3 L0 6" fill="#66877f"/></marker></defs>
+            <defs><marker id="kgArrow" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto"><path d="M0 0 L6 3 L0 6" fill="var(--graph-edge)"/></marker></defs>
             <g class="kg-scene"></g>
           </svg>
           <div class="kg-foot"><button data-reset>返回总览</button><span class="kg-range"></span>
@@ -76,7 +76,6 @@
     const neighbors=id=>adjacent.get(id).map(v=>v.id).filter(visible);
     const rank=n=>{
       if(n.role==='report')return 0;
-      if(n.role==='issue')return 1;
       if(n.role==='document')return 2;
       if(pairs.has(n.id))return 2;
       if(n.kind==='body')return 3;
@@ -90,7 +89,7 @@
         const factors=n.details.filter(d=>d.field==='stability.factor');
         if(factors.length){
           const multi=new Set(factors.map(d=>d.mode)).size>1;
-          return factors.map(d=>[multi&&d.mode,d.scenario?.replace(/^工况[一二三四五六七八九十0-9]+[：:]/,''),d.text].filter(Boolean).join(' ')).join(' / ');
+          return factors.map(d=>[multi&&d.mode,d.scenario,d.text].filter(Boolean).join(' ')).join(' / ');
         }
         return n.label+' · '+n.values.join(' / ');
       }
@@ -98,7 +97,7 @@
     }
     function subtitle(n){
       if(n.role==='slope'){
-        return (n.hazards.join('、')||'灾害未填')+' · '+(n.risk_label?'报告 '+n.risk_label:n.report_id?'有分析':'暂无专业分析');
+        return (n.hazards.join('、')||'灾害未填')+' · '+(n.report_id?'有分析':'暂无专业分析');
       }
       if(n.role==='receipt')return n.subtitle.replace(/(-?\d+\.\d{5,})/,v=>'≈'+Number(v).toFixed(4));
       if(n.count)return (n.subtitle||roleNames[n.role])+' · 共 '+n.count+' 处';
@@ -122,7 +121,7 @@
       const active=n.id===selected || (selectedEdge>=0 && [edges[selectedEdge].source,edges[selectedEdge].target].includes(n.id));
       const lines=wrap(label(n),15,2);
       return `<g transform="translate(${p.x} ${p.y})" data-node="${esc(n.id)}" tabindex="0" role="button" aria-label="${esc(n.label)}"
-          class="kg-node${active?' active':''}${matches(n.id)?' hit':''}" style="--ink:${colors[n.layer]}">
+          class="kg-node${active?' active':''}${matches(n.id)?' hit':''}" style="--node-color:${colors[n.layer]}">
           <title>${esc(n.label+' · '+subtitle(n))}</title>
           <rect class="kg-box" width="${NW}" height="${NH}" rx="10"/>
           <rect x="12" y="12" width="7" height="7" rx="2" fill="currentColor"/>
@@ -146,16 +145,15 @@
       const center=visible(focus)?focus:null;
       const overview=!sid&&!center;
       const category=$('.kg-relations')?.value;
-      const highOnly=overview&&category==='high';
       let list;
       if(center){
         const peers=neighbors(center).sort((a,b)=>rank(all.get(a))-rank(all.get(b)));
         list=ordered(peers);
         place(center,0,2);
       }else{
-        list=ordered(slopes.filter(n=>!highOnly||n.risk_label==='高风险').map(n=>n.id));
+        list=ordered(slopes.map(n=>n.id));
       }
-      if(!list.length&&!center&&!highOnly)list=ordered(nodes.map(n=>n.id));
+      if(!list.length&&!center)list=ordered(nodes.map(n=>n.id));
       page=Math.min(page, Math.max(0,Math.ceil(list.length/limit)-1));
       const batch=list.slice(page*limit,(page+1)*limit);
       const start=(limit-batch.length)/2;
@@ -179,7 +177,7 @@
       const choices=batch.map(id=>ordered(neighbors(id).filter(other=>{
         if(positions.has(other))return false;
         const n=all.get(other);
-        if(overview)return n.role===(highOnly?'method':category);
+        if(overview)return n.role===category;
         // A shared PDF must not take a metric away from its visible owning object.
         return !n.owner||n.owner===center||n.owner===id||!batch.includes(n.owner);
       })).sort((a,b)=>{
@@ -187,7 +185,6 @@
           const n=all.get(k);
           if(matches(k))return -20;
           if(pairs.has(id)&&adjacent.get(id).some(r=>r.id===k&&edges[r.edge].label==='共同参与'))return -18;
-          if(n.role==='issue' && n.label.includes('矛盾'))return -10;
           if(k===selected)return -15;
           if(overview)return -(n.count||0);
           if(n.role==='metric')return n.label==='稳定性与推力'?-3:-2;
@@ -205,8 +202,7 @@
           if(neighbor)connect(id,neighbor);
         }
       });
-      $('.kg-range').textContent=highOnly&&!list.length?'没有可显示的高风险报告':
-        (center?'相邻节点':highOnly?'高风险报告':'边坡总览')+' '+(list.length?page*limit+1:0)+'–'+(page*limit+batch.length)+' / '+list.length;
+      $('.kg-range').textContent=(center?'相邻节点':'边坡总览')+' '+(list.length?page*limit+1:0)+'–'+(page*limit+batch.length)+' / '+list.length;
       $('[data-prev]').disabled=!page;
       $('[data-next]').disabled=(page+1)*limit>=list.length;
     }
@@ -249,7 +245,8 @@
         <div class="kg-links">${pages(d.pages)}
           ${d.record?link(dossier(sid,d.record),'定位档案字段'):''}
           ${d.report_id?link(analysis(d.slope_id,d.report_id),'查看专业分析'):''}</div>`;
-      return body.length>460?`<details><summary>${esc(d.title)}</summary>${content}</details>`:
+      const hit=term && [d.title,d.text].some(v=>v?.toLowerCase().includes(term));
+      return body.length>460?`<details${hit?' open':''}><summary>${esc(d.title)}</summary>${content}</details>`:
         `<section><b>${esc(d.title)}</b>${content}</section>`;
     }
     const goto=(id,text)=>`<button data-focus="${esc(id)}">${esc(text)}</button>`;
@@ -297,9 +294,7 @@
     }
     function center(id){
       page=0;focus=id;selectedEdge=-1;
-      const highOnly=!sid&&!id&&$('.kg-relations').value==='high';
-      selected=id||(highOnly?slopes.find(n=>visible(n.id)&&n.risk_label==='高风险')?.id:
-        visible(root.id)?root.id:nodes.find(n=>visible(n.id))?.id);
+      selected=id||(visible(root.id)?root.id:nodes.find(n=>visible(n.id))?.id);
       recenter();details();
     }
     function search(){

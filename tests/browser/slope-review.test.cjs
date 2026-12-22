@@ -337,6 +337,45 @@ test('a disputed target requires a reason, resubmits a preview and retains unaff
   assert.deepEqual(requests[2].targets,targets);assert.equal(requests[2].version,'resolved');
   assert.deepEqual(requests[2].groups,[{id:'g1',accept:['a']},{id:'g2',accept:['a','b']}]);
 });
+test('跨资料显式合建可撤销，合建和拆开都不沿用原来的勾选',async t=>{
+  const site=(id,name)=>({id,name,document:id+'.pdf'});
+  const a=site('a','上方工点'), b=site('b','下方工点');
+  const entry=(site,other,row)=>group(site.id,{name:site.name,slope_id:'',slope_name:'',
+    worksites:[site],rows:[row],targets:[{id:'@new',name:'单独新建档案'},
+      {id:'@source:'+other.id,name:'合建 · '+other.document}]});
+  const g=entry(a,b,group().rows[0]), h=entry(b,a,{...group().rows[0],id:'new',label:'坡长'});
+  const merged=group('a',{slope_id:'',slope_name:'',name:a.name,worksites:[a,b],
+    rows:g.rows.concat(h.rows),targets:[]});
+  const {doc,$,requests,click,change}=await setup(t,{initial:snapshot([g,h]),reply:body=>
+    body.operation==='preview' && body.targets ? snapshot([merged]) : null});
+  click('#includeAll');
+  change('[data-group="1"] [name=slope_id]','@source:a');
+  change('[data-group="1"] [name=reason]','核对两份原件');
+  click('[data-group="1"] [data-target] button');
+  await until(()=>$('[data-clear-target]'));
+  assert.deepEqual(requests[1].targets,{b:{slope_id:'@source:a',reason:'核对两份原件'}});
+  assert.equal(doc.querySelectorAll('.review-group').length,1);
+  assert.equal($('#review').disabled,true);
+  assert.match($('#groups').textContent,/下方工点.*合建/s);
+  click('[data-clear-target]');
+  await until(()=>doc.querySelectorAll('.review-group').length===2);
+  assert.equal(requests[2].targets,undefined);
+  assert.equal($('#review').disabled,true);
+  click('#includeAll');click('#review');
+  assert.match($('#save').textContent,/确认新建 2 处/);
+  assert.match($('#summary').textContent,/上方工点.*下方工点/s);
+});
+
+test('合建后只保留后一份资料的值，弹窗只列相应档案名称与来源',async t=>{
+  const worksites=[{id:'a',name:'甲档案',document:'甲文档',snapshot_id:'doc-a'},
+                   {id:'b',name:'乙档案',document:'乙文档',snapshot_id:'doc-b'}];
+  const rows=group().rows.slice(0,2).map((r,i)=>({...r,state:'new',snapshot_ids:[worksites[i].snapshot_id]}));
+  const merged=group('a',{slope_id:'',name:'甲档案',worksites,rows});
+  const {click,$}=await setup(t,{initial:snapshot([merged])});
+  click('[data-row="0"]');click('#review');
+  assert.match($('#summary').textContent,/乙档案.*乙文档.*不会新增关联/s);
+  assert.doesNotMatch($('#summary').textContent,/甲档案|甲文档/);
+});
 test('duplicate clicks and a lost response reuse the exact same adoption command',async t=>{
   let release,first=true;
   const ui=await setup(t,{reply:async body=>{

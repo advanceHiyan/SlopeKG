@@ -2,16 +2,20 @@
   'use strict';
   const api = window.SlopeKGApi, esc = api.escapeHtml, offline = window.MONITORING_OFFLINE;
   const $ = id => document.getElementById(id);
-  if (offline) document.querySelector('.baseline-entry')?.parentElement?.setAttribute('hidden', '');
   let catalog, replay, graph, offset = 0, busy = false, rawRevision = 0;
   const PAGE_SIZE = 20, selectedComponents = new Map();
-  const colors = ['#126d79', '#ba6231', '#7353a6', '#56813c'];
+  const colors = ['var(--accent)', 'var(--warning)', 'var(--graph-source)', 'var(--success)'];
   const labels = { contains_zero: '含原始零值', invalid_value: '数值待解析', invalid_time: '时间待解析', duplicate_time: '重复时间', no_record: '无记录', ambiguous_or_invalid_day: '当日记录待核' };
   const number = n => n == null ? '未知' : Number(n).toLocaleString('zh-CN', { maximumFractionDigits: 3 });
   const flags = values => (values || []).map(x => labels[x] || x).join('、') || '无解析问题';
   function error(message) { $('monitorError').hidden = !message; $('monitorError').textContent = message || ''; }
   function currentEnd() { return replay?.dates[Number($('replaySlider').value)] || replay?.end; }
-  function setBusy(value) { busy = value; $('loadReplay').disabled = value; $('exportMonitoring').disabled = value || !!offline || !replay; $('replaySlider').disabled = value || !replay; }
+  function setBusy(value) {
+    busy = value;
+    $('loadReplay').disabled = value;
+    if (!offline) $('exportMonitoring').disabled = value || !replay;
+    $('replaySlider').disabled = value || !replay;
+  }
   function renderCatalog() {
     $('siteDescription').textContent = `${catalog.site.label} · 路线候选 ${catalog.site.route_candidate} · 测点对应待核`;
     $('monitorBoundary').textContent = catalog.boundary;
@@ -21,11 +25,6 @@
     $('monitorQualityRows').innerHTML = catalog.series.map(s => `<tr><td>${esc(s.category)}<br>${esc(s.device_names.join('/'))}</td><td>${esc(s.unit || '单位待确认')}<br>${esc(s.component_names.join('、'))}（含义待确认）</td><td>${esc(s.first_time)} 至 ${esc(s.last_time)}<br>记录 ${number(s.row_count)} 条；最大间隔 ${number(s.max_interval_seconds / 86400)} 天<br>时间待解析 ${number(s.invalid_time_rows)}；数值待解析 ${number(s.invalid_value_rows)}；重复时间行 ${number(s.duplicate_time_rows)}</td><td>${s.component_stats.map(c => `分量${c.component}：零值 ${number(c.zero_count)}/${number(c.valid_count)}；最大相邻变化 ${number(c.largest_adjacent_change?.change)}`).join('<br>')}</td><td>${esc(s.source_file)}<br><small>SHA-256 ${esc(s.sha256)}</small></td></tr>`).join('');
     $('monitorGraphSummary').textContent = `${graph.nodes.length} 个节点、${graph.edges.length} 条来源关系；保留候选工点、设备、系列、原表和质量摘要。原始采样值在独立观测数据层。`;
     $('monitorGraphRows').innerHTML = catalog.series.map(s => `<tr><td>会昌（归属待核）</td><td>${esc(s.device_names.join('/'))}</td><td>${esc(s.id)}<br>${esc(s.category)}</td><td>${esc(s.file_name)}</td><td>${number(s.row_count)} 条；单位 ${esc(s.unit || '待核')}</td></tr>`).join('');
-    if (offline) {
-      document.querySelector('.site-nav').hidden = true;
-      document.querySelector('.site-brand').removeAttribute('href');
-      $('exportMonitoring').textContent = '离线日期报告';
-    }
   }
   function chart(item, dates) {
     const w = Math.max(300, $('monitorCharts').clientWidth / (window.innerWidth > 850 ? 2 : 1) - 44), h = 225, left = 56, right = 16, top = 18, bottom = 35;
@@ -53,7 +52,7 @@
       });
       paths += `<path data-component="${component + 1}" d="${d}" fill="none" stroke="${colors[component % colors.length]}" stroke-width="1.7"/>${isolated}`;
     });
-    const svg = `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(item.meta.category)}原始分量曲线"><line x1="${left}" y1="${h - bottom}" x2="${w - right}" y2="${h - bottom}" stroke="#a4afb8"/><text x="2" y="${top + 9}" font-size="12">${esc(number(hi))}</text><text x="2" y="${h - bottom}" font-size="12">${esc(number(lo))}</text>${paths}<text x="${left}" y="${h - 8}" font-size="12">${esc(dates[0] || '')}</text><text x="${w - right}" y="${h - 8}" text-anchor="end" font-size="12">${esc(dates.at(-1) || '')}</text></svg>`;
+    const svg = `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(item.meta.category)}原始分量曲线"><line x1="${left}" y1="${h - bottom}" x2="${w - right}" y2="${h - bottom}" stroke="var(--graph-edge)"/><text x="2" y="${top + 9}" font-size="12">${esc(number(hi))}</text><text x="2" y="${h - bottom}" font-size="12">${esc(number(lo))}</text>${paths}<text x="${left}" y="${h - 8}" font-size="12">${esc(dates[0] || '')}</text><text x="${w - right}" y="${h - 8}" text-anchor="end" font-size="12">${esc(dates.at(-1) || '')}</text></svg>`;
     const last = [...item.points].reverse().find(p => p.last_record)?.last_record;
     const selector = item.meta.component_names.length > 1 ? `<select class="component-select" data-component-select="${esc(item.meta.id)}" aria-label="${esc(item.meta.category)}显示分量"><option value="all" ${selection === 'all' ? 'selected' : ''}>全部分量（共用纵轴）</option>${item.meta.component_names.map((name, i) => `<option value="${i}" ${selection === String(i) ? 'selected' : ''}>${esc(name)}</option>`).join('')}</select>` : '';
     return `<article class="card monitor-chart" data-series="${esc(item.meta.id)}"><h2>${esc(item.meta.category)} · ${esc(item.meta.device_names.join('/'))}</h2><div class="chart-caption">${esc(item.meta.unit || '单位待确认')} · ${number(item.record_count)} 条原始记录 ${selector}</div>${svg}<div class="chart-legend">${item.meta.component_names.map((name, i) => included(i) ? `<span style="color:${colors[i % colors.length]}">${esc(name)}</span>` : '').join('')}</div><div class="chart-caption">最后已记录：${esc(last?.raw_time || '无记录')} · 原值 ${esc(last ? Object.values(last.raw_values).join(' / ') : '无记录')}<br>期间无记录日：${number(item.points.filter(p => !p.last_record).length)}；未知分量含义保留待核</div></article>`;
@@ -126,7 +125,7 @@
       $('rawNext').addEventListener('click', () => { offset += PAGE_SIZE; rawRows(); });
       $('monitorCharts').addEventListener('change', event => { const id = event.target.dataset.componentSelect; if (id) { selectedComponents.set(id, event.target.value); renderCharts(); } });
       $('replaySlider').addEventListener('input', () => { renderCharts(); offset = 0; rawRows(); });
-      $('exportMonitoring').addEventListener('click', async () => {
+      if (!offline) $('exportMonitoring').addEventListener('click', async () => {
         if (busy || offline) return;
         setBusy(true); $('exportMessage').textContent = '正在生成报告…';
         try {

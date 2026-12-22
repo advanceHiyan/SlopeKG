@@ -8,6 +8,17 @@ from .service import run_root
 from .settings import VERSION
 
 
+def _submitted_row(fact):
+    # 早期同版任务将规范化前的工况编码另存为 original_scenario。
+    # 仅在完整比对时还原提交值，保留冻结档案中的原记录及其归组。
+    if (isinstance(fact, dict) and fact.get('original_scenario') and fact.get('scenario') == ''
+            and fact.get('condition') and fact.get('attribute_mapping_status') == 'mapped'
+            and fact.get('status') == 'ok'):
+        fact = fact.copy()
+        fact['scenario'] = fact.pop('original_scenario')
+    return fact
+
+
 def verified_run(paths, run):
     if not run or run.get('processing_status') != 'completed' or run.get('errors'):
         raise ValueError('识别尚未完整交付，请先在原任务查看原因和已保存的进度')
@@ -68,6 +79,9 @@ def verified_run(paths, run):
     for doc in docs:
         for key in ('objects','facts'):
             retained = [f for f in checked[key] if f['document_id']==doc['id']]
-            if retained != doc.get(key,[]):
+            saved = doc.get(key, [])
+            if key == 'facts' and isinstance(saved, list):
+                saved = [_submitted_row(f) for f in saved]
+            if retained != saved:
                 raise ValueError('交付值与任务记录不一致，请核对原始识别结果')
     return run

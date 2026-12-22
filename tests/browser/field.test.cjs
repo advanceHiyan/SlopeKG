@@ -22,21 +22,21 @@ test('matches the entire chainage interval across kilometres; side and route mus
   for (const q of ['G209 K2389+010 右侧','G209 K2389+037','K2388+975','G20 K2389+010','G347','K2389+1000']) {
     assert.ok(!matches(p,q),q);
   }
-  assert.ok(!matches(locationOf({name:'G209 右侧'}),'右侧'));
+  assert.ok(matches(locationOf({name:'G209 右侧'}),'右侧'));
+  assert.ok(matches(locationOf({name:'左家沟',identity:{attributes:{side:'右侧'}}}),'左家沟'));
 });
 
 test('rejects unresolved, unadopted or conflicting excerpts and deduplicates the same page', () => {
   assert.deepEqual(excerpts([row,row,{...row,page:-1},{...row,identity_ready:false},
     {...row,issues:['冲突']},{...row,admissible:false},{...row,source_kind:'field_observation'}]),[row]);
   const wrong = {field:'裂缝 / 宽度',quote:'宽度约1-2m',label:'危岩体W2'};
-  assert.deepEqual(answer([wrong],'裂缝').rows,[]);
-  assert.deepEqual(answer([row],'今天下雨能过吗').rows,[]);
-  assert.deepEqual(answer([row],'以前下雨时什么情况').rows,[row]);
-  assert.deepEqual(answer([row],'公路照明').rows,[]);
-  const rock = {...row,label:'危岩体',quote:'暴雨工况 1.09 欠稳定'};
-  assert.match(answer([rock],'rain').text,/只针对危岩/);
-  assert.doesNotMatch(answer([{...rock,label:'其他'}],'rain').text,/评为/);
-  assert.match(answer([{...row,field:'防治建议',quote:'建议挂网'}],'protection').text,/验收/);
+  assert.deepEqual(answer([wrong],'裂缝').rows,[wrong]);
+  assert.deepEqual(answer([row],'以前下雨时什么情况').rows,[]);
+  const exact={...row,field_code:'stability.factor',quote:'雨季安全系数，另见裂缝观测表'};
+  for(const word of ['安全系数','雨季','裂缝']) assert.deepEqual(answer([row,exact],word).rows.filter(r=>r===exact),[exact]);
+  assert.deepEqual(answer([row,exact],'','stability').rows,[exact]);
+  assert.deepEqual(answer([row,exact],'stability').rows,[]);
+  assert.deepEqual(answer([row,exact],'','cracks').rows,[]);
 });
 
 async function page(t, query, request, options={}) {
@@ -64,6 +64,7 @@ test('field header keeps feedback and settings available outside the professiona
   assert.equal(menu.open,false);
   assert.equal(menu.querySelector('summary').getAttribute('aria-label'),'专业工作台');
   assert.equal(menu.querySelector('nav > a').getAttribute('href'),'./pdf-ingestion.html');
+  assert.equal($('analysisLink').getAttribute('href'),'./analysis.html');
   assert.equal(header.ownerDocument.querySelector('.app-header, .app-nav, .app-context'),null);
   assert.equal(menu.querySelector('a[href*="settings.html"],.app-feedback'),null);
   assert.equal(header.querySelector('.app-tools .app-feedback[aria-label="提反馈"]').textContent,'反馈');
@@ -134,6 +135,7 @@ test('查边坡只请求当前档案的现场记录和报告摘录',async t=>{
     return {slope_id:'s1',identity_revision:2,version:'1',records:[],evidence:[]};
   });
   assert.deepEqual(seen.sort(),['/api/professional/field?slope_id=s1','/api/slope-library/field-notes?slope_id=s1']);
+  assert.equal($('analysisLink').getAttribute('href'),'./analysis.html?slope_id=s1');
   for(const name of ['toLibrary','libraryLink']){
     const target=new URL($(name).href);
     assert.equal(target.pathname,'/web/slope-library.html');

@@ -77,6 +77,40 @@ function enterField(ui) {
   ui.fill('observed_at','2026-11-20');ui.fill('original_description','原始现场记录：高度约十米');
 }
 
+test('现场录入按显式整坡、工况编码和限定提交，部位原词可空',async t=>{
+  const ui=await setup(t,{subjects:[{id:'s-a',label:'L1'}]});
+  sharedEntry(ui);enterField(ui);
+  const extent=ui.fill('attribute_scope.scope_kind','whole');
+  ui.fill('subject_id','s-a');
+  assert.equal(extent.value,'local');assert.ok(extent.disabled);
+  ui.fill('subject_id','');
+  assert.equal(extent.value,'whole');assert.equal(extent.disabled,false);
+  ui.fill('attribute_scope.part_raw','');
+  assert.equal(ui.host.querySelector('[data-condition]').hidden,true);
+  ui.fill('attribute_scope.scenario.status','known');
+  assert.equal(ui.host.querySelector('[data-condition]').hidden,false);
+  ui.fill('attribute_scope.scenario.code','storm');
+  ui.fill('attribute_scope.scenario.raw','暴雨持续24h');
+  ui.fill('attribute_scope.scenario.key','24h');
+  await ui.submit();
+  const scope=ui.state.requests[0].fact_scope;
+  assert.equal(scope.scope_kind,'whole');assert.equal(scope.subject.part_raw,'');
+  assert.deepEqual(scope.scenario,{status:'known',raw:'暴雨持续24h',code:'storm',key:'24h'});
+});
+
+test('改成不适用时清空工况编码、限定和原词',async t=>{
+  const old=record({status:'adopted',fact_scope:{...factScope(''),scope_kind:'whole',
+    scenario:{status:'known',code:'storm',raw:'降雨过程',key:'72h'}}});
+  const ui=await setup(t,{adopted_records:[old],records:[old]});
+  assert.match(ui.host.querySelector('[data-record=r1]').textContent,/整坡.*72h/);
+  ui.click('[data-edit-record]');ui.fill('actor','复核人');ui.fill('reason','修订工况');
+  assert.equal(ui.host.querySelector('[name="attribute_scope.scenario.key"]').value,'72h');
+  ui.fill('attribute_scope.scenario.status','not_applicable');
+  assert.ok(ui.host.querySelector('[data-condition]').hidden);
+  await ui.submit();
+  assert.deepEqual(ui.state.requests[0].fact_scope.scenario,{raw:'',status:'not_applicable'});
+});
+
 test('计算单元与组合成员可选，孤立成员不提交，按正式对象标识保存',async t=>{
   const subjects=[{id:'s-a',label:'L1'},{id:'s-b',label:'L2'}];
   const ui=await setup(t,{subjects});

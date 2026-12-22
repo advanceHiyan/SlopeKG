@@ -10,7 +10,7 @@ from slopekg.config import PATHS
 from slopekg.models.settings import resolve
 from slopekg.assessment import analysis_jobs as jobs, professional_http
 from slopekg.assessment.analysis_api import DirectAPI, Incomplete, ModelError
-from slopekg.assessment.analysis_engine import parse_report, require_body
+from slopekg.assessment.analysis_engine import parse_report, references, require_body
 from tests import test_analysis_sources as fixture
 
 
@@ -113,13 +113,22 @@ class AnalysisTest(unittest.TestCase):
         self.assertEqual(len(self.inputs),1)
 
     def test_citations_headings_and_recovery_by_route(self):
-        from slopekg.assessment.analysis_engine import Investigation, _locator
-        self.assertEqual(_locator('D1:10 图4-8'),'D1:10')
-        self.assertEqual(_locator('D1:1000'),'D1:1000')
+        from slopekg.assessment.analysis_engine import Investigation, _locators
+        self.assertEqual(_locators('D1:10 图4-8'),['D1:10'])
+        self.assertEqual(_locators('[D1:10-11]'),['D1:10', 'D1:11'])
+        self.assertEqual(_locators('C10 混凝土'),['C10 混凝土'])
+        self.assertEqual(references('C10 混凝土 [N1] [D1] [C3-C5] [C4] [D1:2-3] [A5～6]'),
+                         ['N1', 'D1', 'C3', 'C4', 'C5', 'D1:2', 'D1:3', 'A5', 'A6'])
+        self.assertEqual(references('[D1:2-D2:3] [A2-C3] [C99-1] [D1:1-99999999] [N1 §5.1]'), [])
+        self.assertEqual(references('[N2:2-N2:3] [C10] [D1:1000]'), ['N2:2','N2:3','C10','D1:1000'])
         rules=jobs.professional_rules.catalog()
         summary,parts=parse_report('## 摘要\n要点 [N1 §5.1]\n## [slide / phase] 关联\n正文。',rules)
-        self.assertIn('[N1:1] §5.1',summary)
-        self.assertEqual(parts[0]['title'],'关联')
+        self.assertEqual(summary, '')
+        self.assertEqual(parts[0], dict(method='other', title='摘要', body='要点 [N1 §5.1]', refs=[]))
+        self.assertEqual(parts[1]['method'],'other')
+        self.assertIn('关联',parts[1]['title'])
+        for ordinary in ('无需 monitor',rules[0]['title'],'[monitor 例外] 其他'):
+            self.assertEqual(parse_report('## '+ordinary+'\n无',rules)[1][0]['method'],'other')
         def transport(data):
             if len(data['messages'])==2:
                 return response('不完整内容',finish='length')
@@ -160,8 +169,7 @@ class AnalysisTest(unittest.TestCase):
 
     @patch('slopekg.assessment.analysis_math.archive_calcs', return_value=[])
     def test_no_delivery_never_published_as_complete(self, _no_automatic_calculations):
-        for raw in ('', '好的，已收到。', '**0 个有效发现**', '## [monitor] 监测\n[D1:1]\n---',
-                    '## 摘要\n无\n## [monitor] 位移\n', '## 结论先行\n已收到。'):
+        for raw in ('', '  ', '## [monitor] 监测\n\n', '## 结论先行\n## [monitor] 监测'):
             with self.subTest(raw=raw), patch.object(jobs.Investigation, '_investigate', return_value=raw):
                 item = self.wait(self.request('analyze', dict(slope_id=self.sid))['id'])
                 self.assertEqual(item['status'], 'failed')
@@ -178,9 +186,9 @@ class AnalysisTest(unittest.TestCase):
             if len(data['messages']) == 2:
                 return response('', [('calculate', dict(method='stability_gb', title='滑坡',
                     refs=['D1:1'], inputs=dict(fs=0.95)))])
-            return response('已收到')
+            return response('', finish='stop')
         with patch.object(jobs, 'DirectAPI', side_effect=lambda *a,**kw: DirectAPI(*a,**kw,transport=transport)):
-            item = self.wait(self.request('analyze', dict(slope_id=self.sid))['id'])
+            item = self.wait(self.request('analyze', dict(slope_id=self.sid, method='stability_gb'))['id'])
         self.assertEqual(item['status'], 'partial')
         self.assertIn('未交付', item['error'])
         self.assertEqual(item['receipts'][-1]['result']['value'], '不稳定')
@@ -191,16 +199,26 @@ class AnalysisTest(unittest.TestCase):
             with self.subTest(raw=raw):
                 require_body(*parse_report(raw, []))
         with self.assertRaises(ModelError):
-            require_body('', [{'body':'  '}, {'body':'已收到。'}])
+            require_body('', [{'body':'  '}, {'body':''}])
+
+    def test_wording_does_not_trigger_retry_partial_or_extra_issues(self):
+        for text in ('已收到。', '0 个有效发现', '## 摘要\n无', '待补充', '结论'):
+            with self.subTest(text=text):
+                api=DirectAPI(self.paths.root,self.profile,lambda _:response(text))
+                job=jobs.Investigation(self.paths,jobs.SourceBook(self.paths,self.sid),api)
+                report=job.run()
+                self.assertEqual(len(api.calls),1)
+                self.assertFalse(report['issues'])
+                self.assertEqual(report['summary'] or report['findings'][0]['body'],text.splitlines()[-1])
 
     def test_empty_route_does_not_hide_valid_routes(self):
         def investigate(task):
             if len(task.messages) == 2:
                 raise Incomplete('分路线')
-            return '已收到' if '此次只分析监测' in task.messages[-1]['content'] else '## 专业判断\n危岩后缘张开。'
+            return '## 标题' if '此次只分析监测' in task.messages[-1]['content'] else '## 专业判断\n危岩后缘张开。'
         with patch.object(jobs.Investigation, '_investigate', investigate):
             item = self.wait(self.request('analyze', dict(slope_id=self.sid))['id'])
         self.assertEqual(item['status'], 'partial')
         self.assertIn('监测 未完成', str(item['issues']))
         self.assertTrue(item['findings'])
-        self.assertNotIn('已收到', str(item['findings']))
+        self.assertNotIn('标题', str(item['findings']))

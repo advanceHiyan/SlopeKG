@@ -30,6 +30,26 @@ class SubjectDossierTests(unittest.TestCase):
         return attrs.save_adopted(self.paths,self.audit(sid,field_code=code,raw_value=value,
                                  source={'kind':'manual','basis':'复核现场填报'},**extra))['record']
 
+    def test_manual_conflict_uses_structured_condition_but_preserves_unclassified_text(self):
+        sid=self.empty()
+        def strength(value, raw, code='', key=''):
+            scenario={'status':'known','raw':raw,'code':code}
+            if key:
+                scenario['key']=key
+            scope={'scope_kind':'local','subject':{'part_raw':'同一层位'},'scenario':scenario}
+            return self.field(sid,'material.cohesion',value,unit='kPa',item_key='M',fact_scope=scope)
+        first=strength(18,'天然工况','natural')
+        with self.assertRaises(attrs.AttributeConflict):
+            strength(21,'天然工况下','natural')
+        strength(18,'天然残剪强度','natural','残剪')
+        strength(18,'天然快剪','natural','快剪')
+        strength(18,'24h 作用')
+        strength(18,'72h 作用')
+        evidence=attrs.adopted_evidence(self.paths,sid)
+        self.assertEqual({r['subject_id'] for r in evidence},{first['subject_id']})
+        self.assertCountEqual([r['fact_scope']['scenario']['raw'] for r in evidence],
+                              ['天然工况','天然残剪强度','天然快剪','24h 作用','72h 作用'])
+
     def test_renamed_and_moved_manual_object_cannot_capture_an_unrelated_label(self):
         sid=self.empty()
         first=self.field(sid,'body.length_m','20m',item_key='W1')
@@ -50,7 +70,7 @@ class SubjectDossierTests(unittest.TestCase):
         self.assertEqual(subjects[first['subject_id']],'W1 / W2')
         self.assertEqual(subjects[root['subject_id']],'W2')
 
-    def test_human_citation_and_field_record_never_promote_designed_slope_angle(self):
+    def test_manual_and_pdf_fields_use_declared_stage_and_verify_original_units(self):
         import fitz
         doc=self.make('design')
         note='原设计坡度40°，实际坡度35°'
@@ -64,15 +84,16 @@ class SubjectDossierTests(unittest.TestCase):
         excerpt.update(physical_page=1,quote=note)
         observation=dict(kind='field_observation',observer='甲',observed_at='2025-01-01',
                          original_description=note)
-        scope={'subject':{'part_raw':'整坡'},'stage':'current','role':'observed'}
+        scope={'subject':{'part_raw':'整坡'},'scope_kind':'whole','stage':'design','role':'observed'}
         def write(value,source,code='slope_gradient',unit='°'):
             return attrs.save_adopted(self.paths,self.audit(sid,field_code=code,raw_value=value,
                                       unit=unit,source=source,fact_scope=scope))
         for source in (excerpt,observation):
             with self.subTest(source=source),self.assertRaisesRegex(ValueError,'design_note'):
                 write(40,source)
-        with self.assertRaisesRegex(ValueError,'保留'):
-            write(27,dict(excerpt,quote='最大坡高约27米'),'slope_height_m','m')
+        scope['stage']='current'
+        with self.assertRaisesRegex(ValueError,'单位'):
+            write(27,dict(excerpt,quote='最大坡高约27米'),'slope_height_m','cm')
         write(35,excerpt)
         angle,=[r for r in attrs.adopted_evidence(self.paths,sid) if r['field_code']=='slope_gradient']
         self.assertEqual(angle['source']['verification'],'native_text_match')
@@ -145,16 +166,18 @@ class SubjectDossierTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'桩号原文'):
             identity.validate_attributes({**pair,'start_station_m':11999.1})
 
-    def test_protection_needs_own_site_evidence_and_no_future_installation(self):
+    def test_protection_uses_the_typed_answer_and_structural_owner(self):
         from slopekg.library import recognition_cells
         code = 'protection_engineering.has_protection'
         spec = next(s for s in definitions.contract(self.paths)['fields'] if s['code']==code)
         summary = '沿线各处基本未设置防护，仅在部分工点设挡墙'
-        for quotes in [[summary], [summary,'项目概述'], ['仅在部分边坡'], ['拟建挡墙']]:
-            with self.subTest(quotes=quotes), self.assertRaises(ValueError):
-                recognition_cells.check_evidence(spec,True,'',True,quotes)
-        recognition_cells.check_evidence(spec,True,'',True,[summary,'本坡已建挡墙'])
-        recognition_cells.check_evidence(spec,False,'',False,['本坡无防护工程'])
+        row=dict(field_code=code,value=False,scope_kind='whole',role='observed',stage='current')
+        for quotes in [[summary], [summary,'其他段有挡墙'], ['本段尚未防护']]:
+            result=recognition_cells.cell(row,spec,slope_id='s',quotes=quotes)
+            self.assertIs(result['normalized_value'],False)
+            self.assertEqual(result['fact_scope']['scope_kind'],'whole')
+        with self.assertRaises(ValueError):
+            recognition_cells.cell(dict(row,value='不确定'),spec,slope_id='s',quotes=[summary])
 
     def test_manual_site_summary_and_separate_event_keep_their_declared_scope(self):
         sid = self.empty()
@@ -217,7 +240,7 @@ class SubjectDossierTests(unittest.TestCase):
 
     def test_release_promotes_verified_evidence_then_withdraws_last_source(self):
         sid=self.start()
-        self.commit(self.show(self.make('other')))
+        self.commit(form_fixture.assign(self,self.show(self.make('other')),sid))
         original,=attrs.view(self.paths,sid)['adopted_records']
         supplement,=original['supporting_sources']
         def release(source):
@@ -264,12 +287,12 @@ class SubjectDossierTests(unittest.TestCase):
             return self.make(label,{SITE:[fact('body.height_m',4,'m',child='W1',item_key='W1')]})
         sid=self.commit(self.show(document('first')))['slopes'][0]['id']
         other=document('source_2')
-        preview=self.show(other)
+        preview=form_fixture.assign(self,self.show(other),sid)
         link,=preview['groups'][0]['subject_matches']
         candidate,=link['choices']
         same={link['id']:{'subject_id':candidate['id'],'reason':'原件调查编号已核实'}}
         self.commit(self.show(**self.scope,resolutions=same))
-        again=self.show(other)
+        again=form_fixture.assign(self,self.show(other),sid)
         row,=again['groups'][0]['rows']
         self.assertIn(row['state'],('same','attached'))
         self.assertFalse(again['groups'][0]['subject_matches'])

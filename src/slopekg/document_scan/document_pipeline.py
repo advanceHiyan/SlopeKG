@@ -219,7 +219,7 @@ class DocumentPipeline:
                         doc['archived_figures'].sort(key=lambda item: item['page'])
                         doc['coverage']['archived_figures'] = len(doc['archived_figures'])
                         # Retain all successfully emitted candidates even if a later stage failed.
-                        doc['facts']=consolidate(doc['claims'], self.attribute_contract)
+                        doc['facts']=consolidate(doc['claims'])
                         project(doc,self.attribute_contract)
                     if document._hash()!=document.sha256:raise ValueError('Source changed during run')
                 finally:document.close()
@@ -263,8 +263,7 @@ class DocumentPipeline:
         doc['blocks']=[b for page in reading for b in page['blocks']]
         # Original reconstruction stays in doc['blocks']; illustration text is
         # not input to grouping, extraction or reconciliation.
-        blocks=[b for b in doc['blocks'] if b['kind'] != 'figure' and
-                '图片仅归档' not in b.get('exclusion_proposed', '')]
+        blocks=[b for b in doc['blocks'] if b['kind'] != 'figure']
         if not blocks:
             incomplete = doc['repair_queue'] or any(p['status']=='partial' for p in reading)
             doc.update(status='partial' if incomplete else 'completed', workflow_complete=True, facts=[], relations=[])
@@ -302,7 +301,7 @@ class DocumentPipeline:
             except (ModelError,ContractError) as exc:
                 doc['errors'].append('dossier '+str(number)+': '+str(exc))
             finally:self.runtime.reserve_calls(0)
-            doc['facts']=consolidate(doc['claims'], self.attribute_contract);self._save(result)
+            doc['facts']=consolidate(doc['claims']);self._save(result)
         ctx=audit_index(doc['facts'],doc['groups'],doc['structure_links'])
         try:
             audit=self._ask(result,doc,'document_cross_audit',prompts.CROSS_AUDIT,ctx,[],lambda a:validate_audit(a,doc['facts']))
@@ -315,7 +314,7 @@ class DocumentPipeline:
                 doc['repair_queue'].append({'stage':'ownership','claim_ids':flag['claim_ids'],'reason':flag['reason']})
         except (ModelError,ContractError) as exc:
             doc['errors'].append('cross_group_audit: '+str(exc))
-        doc['facts']=consolidate(doc['claims'], self.attribute_contract);doc['relations']=[f for f in doc['facts'] if f['kind']=='relation']
+        doc['facts']=consolidate(doc['claims']);doc['relations']=[f for f in doc['facts'] if f['kind']=='relation']
         doc['workflow_complete']=len(doc['completed_batches'])==len(batches) and 'cross_group_audit' in doc
         doc['status']='partial' if (not doc['workflow_complete'] or doc['errors'] or doc['repair_queue'] or doc['unresolved']
             or any(p['status']=='partial' for p in doc['pages']) or proposed['issues']
@@ -339,4 +338,4 @@ class DocumentPipeline:
         doc['unresolved'].extend(review.get('invalid_additions',[]))
         doc['unresolved'].extend({'stage':'document_reconcile','reason':r} for r in review['issues'])
         doc['repair_queue'].extend({'stage':'reconstruction','request':r} for r in review['repair_requests'])
-        doc['facts']=consolidate(doc['claims'], self.attribute_contract);self._save(result)
+        doc['facts']=consolidate(doc['claims']);self._save(result)

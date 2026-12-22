@@ -243,14 +243,9 @@
       <button type="button" class="button secondary" data-new-task>新建识别任务</button>${details}</section>`;
     const failed=['failed','partial','cancelled','interrupted'].includes(current.processing_status);
     if(!failed&&!errors.length&&!current.can_resume)return '';
-    const facts=Number(current.summary?.facts)||0,raw=errors.map(String).join('\n');
-    let reason='识别未通过完整性检查，请查看详情后重试。';
-    if(/413|request.{0,20}too large|请求过大/i.test(raw))reason='模型服务拒绝了过大的请求。';
-    else if(/max_tokens|length limit|truncat|截断|输出.*上限/i.test(raw))reason='模型输出达到长度限制，结果不完整。';
-    else if(/次数上限|max.?calls/i.test(raw))reason='已达到本次模型请求次数上限。';
-    else if(/timeout|timed out|超时/i.test(raw))reason='等待模型服务响应超时。';
-    else if(current.usage?.incomplete_requests || /\btransport_error\b|HTTP 502/i.test(raw))reason='有模型请求未取得完整回执，当前结果无法交付。';
-    else if(/Connection|disconnected|network|连接|断开/i.test(raw))reason='与模型服务的连接中断。';
+    const facts=Number(current.summary?.facts)||0;
+    let reason='识别未完成，请查看技术详情。';
+    if(current.usage?.incomplete_requests)reason='有模型请求未取得完整回执，当前结果无法交付。';
     else if(current.processing_status==='cancelled')reason='任务已停止。';
     else if(current.processing_status==='interrupted')reason='任务执行已中断。';
     else if(!failed)reason='本次任务存在需要核对的问题。';

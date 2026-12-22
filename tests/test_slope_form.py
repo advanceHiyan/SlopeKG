@@ -21,6 +21,18 @@ def fact(code, value, unit='', **kwargs):
             'condition':'','time':'','item_key':'','status':'ok',**kwargs}
 
 
+def assign(case, preview, sid, index=0):
+    """Represent the reviewer's explicit assignment of an individual source site."""
+    gid = preview['groups'][index]['id']
+    choice = {**case.scope.get('targets',{}), gid:{'slope_id':sid,'reason':'核实原件和工点归属'}}
+    return case.show(**{**case.scope,'targets':choice})
+
+
+def position():
+    return [fact('route_code','G313'),fact('side','右侧',quote='right side'),
+            fact('start_station','K10+000'),fact('end_station','K10+120')]
+
+
 class FormTests(unittest.TestCase):
     setUp = fixtures.SlopeLibraryTests.setUp
 
@@ -87,7 +99,7 @@ class FormTests(unittest.TestCase):
 
     def test_unscoped_judgments_keep_topics_without_splitting_real_alternatives(self):
         def judgment(title, value):
-            return fact('stability.conclusion',value,item_key=title,role='judgement')
+            return fact('stability.conclusion',value,item_key=title,topic=title,role='judgement')
         page = self.make(sites={SITE:[
             judgment('structural features','weak interface'),
             judgment('whole slope','stable'),
@@ -103,7 +115,7 @@ class FormTests(unittest.TestCase):
         return self.commit(view)['slopes'][0]['id']
 
     def test_preview_does_not_adopt_and_repeated_submit_and_reopen_are_idempotent(self):
-        view=self.show(self.make())
+        view=self.show(self.make(sites={SITE:position()+[fact('slope_height_m','约28','m',quote='about 28 m')]}))
         self.assertFalse(lib.catalog(self.paths)['slopes'])
         self.assertEqual(view['groups'][0]['rows'][0]['value'],'约28 m')
         body=self.body(view)
@@ -126,6 +138,8 @@ class FormTests(unittest.TestCase):
         original,=attrs.adopted_evidence(self.paths,s)
         view=self.show(self.make('two',{SITE:[fact('slope_height_m','约2800','cm',quote='about 2800 cm'),
                                              fact('slope_length_m',120,'m',page=2)]}))
+        self.assertFalse(view['groups'][0]['slope_id'])
+        view=assign(self,view,s)
         group,=view['groups']
         self.assertEqual(group['slope_id'],s)
         self.assertEqual([r['state'] for r in group['rows']],['same','new'])
@@ -140,6 +154,7 @@ class FormTests(unittest.TestCase):
         self.assertEqual(old['supporting_sources'][0]['document'],'two.pdf')
         self.assertEqual(len(attrs.adopted_evidence(self.paths,s)),2)
         view=self.show(self.make('three',{SITE:[fact('slope_height_m','28','m',page=2)]}))
+        view=assign(self,view,s)
         group,=view['groups']
         changed,kept=group['rows']
         self.assertEqual((changed['state'],kept['state']),('conflict','kept'))
@@ -157,10 +172,17 @@ class FormTests(unittest.TestCase):
         self.assertEqual(new['changes'][0]['changes']['source']['before']['document'],'source.pdf')
         self.assertTrue(all(not r['issues'] for r in rows))
 
-    def test_multiple_documents_for_same_location_create_one_slope_with_exact_citations(self):
+    def test_explicit_join_combines_exact_citations_and_can_be_undone(self):
         d1=self.make('a')
         d2=self.make('b',{SITE:[fact('slope_height_m','约28.000','m',quote='28.000 m',page=2)]})
-        view=self.show(d1,d2)
+        separate=self.show(d1,d2)
+        a,b=separate['groups']
+        self.assertEqual([len(g['rows']) for g in (a,b)],[1,1])
+        scope=self.scope.copy()
+        self.assertIn('@source:'+a['id'], {o['id'] for o in b['targets']})
+        view=assign(self,separate,'@source:'+a['id'],1)
+        self.assertEqual(self.show(**scope),separate)
+        view=assign(self,separate,'@source:'+a['id'],1)
         self.assertEqual(len(view['groups']),1)
         self.assertEqual(len(view['groups'][0]['rows'][0]['source']),2)
         s=self.commit(view)['slopes'][0]['id']
@@ -169,46 +191,41 @@ class FormTests(unittest.TestCase):
         self.assertEqual(row['supporting_sources'][0]['physical_page'],2)
         self.assertNotEqual(row['supporting_sources'][0]['source_record_id'],row['source']['source_record_id'])
         self.assertEqual(len(attrs.adopted_evidence(self.paths,s)),1)
-        viewed=self.show(**self.scope,document_id='b')
+        viewed=self.show(**scope,document_id='b')
         self.assertEqual([d['name'] for d in viewed['documents']],['b.pdf'])
 
-    def test_one_pdf_duplicate_locations_need_separate_decisions_before_creating(self):
-        rows={SITE+' 甲':[fact('slope_height_m',12,'m')],SITE+' 乙':[fact('slope_length_m',22,'m')],
-              NEXT:[fact('slope_height_m',18,'m')]}
+    def test_one_pdf_two_sites_share_position_but_remain_independent(self):
+        rows={SITE+' 甲':position()+[fact('slope_height_m',12,'m')],SITE+' 乙':position()+[fact('slope_length_m',22,'m')]}
         preview=self.show(self.make('sites',rows))
-        sites=[g for g in preview['groups'] if g['problem']]
-        self.assertEqual(len(sites),2)
-        self.assertTrue(all(len(g['rows'])==1 and g['targets']==[{'id':'@new','name':'新建档案'}] for g in sites))
-        self.assertEqual(len(self.body(preview)['groups']),1)
+        a,b=preview['groups']
+        for g in (a,b):
+            self.assertFalse(g['problem'])
+            self.assertEqual([o['id'] for o in g['targets']],['@new'])
+        scope=self.scope.copy()
         with self.assertRaises(attrs.AttributeConflict):
-            self.commit(preview,[{'id':g['id'],'accept':[g['rows'][0]['id']]} for g in sites])
-        self.assertFalse(lib.catalog(self.paths)['slopes'])
-        choice={g['id']:{'slope_id':'@new','reason':g['name']+'，原文明确为独立工点'} for g in sites}
-        updated=self.show(**self.scope,targets=choice)
-        self.assertEqual(len(updated['groups']),3)
-        self.assertEqual(len(self.commit(updated)['slopes']),3)
+            assign(self,preview,'@source:'+a['id'],1)
+        self.assertEqual(len(self.commit(self.show(**scope))['slopes']),2)
 
-    def test_same_pdf_matching_one_archive_does_not_hide_other_sites(self):
+    def test_same_pdf_cannot_assign_two_distinct_sites_to_one_dossier(self):
         slope=self.start()
         rows={SITE+' 甲':[fact('slope_length_m',12,'m')],SITE+' 乙':[fact('slope_length_m',22,'m')],
               NEXT:[fact('slope_height_m',18,'m')]}
         view=self.show(self.make('sites',rows))
-        sites=[g for g in view['groups'] if g['problem']]
-        self.assertEqual(len(sites),2)
-        self.assertEqual(len(self.body(view)['groups']),1)
-        choices={g['id']:{'slope_id':slope,'reason':'同一档案'} for g in sites}
+        self.assertTrue(all(not g['slope_id'] for g in view['groups']))
+        choices={g['id']:{'slope_id':slope,'reason':'同一档案'} for g in view['groups'][:2]}
         both=self.show(**self.scope,targets=choices)
         self.assertEqual(sum(bool(g['problem']) for g in both['groups']),2)
-        choices[sites[1]['id']]={'slope_id':'@new','reason':'第二工点位于相邻位置'}
+        self.assertEqual(len(self.body(both)['groups']),1)
+        choices[view['groups'][1]['id']]={'slope_id':'@new','reason':'第二工点位于相邻位置'}
         updated=self.show(**{**self.scope,'targets':choices})
-        self.assertTrue(all(not g['problem'] for g in updated['groups']))
+        self.assertFalse(any(g['problem'] for g in updated['groups']))
         self.assertEqual(len({r['id'] for r in self.commit(updated)['slopes']}),3)
 
     def test_old_value_among_new_choices_only_adds_support(self):
         slope=self.start()
         rows=[fact('slope_height_m','约28','m',quote='about 28 m'),
               fact('slope_height_m','约29','m',quote='about 29 m')]
-        view=self.show(self.make('choices',{SITE:rows}))
+        view=assign(self,self.show(self.make('choices',{SITE:rows})),slope)
         group,=view['groups']
         row,=group['rows']
         self.assertEqual(row['state'],'conflict')
@@ -220,7 +237,7 @@ class FormTests(unittest.TestCase):
 
     def test_same_condition_and_decimal_spelling_keep_both_quotes_but_conflicting_values_compete(self):
         rows = [fact('stability.factor',v,'1',role='computed',item_key='A',condition=c,
-                     scenario='other',symbol='Fs',quote=str(v))
+                     scenario='other',condition_key='现状工况',symbol='Fs',quote=str(v))
                 for v,c in [(1.3,'现在工况'),('1.30','现状工况')]]
         row, = self.show(self.make('spelling',{SITE:rows}))['groups'][0]['rows']
         self.assertEqual(row['state'],'new')
@@ -232,8 +249,9 @@ class FormTests(unittest.TestCase):
 
     def test_dimensions_do_not_merge_equal_values_or_hide_conflicting_readings(self):
         rows=[fact('facility_dimensions',val,'m',child='F1',kind='facility',item_key='F1',
-                   field=label,scope='F1',quote=str(val)+' m')
-              for label,val in [('全长',10),('顶宽',1),('高',1),('底宽',2),('埋深',0.5)]]
+                   field=label,parameter_kind=dimension,scope='F1',quote=str(val)+' m')
+              for label,dimension,val in [('全长','长度',10),('顶宽','顶宽',1),('高','高度',1),
+                                           ('底宽','底宽',2),('埋深','埋深',0.5)]]
         view=self.show(self.make('sizes',{SITE:rows}))
         self.assertEqual([r['state'] for r in view['groups'][0]['rows']],['new']*5)
         saved=self.commit(view)['slopes'][0]
@@ -241,8 +259,8 @@ class FormTests(unittest.TestCase):
         self.assertCountEqual([r['fact_scope']['parameter_kind'] for r in current],
                               ['长度','顶宽','高度','底宽','埋深'])
         self.assertEqual(len({r['subject_id'] for r in current}),1)
-        for label in ('高度','长度','底部宽度'):
-            other=dict(rows[0],field=label,value=4,quote='4 m')
+        for label,dimension in (('高度','高度'),('长度','长度'),('底部宽度','底宽')):
+            other=dict(rows[0],field=label,parameter_kind=dimension,value=4,quote='4 m')
             result=self.show(self.make('dup'+str(len(label))+str(uuid.uuid4())[:4],{NEXT:rows+[other]}))
             conflict,=[r for r in result['groups'][0]['rows'] if r['state']=='conflict']
             self.assertEqual(len(conflict['choices']),2)
@@ -277,10 +295,58 @@ class FormTests(unittest.TestCase):
         result=self.show(self.make('layers2',{NEXT:rows}))
         self.assertCountEqual([r['state'] for r in result['groups'][0]['rows']],['new','conflict'])
 
+    def test_local_owner_retains_each_declared_part_even_if_values_are_equal(self):
+        for index,(code,unit,kind,axis,places,values) in enumerate([
+                ('facility_dimensions','m','facility','底宽',('进口','出口'),('0.50','0.8')),
+                ('facility_dimensions','m','facility','底宽',('进口','出口'),('0.50','0.5')),
+                ('material.cohesion','kPa','material','黏聚力',('上层','下层'),(30,20))]):
+            with self.subTest(field=code,values=values):
+                parts=[fact(code,v,unit,child='M',kind=kind,item_key='M',scope=part,parameter_kind=axis,
+                            condition='天然工况',scenario='natural',quote=f'area {i} value {v} {unit}')
+                       for i,(part,v) in enumerate(zip(places,values))]
+                view=self.show(self.make(f'parts{index}',{f'Location {index}':parts}))
+                group,=view['groups']
+                self.assertEqual([r['state'] for r in group['rows']],['new','new'])
+                self.assertCountEqual([r['part'] for r in group['rows']],['M · '+p for p in places])
+                saved=self.commit(view)['slopes'][0]
+                self.assertEqual(saved['added'],2)
+                records=attrs.view(self.paths,saved['id'])['adopted_records']
+                self.assertEqual(len({r['subject_id'] for r in records}),1)
+                self.assertEqual(len({r['position_key'] for r in records}),2)
+                self.assertEqual({r['fact_scope']['subject']['part_raw']:r['raw_value'] for r in records},
+                                 dict(zip(places,values)))
+                self.assertEqual([r['state'] for r in self.show(**self.scope)['groups'][0]['rows']],
+                                 ['attached','attached'])
+                changed=dict(parts[0],value=11,quote=f'changed 11 {unit}')
+                again=self.show(self.make(f'changed{index}',{f'New {index}':parts+[changed]}))
+                self.assertCountEqual([r['state'] for r in again['groups'][0]['rows']],['conflict','new'])
+
+    def test_load_code_unifies_wording_and_explicit_qualifications_split_conditions(self):
+        def item(value, text, code='natural', **kw):
+            return fact('stability.factor',value,'1',role='computed',item_key='A',condition=text,
+                        child='section A',kind='section',method='Bishop',symbol='Fs',
+                        scenario=code,quote=f'Fs {value}',**kw)
+        rows=[item('1.02','天然工况'),item('1.20','天然工况下'),
+              item('1.1','暴雨持续24h','storm',condition_key='24h'),
+              item('1.1','暴雨持续72h','storm',condition_key='72h')]
+        view=self.show(self.make('qualified',{SITE:rows}))
+        group,=view['groups']
+        conflict,=[r for r in group['rows'] if r['state']=='conflict']
+        self.assertCountEqual([c['value'] for c in conflict['choices']],['1.02','1.20'])
+        self.assertCountEqual([r['scenario'] for r in group['rows'] if r['state']=='new'],
+                              ['暴雨持续24h','暴雨持续72h'])
+        saved=self.commit(view)['slopes'][0]
+        self.assertEqual(saved['added'],2)
+        self.assertCountEqual([r['fact_scope']['scenario']['key'] for r in attrs.adopted_evidence(self.paths,saved['id'])],
+                              ['24h','72h'])
+        self.assertCountEqual([r['state'] for r in self.show(**self.scope)['groups'][0]['rows']],
+                              ['attached','attached','conflict'])
+
     def test_symbol_and_duration_change_meaning_even_in_the_same_scenario(self):
         rows=[fact('stability.factor',val,'1',role='computed',item_key='one',
-                   condition=condition, scenario='storm',symbol=symbol)
-              for val,condition,symbol in [('1.09','storm','Fs'),('1.19','storm','K'),('1.07','storm 24h','Fs')]]
+                   condition=condition, scenario='storm',condition_key=duration,symbol=symbol)
+              for val,condition,duration,symbol in [('1.09','storm','','Fs'),('1.19','storm','','K'),
+                                                    ('1.07','storm 24h','24h','Fs')]]
         view=self.show(self.make('storm',{SITE:rows}))
         self.assertEqual([r['state'] for r in view['groups'][0]['rows']],['new']*3)
         result=self.commit(view)
@@ -387,7 +453,7 @@ class FormTests(unittest.TestCase):
         self.assertEqual({owners[r['subject_id']] for r in factors},{'north','south'})
         self.assertTrue(all(not r['fact_scope']['subject']['part_raw'] for r in factors))
         self.assertEqual(len({r['position_key'] for r in factors}),2)
-        view = self.show(dossier('second',15))
+        view = assign(self,self.show(dossier('second',15)),sid)
         rows = view['groups'][0]['rows']
         self.assertEqual(sum(r['state']=='same' for r in rows),1)
         self.assertEqual(sum(r['state']=='new' for r in rows),6)
@@ -502,7 +568,8 @@ class FormTests(unittest.TestCase):
         damage, = [r for r in entries if r['field_code']=='facility_damages.items.severity']
         self.assertIn(damage['subject_id'],walls)
         self.assertEqual(len(attrs.view(self.paths,sid)['subjects']),2)
-        self.assertTrue(all(r['state']=='attached' for r in self.show(doc)['groups'][0]['rows']))
+        repeated = assign(self,self.show(doc),sid)
+        self.assertTrue(all(r['state']=='attached' for r in repeated['groups'][0]['rows']))
 
     def test_same_facility_across_documents_needs_a_verified_link_scoped_to_one_slope(self):
         def wall():
@@ -512,7 +579,7 @@ class FormTests(unittest.TestCase):
         owners = {attrs.view(self.paths,s['id'])['subjects'][0]['id'] for s in result['slopes']}
         self.assertEqual(len(owners),2)
         doc = self.make('other',{SITE:[wall()]})
-        group, = self.show(doc)['groups']
+        group, = assign(self,self.show(doc),result['slopes'][0]['id'])['groups']
         self.assertEqual({r['state'] for r in group['rows']},{'kept','new'})
         link, = group['subject_matches']
         here, = link['choices']
@@ -570,26 +637,26 @@ class FormTests(unittest.TestCase):
         other=self.show(self.make('historical',{SITE:values}))
         self.assertEqual(self.commit(other)['slopes'][0]['added'],2)
 
-    def test_matching_uses_side_and_interval_not_name_and_explicit_selection_is_versioned(self):
-        s=self.start()
-        second=self.show(self.make('near',{SITE.replace('120','130'):[fact('slope_length_m',130,'m')]}))
-        g,=second['groups']
-        self.assertTrue(g['problem'])
-        self.assertEqual({o['id'] for o in g['targets']},{s,'@new'})
-        with self.assertRaises(ValueError):
-            self.commit(second,[{'id':g['id'],'accept':[g['rows'][0]['id']]}])
-        confirmed=self.show(**self.scope,targets={g['id']:{'slope_id':s,'reason':'实际核对范围一致'}})
-        self.assertEqual(self.commit(confirmed)['slopes'][0]['id'],s)
-        opposite=self.show(self.make('opposite',{SITE.replace('右侧','左侧'):[fact('slope_length_m',120,'m')]}))
-        self.assertFalse(opposite['groups'][0]['slope_id'])
-        self.assertNotEqual(self.commit(opposite)['slopes'][0]['id'],s)
+    def test_position_and_name_never_select_a_dossier_or_promote_a_similarity_score(self):
+        first=self.show(self.make(sites={SITE:position()+[fact('slope_height_m',20,'m')]}))
+        sid=self.commit(first)['slopes'][0]['id']
+        other=self.show(self.make('again',{SITE:position()+[fact('slope_length_m',120,'m')]}))
+        group,=other['groups']
+        self.assertFalse(group['slope_id'] or group['match'] or group['problem'])
+        self.assertEqual({o['id'] for o in group['targets']},{sid,'@new'})
+        self.assertFalse(any('matching' in o or 'rank' in o for o in group['targets']))
+        self.assertNotEqual(self.commit(assign(self,other,'@new'))['slopes'][0]['id'],sid)
 
     def test_origin_is_hint_and_cannot_assign_an_entire_report(self):
         slope=self.start()
         site=self.make('sites',{SITE:[fact('slope_length_m',120,'m')],
                                NEXT:[fact('slope_height_m',30,'m')]})
         preview=self.show(site,slope_id=slope)
-        here,other=sorted(preview['groups'], key=lambda g:g['name'])
+        self.assertTrue(all(not g['slope_id'] for g in preview['groups']))
+        for g in preview['groups']:
+            self.assertTrue(next(t for t in g['targets'] if t['id']==slope)['origin'])
+        preview=assign(self,preview,slope,0)
+        here,other=preview['groups']
         self.assertEqual(here['slope_id'],slope)
         self.assertFalse(other['slope_id'])
         self.assertFalse(other['problem'])
@@ -621,7 +688,7 @@ class FormTests(unittest.TestCase):
             result=list(pool.map(concurrent,range(2)))
         self.assertEqual(result.count('stale'),1)
         s=next(s for s in result if s!='stale')
-        second=self.show(self.make('second',{SITE:[fact('slope_length_m',120,'m')]}))
+        second=assign(self,self.show(self.make('second',{SITE:[fact('slope_length_m',120,'m')]})),s)
         current=attrs.view(self.paths,s)
         old=current['adopted_records'][0]
         attrs.save_adopted(self.paths,{'confirmed':True,'actor':'编辑员','reason':'复查','version':current['version'],

@@ -22,14 +22,15 @@ cases['debris']={'choices':['A']*15}
 print(json.dumps(dict(rules=rules,fields=fields,cases=cases,results={k:trial(k,v) for k,v in cases.items()}),ensure_ascii=False))
 `], {cwd:root, encoding:'utf8', maxBuffer:2e6, windowsHide:true}));
 
-async function open(t, hash, handler) {
+async function open(t, route, handler, {failCatalog=false}={}) {
   const errors=[], calls=[];
   const vc = new VirtualConsole().on('jsdomError', e => errors.push(e.message));
-  const {window:w}=new JSDOM(read('rules.html'), {runScripts:'outside-only',virtualConsole:vc,
-    url:'http://local.test/web/rules.html#'+hash});
+  const url=new URL(route.includes('.html') ? route : 'rules.html#'+route,'http://local.test/web/');
+  const {window:w}=new JSDOM(read(url.pathname.split('/').pop()), {runScripts:'outside-only',virtualConsole:vc,url:url.href});
   t.after(()=>{ w.close(); assert.deepEqual(errors,[]); });
   w.fetch=async (path,opts)=>{
     let data;
+    if (path==='/api/professional/rules' && failCatalog) {failCatalog=false;throw Error('目录暂不可用');}
     if (path==='/api/professional/rules') data={rules:fixture.rules,changes:[{date:'今日',author:'专家',summary:'补充依据'}]};
     else if (path==='/api/attribute-dictionary') data={compiled_contract:{fields:fixture.fields}};
     else if (path==='/api/professional/trial') {
@@ -43,7 +44,7 @@ async function open(t, hash, handler) {
     } else throw Error(path);
     return {ok:true,json:async()=>data};
   };
-  for (const file of ['api.js','professional-rules.js','analysis.js']) w.eval(read(file));
+  for (const script of w.document.scripts) w.eval(read(new URL(script.src).pathname.split('/').pop()));
   await pause(0);
   const $=selector=>w.document.querySelector(selector);
   const all=selector=>[...w.document.querySelectorAll(selector)];
@@ -55,11 +56,17 @@ async function open(t, hash, handler) {
 test('规则按导图可找，锚点、字段和变更记录可读',async t=>{
   const {$,all,choose,fill,w}=await open(t,'annex10');
   assert.equal(fixture.rules.length,24);
-  assert.equal($('#analysis').hidden,true);
+  assert.equal($('#analysis'),null);
+  assert.equal($('#pr-import-info').hidden,true);
+  $('#pr-import').click();
+  assert.equal($('#pr-import-info').hidden,false);
+  assert.match($('#pr-import-info').textContent,/规则资料导入功能正在建设中/);
+  $('#pr-import').click();
+  assert.equal($('#pr-import-info').hidden,true);
   for (const id of ['stable','numerical','gb14','gb_hazard','synthesis']) {
     choose(id);
     const rule=fixture.rules.find(r=>r.method===id);
-    assert.doesNotMatch($('#pr-content').textContent,/导图/);
+    assert.ok($('#pr-content').textContent.includes(rule.source));
     assert.ok($('.pr-route').textContent.includes(rule.route));
     assert.deepEqual(all('.pr-route a').map(a=>a.hash.slice(1)),rule.related);
   }
@@ -89,8 +96,7 @@ test('规则按导图可找，锚点、字段和变更记录可读',async t=>{
     choose(r.method);
     assert.equal($('#pr-content h2').textContent,displayNames[r.method]||r.title);
     assert.equal($('#pr-list [aria-current] span').textContent,$('#pr-content h2').textContent);
-    if(r.method==='stability_3334') assert.match($('.pr-source').textContent,/公路滑坡防治设计规范.*3334.*5\.1\.5/);
-    if(r.method==='stability_gb') assert.match($('.pr-source').textContent,/地质灾害危险性评估规范.*40112.*表4/);
+    assert.ok($('.pr-source').textContent.includes(r.source));
     assert.doesNotMatch($('#pr-content').textContent,/\w+_\w+_\w+|method_version|Python|AI 核查条件|专业研判/);
     assert.ok(r.criteria.every(item=>!('checks' in item)));
   }
@@ -223,14 +229,14 @@ function report(extra={}) {
 const payload=items=>({items,model:'demo-model'});
 async function readReport(t, extra) {
   const saved=report(extra);
-  return open(t,'analysis?slope_id=A&id=one',path=>{
+  return open(t,'analysis.html?slope_id=A&id=one',path=>{
     if (path==='slopes') return {slopes};
     if (path==='analyses?slope_id=A') return payload([saved]);
     if (path==='analysis?id=one') return saved;
     throw Error(path);
   });
 }
-test('首条结论置顶，保留勘误、部分得分和末尾反证，按报告切换展开状态',async t=>{
+test('按原报告顺序展示全部正文，不按措辞折叠、重写或调整顺序',async t=>{
   const {$,all,calls}=await readReport(t,{summary:'',notes:[{text:'原报告几何时期不明。'}],findings:[
     {method:'other',title:'结论先行',body:'- **模式二矛盾**：原算有异议 [D1:9-10]。\n- **现状判断**：仍有落石。需复查。'},
     {method:'annex9',title:'附表九',body:'资料不足，已确定分项小计4.4分，不能给总分。'},
@@ -239,22 +245,12 @@ test('首条结论置顶，保留勘误、部分得分和末尾反证，按报�
     {method:'slide',title:'滑坡',body:'**不适用。** 未见滑坡。'},
     {method:'other',title:'不适用/不能成立的方法',body:'**stability_3334**：无输入。\n\n---\n\n**反证**\n尚无爆后重算。'}
   ]});
-  assert.match($('.ra-summary').textContent,/核心结论与主要矛盾.*现状判断：仍有落石.*模式二矛盾/s);
-  assert.equal($('.ra-point').open,true);
-  assert.equal(all('.ra-summary a').length,2);
+  assert.equal($('.ra-summary'),null);
+  assert.equal(all('#ra-block-0 a').length,2);
   assert.equal($('.ra-body').firstElementChild.className,'ra-correction');
-  assert.equal($('#ra-block-0'),null);
-  assert.equal(all('#ra-limited article').length,3);
-  assert.match($('#ra-limited').textContent,/滑坡正常工况稳定状态/);
-  assert.doesNotMatch($('#ra-limited').textContent,/4\.4|堵塞|爆后重算|stability_3334/);
-  assert.match($('.ra-body').textContent,/爆后重算/);
-  assert.equal($('#ra-limited').open,false);
-  $('[data-expand]').click();
-  assert.ok($('#ra-limited').open);
-  assert.equal($('[data-expand]').textContent,'只看有结论项');
-  $('[data-expand]').click();
-  assert.equal($('#ra-limited').open,false);
-  assert.equal($('.ra-point').open,true);
+  assert.equal(all('.ra-body article').length,6);
+  assert.match($('.ra-body').textContent,/模式二矛盾.*现状判断.*4\.4.*堵塞.*数值模型.*不适用.*stability_3334.*爆后重算/s);
+  assert.equal($('#ra-limited'),null);
   assert.equal($('#ra-setup').hidden,true);
   $('#ra-new').click();
   assert.equal($('#ra-setup').hidden,false);
@@ -268,20 +264,37 @@ test('首屏显示调查时间与事实，并列计算显示对象、条件和�
       ...['强','中等'].map((development,i)=>({id:'C'+(i+3),method:'gb_hazard',title:'条件比较',
         inputs:{development,harm:'中等'},result:{value:'中等'}}))
     ]});
-  assert.match($('.ra-period').textContent,/2019年11月现场调查/);
-  assert.equal($('.ra-point').open,true);
-  assert.match($('.ra-point p').textContent,/前缘隆起/);
+  assert.match($('.ra-summary').textContent,/2019年11月现场调查.*前缘隆起/);
   assert.equal(new Set(all('.ra-summary .ra-calc').map(b=>b.textContent)).size,4);
   assert.match($('[data-cite="C1"]').textContent,/附表九.*坡脚.*坡度25～45°/);
   assert.match($('[data-cite="C3"]').textContent,/表17.*强发育.*危害中等/);
   for (const el of all('.ra-picker select')) assert.equal(el.nextElementSibling.textContent,el.selectedOptions[0].textContent);
 });
-test('勘察与成文时点来自正文，不能以报告保存日或监测日替代',async t=>{
+test('勘察与成文时点按原文呈现，不自动推断资料时点',async t=>{
   for (const date of ['2019年外业、2020-07报告','2019外业、2020成文','按2021年8月勘察时点']) {
     const {$}=await readReport(t,{summary:'',findings:[{method:'other',title:'结论先行',body:'监测日2015-02-08。报告时点（'+date+'）。'}]});
-    assert.ok($('.ra-period').textContent.includes(date.replace(/^按/,'')));
-    assert.doesNotMatch($('.ra-period').textContent,/2015|2026/);
+    assert.ok($('#ra-block-0').textContent.includes(date));
+    assert.equal($('.ra-period'),null);
   }
+});
+test('已采用属性的识别备注和补充页在依据中按引用保留',async t=>{
+  const {$,all}=await readReport(t,{references:{A1:{label:'坡高',document:'D1',value:12,
+    recognition:[{key:'F1',uncertainty:'限前段，<未测>不等于零'}],references:[{physical_page:1,quote:'前段12m'}],
+    supporting_sources:[{document:'D1',references:[{physical_page:2,quote:'剖面复核'}]}]}}});
+  $('[data-area="sources"]').click();
+  const item=$('[data-ref="A1"]');
+  assert.match(item.textContent,/识别备注.*限前段，<未测>不等于零.*前段12m.*剖面复核/s);
+  assert.deepEqual(all('[data-ref="A1"] [data-physical]').map(a=>a.dataset.physical),['1','2']);
+});
+test('混凝土标号与普通编号保留原文，只有明确引用生成链接',async t=>{
+  const {$,all}=await readReport(t,{summary:'高50cm，C10混凝土。D1:9 [C10][C10-C11][D1:9-10] [C11-C10]',
+    findings:[{method:'other',title:'范围引用',body:'见 [C10-C11]',refs:['C10','C11','A1']}],
+    receipts:['C10','C11'].map(id=>({id,method:'monitor',title:'测点',inputs:{},result:{}}))});
+  assert.match($('.ra-summary').textContent,/C10混凝土。D1:9/);
+  assert.equal(all('.ra-summary [data-cite="C10"]').length,2);
+  assert.equal(all('.ra-summary [data-cite="C11"]').length,1);
+  assert.deepEqual(all('#ra-block-0 [data-cite]').map(el=>el.dataset.cite),['C10','C11','A1']);
+  assert.equal(all('.ra-summary a').length,2);
 });
 test('引用跟随当前报告，计算弹窗和列表均有中文名称、读数表和可追溯精度',async t=>{
   const {$,all}=await readReport(t,{summary:'[D1:9][N1:3][A1][C1]，D1:10的C18kPa。',
@@ -290,7 +303,7 @@ test('引用跟随当前报告，计算弹窗和列表均有中文名称、读�
       result:{value:0.33333333333,unit:'mm/d',message:'平均 0.33333333333 mm/d',
         intermediates:{分段:[{start:'2025-01-01T00:00:00',end:'2025-01-04T08:00:00',start_value:2,
           end_value:3,rate_unit:'mm/d',intervals:1,rate:0.33333333333}]}}}]});
-  assert.match($('.ra-summary').textContent,/原报告 P.9.*条文·规范.*档案·岩体·系数.*计算·裂缝监测 · 2 次.*原报告 P.10.*C18kPa/);
+  assert.match($('.ra-summary').textContent,/原报告 P.9.*条文·规范.*档案·岩体·系数.*计算·裂缝监测一号点 · 2 次.*D1:10.*C18kPa/);
   assert.match($('.ra-summary a').title,/调查.pdf.*第 9 页/);
   assert.match($('[data-cite="C1"]').title,/裂缝监测一号点.*调查.pdf/);
   const dialog=$('#ra-evidence');
@@ -310,7 +323,7 @@ test('引用跟随当前报告，计算弹窗和列表均有中文名称、读�
 });
 test('链接定位报告，原页、计算、摘录、备注、单项重算及保留旧报告',async t=>{
   const tasks=[report()];
-  const {w,$,all,calls}=await open(t,'analysis?slope_id=A&id=one',(path,body)=>{
+  const {w,$,all,calls}=await open(t,'analysis.html?slope_id=A&id=one',(path,body)=>{
     if (path==='slopes') return {slopes};
     if (path==='analyses?slope_id=A') return payload(tasks.slice());
     if (path==='analysis?id=one') return tasks[0];
@@ -322,7 +335,7 @@ test('链接定位报告，原页、计算、摘录、备注、单项重算及�
     if (path==='remove') return {removed:true};
     throw Error(path);
   });
-  assert.equal($('#assessmentRules').hidden,true);
+  assert.equal($('#assessmentRules'),null);
   assert.equal($('#ra-model').textContent,'demo-model');
   assert.match($('.ra-fee').textContent,/关联原件.*按量计费/);
   assert.equal($('.ra-summary strong').textContent,'失稳模式应分开判断');
@@ -391,9 +404,9 @@ test('链接定位报告，原页、计算、摘录、备注、单项重算及�
   assert.equal($('#ra-report').textContent,'');
   assert.ok(!w.location.search.includes('id=one'));
 });
-test('整坡提交只发一次，轮询到结果，切换报告返回规则与分析',async t=>{
+test('整坡提交只发一次，轮询到结果，回看规则再选用方法时保留边坡和报告',async t=>{
   let refresh;
-  const {w,$,calls}=await open(t,'analysis',path=>{
+  const {w,$,calls}=await open(t,'analysis.html',path=>{
     if (path==='slopes') return {slopes};
     if (path==='analyses?slope_id=A') return payload([]);
     if (path==='analyze') return report({status:'queued',progress:'等待模型',findings:[],summary:''});
@@ -410,21 +423,45 @@ test('整坡提交只发一次，轮询到结果，切换报告返回规则与�
   await refresh();
   assert.equal($('#ra-start').disabled,false);
   assert.equal($('.ra-summary strong').textContent,'失稳模式应分开判断');
-  let change=new Promise(done=>w.addEventListener('hashchange',done,{once:true}));
-  $('#rulesTab').click();await change;
-  assert.equal($('#assessmentRules').hidden,false);
-  assert.ok($('#pr-content h2'));
-  change=new Promise(done=>w.addEventListener('hashchange',done,{once:true}));
-  const chosen=$('[data-choose-method]').dataset.chooseMethod;
-  $('[data-choose-method]').click();await change;
-  assert.equal($('#ra-method').value,chosen);
-  assert.equal(calls.filter(c=>c.path.endsWith('/analyze')).length,1);
-  assert.equal($('#analysis').hidden,false);
-  assert.equal($('#ra-history').value,'one');
+  const link=$('#ra-block-0 a[href*="rules.html"]');
+  assert.equal(link.hash,'#stability');
+  const rules=await open(t,link.href);
+  assert.equal(rules.$('.context-back').href,w.location.href);
+  const chosen=rules.$('[data-choose-method]');
+  assert.equal(chosen.dataset.chooseMethod,'stability');
+  const next=await open(t,chosen.href,path=>{
+    if (path==='slopes') return {slopes};
+    if (path==='analyses?slope_id=A') return payload([report(),report({id:'recent'})]);
+    if (path==='analysis?id=one') return report();
+    throw Error(path);
+  });
+  assert.equal(next.$('#ra-method').value,'stability');
+  assert.equal(next.$('#ra-setup').hidden,false);
+  assert.equal(next.$('#ra-history').value,'one');
+  assert.equal(next.calls.filter(c=>c.body).length,0);
+});
+test('目录暂不可用仍能读报告，恢复后不把失效的方法改为整坡提交',async t=>{
+  const {$,calls,w}=await open(t,'analysis.html?slope_id=A&id=one&method=removed',path=>{
+    if(path==='slopes')return {slopes};
+    if(path==='analyses?slope_id=A')return payload([report()]);
+    if(path==='analysis?id=one')return report();
+    throw Error(path);
+  },{failCatalog:true});
+  assert.ok($('.ra-summary'));
+  assert.equal($('#ra-catalog-error').hidden,false);
+  assert.ok($('#ra-start').disabled);
+  $('#ra-catalog-error button').click();await pause(0);
+  assert.equal($('#ra-catalog-error').hidden,true);
+  assert.match($('#ra-method').selectedOptions[0].textContent,/重新选择/);
+  assert.ok($('#ra-start').disabled);
+  $('#ra-method').value='movement';
+  $('#ra-method').dispatchEvent(new w.Event('change'));
+  assert.equal($('#ra-start').disabled,false);
+  assert.equal(calls.filter(c=>c.body).length,0);
 });
 test('跨坡慢请求不覆盖新选择，单项可取消，不把错误报告显示为本坡',async t=>{
   let finish;
-  const {w,$,calls}=await open(t,'analysis',path=>{
+  const {w,$,calls}=await open(t,'analysis.html',path=>{
     if (path==='slopes') return {slopes};
     if (path==='analyses?slope_id=A') return new Promise(resolve=>finish=resolve);
     if (path==='analyses?slope_id=B') return payload([report()]);

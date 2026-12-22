@@ -1,6 +1,8 @@
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>整读 Document - SlopeKG</title><link rel="stylesheet" href="./pages.css?v=20261102-nav3"><link rel="stylesheet" href="./recognition.css?v=20261028">
-<style>pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:600px;overflow:auto}#records article{border-bottom:1px solid #d9e1e8;padding:16px 0}#records .source{white-space:pre-wrap}select,input{max-width:100%}</style><link rel="stylesheet" href="./navigation.css?v=20261109-ui1"></head>
+<title>整读 Document - SlopeKG</title><link id="site-theme" rel="stylesheet" href="./theme.css">
+  <script src="./theme.js"></script>
+  <link rel="stylesheet" href="./pages.css?v=theme1"><link rel="stylesheet" href="./recognition.css?v=theme1">
+<style>pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:600px;overflow:auto}#records article{border-bottom:1px solid var(--line);padding:16px 0}#records .source{white-space:pre-wrap}select,input{max-width:100%}</style><link rel="stylesheet" href="./navigation.css?v=theme1"></head>
 <body class="portal-body"><header class="site-header"><div class="site-header-inner"><a class="site-brand" href="./index.html">SlopeKG<small>资料、对象与可追溯知识</small></a><nav class="site-nav"><a class="nav-debug" href="./recognition-debug.html?route=document">识别调试</a><a href="./pdf-ingestion.html">识别任务</a></nav></div></header>
 <main class="page-main"><nav class="method-nav" aria-label="识别方法"></nav><div class="page-heading"><div><h1>整读 Document</h1><p data-help="整读说明">适用于文字和表格为主的 PDF。提取结果保留原页位置，方便核对。</p></div><button id="refresh" class="button secondary">刷新</button></div><details open class="local-records" data-record-kinds="task" data-record-route="document"><summary>识别任务</summary><div data-record-list role="region" aria-label="识别任务">正在读取…</div></details>
 <p class="notice info">整读仍在验证阶段，建议先用短文档。</p>
@@ -10,4 +12,4 @@
 <section class="card"><h2>任务与结果<span data-help="结果状态说明">识别值仍需人工核对。原文匹配表示在 PDF 文字中找到依据；页面识别来自图像读取。</span></h2><p id="job" aria-live="polite">尚未开始</p><p id="note"></p><div id="metrics" class="grid metrics-grid"></div>
 <div class="recognition-controls"><label>文档<select id="document"><option value="">全部文档</option></select></label><label>查看内容<select id="stage"><option value="facts">识别结果</option><option value="blocks">整理后的原文</option><option value="groups">相关内容分组</option><option value="claims">合并前的识别结果</option><option value="pages">原始页面</option><option value="stages">处理进度</option><option value="errors">错误详情</option></select></label></div>
 <div id="records"></div><div class="recognition-pagination"><button id="prev" class="button ghost">上一页</button><span id="pageInfo"></span><button id="next" class="button ghost">下一页</button></div></section>
-</main><script src="./navigation.js?v=20261109-ui1"></script><script src="./api.js?v=20261028"></script><script src="./document-recognition.js?v=20261107-document1"></script><script src="./deletion.js"></script><script src="./record-actions.js"></script></body></html>
+</main><script src="./navigation.js?v=theme1"></script><script src="./api.js?v=20261028"></script><script src="./document-recognition.js?v=20261107-document1"></script><script src="./deletion.js"></script><script src="./record-actions.js"></script></body></html>

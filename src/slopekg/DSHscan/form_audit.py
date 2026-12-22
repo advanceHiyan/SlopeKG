@@ -6,13 +6,12 @@ to the same model session, with the original row id and the pages to inspect.
 from collections import Counter, defaultdict
 import json
 from pathlib import Path
-import re
 import unicodedata
 
 from ..library import attribute_contract as fields
 from ..library.fact_scope import normalize_fact_scope
 from ..library.source_groups import slope_kind
-from ..models.prompts import Agent, FormFeedback
+from ..models.prompts import FormFeedback
 
 
 # Delivery tools and the final verifier use one set of required fields.
@@ -21,7 +20,9 @@ FACT_KEYS = ('id', 'document_id', 'object', 'parent_object', 'field', 'value', '
 CELL_KEYS = ('field_code', 'item_key', 'scope', 'scope_kind', 'time', 'stage', 'scenario')
 DELIVERY_SHAPE = {
     'facts': FACT_KEYS + CELL_KEYS,
-    'optional_facts': ('mode', 'calculation_unit', 'related_subjects', 'parameter_kind'),
+    'optional_facts': ('mode', 'calculation_unit', 'related_subjects', 'parameter_kind',
+                       'method', 'symbol', 'topic', 'measure_kind', 'measurement',
+                       'condition_key', 'namespace', 'station_system'),
     'forbidden_facts': ('fact_id', 'entity_id', 'object_id', 'subject', 'parent_subject', 'attribute_code',
                         'attribute_mapping_status', 'classification_candidates'),
     'objects': ('id', 'document_id', 'name', 'type', 'source'),
@@ -44,7 +45,8 @@ def _origin(row):
     # different table cell or an unproven subject stays independently visible.
     keys = ('document_id', 'object', 'item_key', 'scope', 'scope_kind', 'stage',
             'condition', 'scenario', 'time', 'role', 'method', 'mode', 'calculation_unit', 'symbol', 'topic',
-            'parameter_kind', 'measure_kind', 'measurement', 'field', 'unit', 'value')
+            'parameter_kind', 'measure_kind', 'measurement', 'condition_key', 'namespace',
+            'station_system', 'field', 'unit', 'value')
     values = [row.get(k, '') for k in keys]
     values.append(sorted(row.get('related_subjects', [])))
     axes = json.dumps(values, ensure_ascii=False, sort_keys=True)
@@ -52,26 +54,27 @@ def _origin(row):
                               for e in evidence(row)))
 
 
-def check_calculation_scope(row, objects, quotes):
-    """Validate the source IDs before any conversion to dossier subject IDs."""
-    from ..library.recognition_cells import check_scope_quotes, owner_chain
+def check_optional_fields(row, objects):
+    """Validate declared identifiers and typed axes, never their wording."""
+    from ..library.recognition_cells import owner_chain
 
-    stability = row.get('field_code') in ('stability.factor', 'stability.conclusion', 'stability.requirement')
-    if stability and row['status'] == 'ok' and row['scope_kind'] == 'whole':
-        text = '\n'.join(_text(q) for q in quotes)
-        if (re.search(r'(?:单个|单一|单体|单块)(?:危岩|岩块|块体|滑块|危石)', text)
-                and not re.search(r'整坡|全坡|边坡整体|整体边坡|坡体整体|整段边坡', text)):
-            raise ValueError(FormFeedback.SINGLE_BODY)
     supplied = {k: row[k] for k in DELIVERY_SHAPE['optional_facts'] if k in row}
     if not supplied:
         return
-    unit = supplied.get('calculation_unit', '')
-    if not isinstance(unit, str):
-        raise ValueError(FormFeedback.UNIT_SOURCE)
-    if '\n' in unit or '\r' in unit:
-        raise ValueError(FormFeedback.SINGLE_LINE)
+    for name, value in supplied.items():
+        if name in ('related_subjects', 'measurement'):
+            continue
+        limit = 200 if name in ('calculation_unit', 'namespace', 'station_system') else 500
+        if not isinstance(value, str) or len(value) > limit or '\n' in value or '\r' in value:
+            raise ValueError(f'{name} 须为不超过 {limit} 字的单行文字')
+    code = row['field_code']
+    if supplied.get('namespace') and code != 'slope_code':
+        raise ValueError('namespace 仅用于 slope_code')
+    if supplied.get('station_system') and code not in ('start_station', 'end_station'):
+        raise ValueError('station_system 仅用于起止桩号')
+    if supplied.get('condition_key') and not row['condition']:
+        raise ValueError('condition_key 缺少工况原文')
     scope = normalize_fact_scope(supplied, object_id=row['object'])
-    labels = []
     if members := scope.get('related_subjects'):
         slope = owner_chain(row, objects)[0]['id']
         for key in members:
@@ -82,10 +85,6 @@ def check_calculation_scope(row, objects, quotes):
                                 'parent_object': obj.get('parent_object', '')}, objects)
             if len(path) < 2 or path[0]['id'] != slope:
                 raise ValueError(FormFeedback.MEMBER_SLOPE.format(key=key))
-            labels.append(obj['name'])
-    # Check the cited IDs and anchors. The meaning of the relation belongs
-    # to the source review, not a keyword test on the wording of the excerpt.
-    check_scope_quotes(scope, quotes, labels)
 
 
 def dictionary_read(workspace, calls):
@@ -123,31 +122,6 @@ def _worksites(objects):
     return roots
 
 
-def _labels(specs):
-    choices = defaultdict(set)
-    for key, spec in specs.items():
-        if spec['selectable']:
-            for label in (key, spec.get('label_path'), spec.get('label')):
-                if label:
-                    choices[_text(label)].add(key)
-    return {k: next(iter(codes)) for k, codes in choices.items() if len(codes) == 1}
-
-
-def _missed_field(row, labels, specs):
-    """Suggest only unambiguous typed cells; never guess a scope or fill a value."""
-    code = labels.get(_text(row.get('field')))
-    if not code or not row.get('object') or row.get('role') not in ('observed', 'computed', 'judgement'):
-        return
-    spec = specs[code]
-    if spec.get('data_type') not in {'number', 'integer', 'enum', 'boolean', 'array<enum>'}:
-        return
-    try:
-        fields.normalize_value(spec, row['value'], row.get('unit') or '')
-    except (TypeError, KeyError, ValueError):
-        return
-    return code
-
-
 def delivery_counts(facts):
     """One disposition per original row. Validity and design totals are subtotals."""
     counts = dict.fromkeys(('filled','source_notes','field_gaps','already_filled',
@@ -175,11 +149,10 @@ def delivery_counts(facts):
                 unresolved=dict(unresolved))
 
 
-def review(objects, facts, specs, issue):
+def review(objects, facts):
     """Report counts by actual worksite. Keep references and ambiguities separate."""
     roots = _worksites(objects)
     sites = {key: Counter() for key in dict.fromkeys(roots.values())}
-    labels = _labels(specs)
     other, filled = [], {}
     review_facts = defaultdict(list)
     for row in facts:
@@ -205,12 +178,6 @@ def review(objects, facts, specs, issue):
             row.update(covered_by=existing, original_field_code=row['field_code'],
                        field_code=fields.SOURCE_ONLY, attribute_mapping_status='source')
             sites[root]['already_filled'] += 1
-            continue
-        if status in ('source', 'gap') and (candidate := _missed_field(row, labels, specs)):
-            pages = sorted({e['physical_page'] for e in evidence(row)})
-            issue(Agent.CHECK_FIELD.format(row_id=row['id'], pages=pages, field=row['field'], candidate=candidate),
-                  'facts.jsonl', code='form_cell', row=row, line=row['source_line'])
-            row['validation_status'] = 'quarantined'
             continue
         sites[root][status] += 1
     for row in facts:
@@ -257,5 +224,3 @@ def check_worksite(obj, expected):
             or not isinstance(ref.get('locator'), str) or not ref['locator'].strip()
             for ref, page in origins):
         raise ValueError(FormFeedback.OBJECT_LOCATOR)
-    if slope_kind(obj['type']) and re.match(r'^(?:纯)?拟(?:建|开挖|设)(?:左侧|右侧)?(?:边坡|路堑|坡)', _text(obj['name'])):
-        raise ValueError(FormFeedback.PROPOSED_SLOPE)

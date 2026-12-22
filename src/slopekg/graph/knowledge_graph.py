@@ -2,7 +2,6 @@
 from collections import defaultdict
 from contextlib import closing, contextmanager
 import json
-import re
 import sqlite3
 
 from ..library import attribute_journal, slope_library
@@ -19,9 +18,6 @@ METRICS = {
 KINDS = dict(body='滑体或危岩体', section='剖面', plane='结构面', crack='裂缝', facility='工程设施',
              rock='岩体', material='岩土材料', segment='坡段', hazard_site='灾点', event='灾害事件',
              monitoring_point='监测点', uplift='隆起')
-METHODS = {'stability', 'synthesis', 'movement', 'facility', 'slide', 'collapse', 'gb_hazard', 'external'}
-
-
 @contextmanager
 def _read(path):
     if not path.is_file():
@@ -53,29 +49,10 @@ def _text(value):
     return '' if value is None else str(value)
 
 
-def _plain(text):
-    cleaned = re.sub(
-        r'\s*\[(?:[DN]\d+:\d+(?:[-–—～~]\d+)?|[AC]\d+(?:[-–—～~][AC]?\d+)?)(?:[,，、;\s]+(?:[DN]\d+:\d+(?:[-–—～~]\d+)?|[AC]\d+(?:[-–—～~][AC]?\d+)?))*\]',
-        '',
-        text.replace('**', ''),
-    )
-    return re.sub(r'^(?:[-# ]+|\d+[.、]\s*)', '', cleaned.strip()).strip()
-
-
-def _lead(report):
+def _summary(report):
     if not report:
         return '暂无专业分析'
-    findings = report.get('findings', [])
-    synthesis = next((f['body'] for f in findings if f['method'] == 'synthesis'), '')
-    # Preserve the report's qualifications. No new grade is computed.
-    for f in findings:
-        if f['method']=='other':
-            for line in f['body'].splitlines():
-                if re.match(r'^(现状判断|现状风险|综合判断)[：:]', _plain(line)):
-                    return _plain(line)
-    passage = next((s for s in (synthesis, report.get('summary'), findings[0]['body'] if findings else '')
-                    if s and not s.lstrip().startswith('|')), '')
-    return _plain(passage.split('\n')[0]) or '分阶段研判，详见报告'
+    return report.get('summary') or '已有专业分析，详见报告'
 
 
 class Graph:
@@ -110,15 +87,11 @@ def _slope(g, slope, report, hazards):
     sid = slope['id']
     station = '～'.join(filter(None, (slope['start_station_raw'], slope['end_station_raw'])))
     address = ' '.join(filter(None, (slope['route_code'], station, slope['side'])))
-    risk = _lead(report)
     node = g.node(sid, 'object', 'slope', slope['name'], address, slope_id=sid,
-                  hazards=hazards, risk=risk, report_id=report['id'] if report else '')
-    # Only reproduce a grade from a direct statement. Do not turn possible/negated grades into a badge.
-    grade = re.search(r'^(?:(?:\d{4}(?:-\d\d)?)?判断：|现状风险：|现状判断：[^。；]*?整坡宜判(?:[^，。；]{1,8}—)?)([高中低]风险)(?:[。，；]|$)', risk)
-    node['risk_label'] = grade[1] if grade else ''
+                  hazards=hazards, report_id=report['id'] if report else '')
     node['details'].append(dict(title='灾害类型', text='、'.join(hazards) or '未填'))
     if report:
-        node['details'].append(dict(title='专业分析 · 报告时点', text=risk))
+        node['details'].append(dict(title='专业分析', text=_summary(report)))
     return node
 
 
@@ -224,30 +197,21 @@ def _local(db, slope, report):
 
 
 def _refs(item):
-    """Expand only explicit report citations, including [C28-C30] and [D1:18-19]."""
-    tokens = list(item.get('refs', []))
-    for bracket in re.findall(r'\[([^]\n]+)\]', item.get('body', '')):
-        tokens.extend(re.split(r'[,，、;\s]+', bracket))
-    for token in dict.fromkeys(tokens):
-        m = re.fullmatch(r'(A|C|D\d+:)(\d+)(?:[-–~～](?:\1)?(\d+))?', token)
-        if m:
-            prefix, start, end = m.groups()
-            for n in range(int(start), min(int(end or start), int(start)+500) + 1):
-                yield prefix + str(n)
+    from ..assessment.analysis_engine import references
+    return dict.fromkeys([*item.get('refs', []), *references(item.get('body', ''))])
 
 
 def _methods(report):
-    calculated = {r['method'] for r in report.get('receipts', [])}
-    for f in report.get('findings', []):
-        if f['method'] in METHODS | calculated and not _plain(f['body']).startswith('不适用'):
-            yield f
+    for item in report.get('findings', []):
+        if item.get('method') and item['method'] != 'other':
+            yield item
 
 
 def _analysis(g, root, report, records, documents):
     rid = report['id']
     core = g.node(rid, 'analysis', 'report', '专业分析', '生成于 ' + report['created'][:10])
     g.edge(root['id'], rid, '研判')
-    core['details'].append(dict(title='报告摘要', text=report.get('summary') or root['risk']))
+    core['details'].append(dict(title='报告摘要', text=_summary(report)))
     receipts = {r['id']:r for r in report.get('receipts', [])}
     sources = report.get('sources', {})
     references = report.get('references', {})
@@ -258,7 +222,7 @@ def _analysis(g, root, report, records, documents):
             if ref in receipts:
                 g.edge(key, ref, '复算')
                 continue
-            if ref.startswith('A'):
+            if ref in references:
                 r = references.get(ref, {})
                 current = records.get(r.get('record_id'))
                 if current:
@@ -266,7 +230,7 @@ def _analysis(g, root, report, records, documents):
                     g.edge(key, owner, '引用', dict(title=ref+' · '+r.get('label',''), text=r.get('quote',''),
                                                   record=field['record'], field=field['field']))
                 doc, page, quote = r.get('document'), r.get('page'), r.get('quote','')
-            elif ref.startswith('D'):
+            elif ref.startswith('D') and ':' in ref and ref.partition(':')[2].isdigit():
                 doc, number = ref.split(':')
                 page, quote = int(number), ''
             else:
@@ -280,22 +244,26 @@ def _analysis(g, root, report, records, documents):
     # Keep receipt identifiers local to this one saved report. No recalculation or model call.
     for ref, item in receipts.items():
         result = item['result']
-        value = _text(result.get('value'))
+        value = result.get('value')
         unit = result.get('unit')
-        display = value + (' '+unit if unit and unit!='1' else '')
-        node = g.node(ref, 'analysis', 'receipt', item['title'], ref+' · '+(display or result.get('message','')),
+        title = item['title']
+        # Keep the saved title in details. Do not derive scope from its wording.
+        if item['method'] == 'materials' and isinstance(value, dict) and {'c_kpa','phi_deg'} <= value.keys():
+            title = '抗剪参数'
+            display = f"c={value['c_kpa']} kPa，φ={value['phi_deg']}°"
+        elif isinstance(value, dict):
+            display = ''
+        else:
+            display = _text(value) + (' '+unit if unit and unit!='1' else '')
+        node = g.node(ref, 'analysis', 'receipt', title, ref+' · '+(display or result.get('message','')),
                       method=item['method'])
-        node['details'].append(dict(title='复算回执 '+ref, text=display+' '+str(result.get('message',''))))
+        node['details'].append(dict(title='复算回执 '+ref+' · '+item['title'], text=str(result.get('message') or display)))
+        if isinstance(value, dict) and not display:
+            node['details'].append(dict(title='计算结果', text=json.dumps(value, ensure_ascii=False, indent=2)))
         node['details'].append(dict(title='计算输入', text=json.dumps(item['inputs'], ensure_ascii=False, indent=2)))
     for ref, item in receipts.items():
         cite(g.nodes[ref], item)
-        # An exact, unique section name in the saved calculation title can locate a profile.
-        matches = [n for n in g.nodes.values() if n.get('kind')=='section' and n['label']
-                   and re.search(r'(?<![0-9A-Za-z])'+re.escape(n['label'])+r'(?![0-9A-Za-z])', item['title'])]
-        if len(matches)==1:
-            g.edge(ref, matches[0]['id'], '对应剖面')
-            if item['method'] in {'imbalance_d30','bishop_d30','stability'} and item['result'].get('unit')=='1':
-                g.edge(ref, matches[0]['id']+':稳定性与推力', '对照')
+    cite(core, {'body': report.get('summary', '')})
 
     for item in _methods(report):
         key = 'method:'+item['method']
@@ -307,26 +275,10 @@ def _analysis(g, root, report, records, documents):
         method = 'method:'+item['method']
         g.edge(method if method in g.nodes else rid, ref, '复算')
 
-    for i, item in enumerate(report.get('findings', [])):
-        if item['method'] != 'other':
-            continue
-        title = item['title']
-        core['details'].append(dict(title=title, text=item['body']))
-        cite(core, item)
-        # Quote the author's paragraphs verbatim. These are report observations, never new grades.
-        if '不适用' in title or '未采用' in title:
-            continue
-        for j, para in enumerate(re.split(r'\n(?=\s*(?:\d+[.、]|- |\*\*))', item['body'])):
-            text = _plain(para)
-            if not text or not re.search('矛盾|疑点|未决|待核|冲突|不一致|需核|待查|需查|必须查|不符|不成立|不自洽|违反|没有重新评价', title+' '+text):
-                continue
-            head = re.search(r'\*\*([^*\n]+)\*\*', para)
-            label = head.group(1).strip('：。 ') if head else text.split('。')[0]
-            key = f'issue:{i}:{j}'
-            issue = g.node(key,'analysis','issue', label,'报告疑点 · '+title)
-            issue['details'].append(dict(title=title,text=para.strip()))
-            g.edge(rid, key,'疑点')
-            cite(issue, {'body':para})
+    for item in report.get('findings', []):
+        if not item.get('method') or item['method'] == 'other':
+            core['details'].append(dict(title=item['title'], text=item['body']))
+            cite(core, item)
 
 
 def _overview(db, reports, route, query):
@@ -348,7 +300,7 @@ def _overview(db, reports, route, query):
         documents = _documents(db, sid)
         methods = list(_methods(report)) if report else []
         search = [slope['name'],road,region,slope['start_station_raw'],slope['end_station_raw'],*hazards,
-                  *documents.values(),_lead(report),*(m['title'] for m in methods)]
+                  *documents.values(),_summary(report),*(m['title'] for m in methods)]
         if query and query.casefold() not in ' '.join(filter(None, search)).casefold():
             continue
         _slope(g, slope, report, hazards)
